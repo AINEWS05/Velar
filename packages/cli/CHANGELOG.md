@@ -2,6 +2,19 @@
 
 All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.4.3 — 2026-08-29
+
+Patch release. No breaking changes.
+
+### Added
+
+- **`velar init` now suggests `velar statusline install` after a successful protection proof.** The live "🛡 Velar monitoring" status-line badge (added in 0.4.0) existed but was never surfaced anywhere in `init`'s own output, so a new user had no way to discover it short of reading `--help`. `init` now prints a one-line tip pointing at it once `velar test` has confirmed protection is actually working — still opt-in, still not auto-installed (Claude Code supports only one `statusLine` command at a time), just no longer silently undiscoverable.
+- **`velar doctor` now checks whether the status-line badge is installed.** New `statusline-installed` check: `pass` if `.claude/settings.local.json`'s `statusLine` is Velar's own, `warn` (never `fail` — this doesn't affect actual protection) with the same `velar statusline install` suggestion otherwise.
+
+### Upgrading
+
+No security-relevant changes in this release. Run `npx @velar-dev/cli@latest init` in each project to pick up the new tip and doctor check (vendoring is version-pinned by design; publishing this package alone does nothing for a project until `init` is re-run there).
+
 ## 0.4.2 — 2026-08-22
 
 Documentation-only release, same content as 0.4.1. No code, CLI behavior, or wire-format changes.

@@ -71,6 +71,7 @@ export async function initCommand(cwd: string = process.cwd(), argv: string[] = 
     const testExitCode = await testCommand(cwd, { configDir, fetchImpl: options.fetchImpl })
 
     if (testExitCode === 0) {
+      console.log('\n💡 Tip: run `velar statusline install` to keep a live "🛡 Velar monitoring" badge in Claude Code\'s status line at all times.')
       await recordLifecycleMilestone(
         result.velarDir,
         'init_success',

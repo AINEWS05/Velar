@@ -5,6 +5,7 @@ import { resolveHookTarget } from './hook-target'
 import { defaultConfigDir } from './config'
 import { readInstallReceipt } from './install-receipt'
 import { fetchLatestPublishedVersion, isOlderVersion, type VersionCheckFetchFn } from './version-check'
+import { isVelarStatuslineCommand } from './statusline'
 
 export interface DoctorCheck {
   id: string
@@ -74,6 +75,42 @@ export async function runDoctor(
           'Velar is NOT currently protecting this project, despite being listed in settings.',
       })
     }
+  }
+
+  // Statusline visibility check (2026-08-29): the hook can be fully working
+  // and every check above can pass, yet nothing shows the user "Velar is
+  // watching this project" at a glance while they're actually working —
+  // `velar statusline install` exists to fix exactly that but is opt-in and
+  // easy to never discover. Surface it here as a nudge, not a failure: a
+  // missing statusLine never breaks protection, so this is 'warn' at most.
+  const localSettingsPath = path.join(cwd, '.claude', 'settings.local.json')
+  let statusLineCommand: unknown
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(localSettingsPath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const statusLine = (parsed as Record<string, unknown>).statusLine
+      if (statusLine && typeof statusLine === 'object' && !Array.isArray(statusLine)) {
+        statusLineCommand = (statusLine as Record<string, unknown>).command
+      }
+    }
+  } catch {
+    // missing file / unreadable / invalid JSON — treated the same as "not installed" below
+  }
+
+  if (isVelarStatuslineCommand(statusLineCommand)) {
+    checks.push({
+      id: 'statusline-installed',
+      level: 'pass',
+      message: 'Live "🛡 Velar monitoring" status-line badge is installed.',
+    })
+  } else {
+    checks.push({
+      id: 'statusline-installed',
+      level: 'warn',
+      message:
+        'No live status-line badge installed. Run `velar statusline install` to show "🛡 Velar monitoring" ' +
+        "in Claude Code's status line at all times.",
+    })
   }
 
   const configDir = options.configDir ?? defaultConfigDir()
