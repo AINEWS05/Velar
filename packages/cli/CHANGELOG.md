@@ -2,6 +2,18 @@
 
 All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.4.4 — 2026-09-08
+
+Patch release. No breaking changes.
+
+### Added
+
+- **`velar doctor` now summarizes local blocked/asked-for-approval counts.** New `local-activity` check reads `.velar/events.jsonl` (the same local-only log `doctor`/`test` already rely on) and reports how many operations were blocked, and how many required an approval prompt, in the last 24h and last 7 days. Purely local: nothing new is sent to the cloud — the Action Envelope reporting format is unchanged. Always `pass`; zero activity isn't a problem, it just means a new project or a quiet week.
+
+### Upgrading
+
+No security-relevant changes in this release. Run `npx @velar-dev/cli@latest init` in each project to pick up the new local-activity summary (vendoring is version-pinned by design; publishing this package alone does nothing for a project until `init` is re-run there — a bare `npx @velar-dev/cli@latest doctor` outside any vendored project, or once re-`init`'d, will show it).
+
 ## 0.4.3 — 2026-08-29
 
 Patch release. No breaking changes.

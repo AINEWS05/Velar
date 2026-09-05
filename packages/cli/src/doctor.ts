@@ -6,6 +6,7 @@ import { defaultConfigDir } from './config'
 import { readInstallReceipt } from './install-receipt'
 import { fetchLatestPublishedVersion, isOlderVersion, type VersionCheckFetchFn } from './version-check'
 import { isVelarStatuslineCommand } from './statusline'
+import { readLocalActivityStats } from './local-stats'
 
 export interface DoctorCheck {
   id: string
@@ -112,6 +113,23 @@ export async function runDoctor(
         "in Claude Code's status line at all times.",
     })
   }
+
+  // Local activity summary (2026-09-05): reads only .velar/events.jsonl,
+  // the same local-only log doctor/test already relies on — nothing here
+  // changes what's reported to the cloud (see wire-mapper.ts). Surfaces the
+  // concrete "here's what Velar actually stopped you from doing" evidence
+  // that was otherwise only visible one line at a time as each hook fired,
+  // never summarized anywhere. Always 'pass': zero activity isn't a
+  // problem, it's either a new project or a quiet week.
+  const stats = readLocalActivityStats(path.join(cwd, '.velar'))
+  checks.push({
+    id: 'local-activity',
+    level: 'pass',
+    message:
+      stats.totalEvents === 0
+        ? 'No local event history yet — this fills in once Velar evaluates at least one operation.'
+        : `Local activity: ${stats.blockedLast24h} blocked / ${stats.askedLast24h} asked for approval in the last 24h · ${stats.blockedLast7d} blocked / ${stats.askedLast7d} asked in the last 7 days.`,
+  })
 
   const configDir = options.configDir ?? defaultConfigDir()
   const configPath = path.join(configDir, 'config.json')

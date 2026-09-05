@@ -374,3 +374,34 @@ describe('runDoctor — version-currency check (2026-08-01)', () => {
     expect(result.checks.find((c) => c.id === 'version-currency')).toBeUndefined()
   })
 })
+
+describe('runDoctor — local-activity check (2026-09-05)', () => {
+  it('reports zero activity with a neutral pass, not a warn, when there is no event history yet', async () => {
+    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeMatchingReceipt('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    const check = result.checks.find((c) => c.id === 'local-activity')
+    expect(check?.level).toBe('pass')
+    expect(check?.message).toContain('No local event history yet')
+  })
+
+  it('summarizes blocked/asked counts from .velar/events.jsonl, without touching cloud reporting', async () => {
+    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeMatchingReceipt('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    const velarDir = path.join(tmpDir, '.velar')
+    fs.mkdirSync(velarDir, { recursive: true })
+    const now = new Date()
+    fs.writeFileSync(
+      path.join(velarDir, 'events.jsonl'),
+      [
+        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'blocked' },
+        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'approved' },
+      ].map((e) => JSON.stringify(e)).join('\n') + '\n',
+      'utf8',
+    )
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    const check = result.checks.find((c) => c.id === 'local-activity')
+    expect(check?.level).toBe('pass')
+    expect(check?.message).toContain('1 blocked / 2 asked for approval in the last 24h')
+  })
+})
