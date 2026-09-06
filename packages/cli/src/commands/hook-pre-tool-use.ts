@@ -8,7 +8,7 @@ import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarC
 import { isTempAllowed, addTempAllow, pruneExpiredTempAllows } from '../temp-allow'
 import { requestSlackApproval } from '../approval-client'
 import { reportEvent, type FetchFn } from '../reporter'
-import { buildActionEnvelope } from '../wire-mapper'
+import { buildActionEnvelope, computeProjectPseudonym } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
 
 export interface HookOptions {
@@ -80,6 +80,13 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
 
   const config = options.config !== undefined ? options.config : loadConfig()
   const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } : null
+  // Anything that leaves the machine — the Slack/dashboard approval request,
+  // and the temp-allow grant echoed back from it — must use the same
+  // salted pseudonym buildActionEnvelope() already uses, never the raw
+  // folder name. Computed once here so the request and the local
+  // isTempAllowed()/addTempAllow() comparisons below stay consistent with
+  // whatever the server round-trips back (see 2026-09-06 security fix).
+  const projectPseudonym = config ? computeProjectPseudonym(config.orgId, projectName) : projectName
 
   async function finalize(params: {
     decision: Decision
@@ -185,7 +192,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
     return 2
   }
   pruneExpiredTempAllows(velarDir)
-  if (isTempAllowed(velarDir, ruleId, projectName)) {
+  if (isTempAllowed(velarDir, ruleId, projectPseudonym)) {
     await finalize({ decision: 'temp_allowed', approvalMethod: 'slack', ruleId, riskLevel })
     return 0
   }
@@ -201,7 +208,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
       {
         ruleId,
         riskLevel: 'critical',
-        projectName,
+        projectName: projectPseudonym,
         agentName,
         operationType: operation.operationType,
         ruleDescription,

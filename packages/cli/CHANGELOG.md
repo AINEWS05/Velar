@@ -2,6 +2,26 @@
 
 All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.4.5 — 2026-09-06
+
+### 🔒 Security fix: the Slack/dashboard approval request sent your real project folder name, unhashed
+
+**What happened.** Every other network call this CLI makes — the per-operation Action Envelope (`POST /api/v1/events`) and the lifecycle milestones (`POST /api/v1/lifecycle`) — has always sent `projectPseudonym`, a per-org salted SHA-256 hash of your project folder's name (`computeProjectPseudonym()` in `wire-mapper.ts`), never the name itself. The approval-request call (`POST /api/v1/approvals`, made only when a `critical`-risk operation needs a human decision and Slack/dashboard approval is configured) was missed when that pseudonymization was built: it sent the raw `path.basename(cwd)` as `projectName`, in the clear. That value was then: stored as-is in the `ApprovalRequest` database row; rendered as-is into a labeled "プロジェクト" field on the Slack approval card, visible to everyone in that Slack channel; and rendered as-is on the dashboard's `/approvals` page.
+
+**Impact.** Anyone with access to an org's Slack approval channel or `/approvals` dashboard page could see the literal local folder name of any project that ever triggered a critical-risk approval — a real risk if that name happens to reveal a client name, an internal codename, or anything else not meant to leave the machine. This affects every published version since Slack-based approval shipped (Phase 2) through 0.4.4. `velar test` (the self-test `init`/`doctor` run) never triggers this path (self-test runs are excluded from all network reporting, see `hook-pre-tool-use.ts`'s `isSelfTest` guard) — only a real critical-risk operation, with an account configured, actually sent this.
+
+**Fix.** `hookPreToolUseCommand` now computes `projectPseudonym = computeProjectPseudonym(orgId, projectName)` once, up front, and uses it everywhere a project identifier crosses the network boundary — the approval-request body (`projectName` field on the wire, but now carrying the pseudonym) and the local `isTempAllowed()`/`addTempAllow()` "10-minute allow" comparison (which had to move to the same pseudonym too, since the server echoes back whatever it was sent — comparing a freshly-computed pseudonym against a raw name every time would have silently broken temp-allow). The wire field name is unchanged (still `projectName` in `ApprovalCreateRequest`) — only its value changed from a raw name to a hash — so this needs no server-side schema migration and works immediately for any CLI on this version or later, independent of when other installs upgrade.
+
+**What this does NOT fix retroactively.** Rows already written to the `ApprovalRequest` table before this fix, and any Slack messages already posted, still contain whatever real folder name was live at the time — this release stops the leak going forward, it does not scrub history. See `docs/decisions/DECISIONS.md`'s 2026-09-06 entry for the disclosure of what's known about existing data and the plan for it.
+
+### Added
+
+- **`velar doctor` now summarizes local blocked/asked-for-approval counts.** New `local-activity` check reads `.velar/events.jsonl` (the same local-only log `doctor`/`test` already rely on) and reports how many operations were blocked, and how many required an approval prompt, in the last 24h and last 7 days. Purely local: nothing new is sent to the cloud — the Action Envelope reporting format is unchanged. Always `pass`; zero activity isn't a problem, it just means a new project or a quiet week.
+
+### Upgrading
+
+**This release fixes a real data-exposure issue — upgrade before your next critical-risk operation with Slack/dashboard approval enabled.** Run `npx @velar-dev/cli@latest init` in each project (vendoring is version-pinned by design; publishing this package alone does nothing for a project until `init` is re-run there).
+
 ## 0.4.4 — 2026-09-08
 
 Patch release. No breaking changes.

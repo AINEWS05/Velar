@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { hookPreToolUseCommand } from '../src/commands/hook-pre-tool-use'
 import type { Prompter } from '../src/approval'
+import { computeProjectPseudonym } from '../src/wire-mapper'
 
 let tmpDir: string
 
@@ -458,5 +459,122 @@ describe('hookPreToolUseCommand — MCP tool calls (2026-08-01, closes the "MCP 
     expect(code).toBe(0)
     const events = readEvents() as Record<string, unknown>[]
     expect(events[events.length - 1]).toMatchObject({ isSubagent: true })
+  })
+})
+
+describe('hookPreToolUseCommand — approval-request project pseudonymization (2026-09-06 security fix)', () => {
+  // Regression coverage for a P0 finding: requestSlackApproval() used to
+  // receive the raw path.basename(cwd) as `projectName` and send it
+  // straight to POST /api/v1/approvals, unlike buildActionEnvelope() (used
+  // for every other network call this hook makes), which has always
+  // hashed it via computeProjectPseudonym() first. Confirmed by capturing
+  // a real HTTP request against a local server before this fix existed.
+  const REVEALING_FOLDER_NAME = 'acme-corp-secret-merger-project'
+  let revealingCwd: string
+
+  beforeEach(() => {
+    revealingCwd = path.join(tmpDir, REVEALING_FOLDER_NAME)
+    fs.mkdirSync(revealingCwd)
+  })
+
+  function configFor(apiBaseUrl: string) {
+    return { orgId: 'org_test123', token: 'vlr_test_token', apiBaseUrl }
+  }
+
+  it('never sends the raw folder name to POST /api/v1/approvals — only the salted pseudonym', async () => {
+    let capturedApprovalBody: Record<string, unknown> | null = null
+
+    const code = await hookPreToolUseCommand({
+      input: stdinFrom(envProductionReadPayload),
+      cwd: revealingCwd,
+      config: configFor('https://api.velar.test'),
+      prompter: null,
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/api/v1/approvals')) {
+          capturedApprovalBody = JSON.parse(String(init?.body))
+          return {
+            ok: true,
+            json: async () => ({ approvalId: 'a1', status: 'pending', expiresAt: new Date().toISOString(), slackPosted: false }),
+          } as Response
+        }
+        // /api/v1/lifecycle, /api/v1/events — irrelevant to this test.
+        return { ok: true, json: async () => ({ ok: true }) } as Response
+      }) as unknown as typeof fetch,
+    })
+
+    expect(code).toBe(2) // blocked — no Slack (slackPosted: false), no terminal (prompter: null)
+    expect(capturedApprovalBody).not.toBeNull()
+
+    const bodyText = JSON.stringify(capturedApprovalBody)
+    expect(bodyText).not.toContain(REVEALING_FOLDER_NAME)
+    expect(bodyText).not.toContain(revealingCwd)
+
+    const expectedPseudonym = computeProjectPseudonym('org_test123', REVEALING_FOLDER_NAME)
+    expect(capturedApprovalBody!.projectName).toBe(expectedPseudonym)
+    expect(capturedApprovalBody!.projectName).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it('"10-minute allow" still works after pseudonymization: a temp-allow grant echoed back from the server is honored on the next call', async () => {
+    const pseudonym = computeProjectPseudonym('org_test123', REVEALING_FOLDER_NAME)
+    let approvalCalls = 0
+
+    const fetchImpl = (async (url: string) => {
+      const u = String(url)
+      if (u.endsWith('/api/v1/approvals')) {
+        approvalCalls += 1
+        return {
+          ok: true,
+          json: async () => ({ approvalId: 'a1', status: 'pending', expiresAt: new Date().toISOString(), slackPosted: true }),
+        } as Response
+      }
+      if (u.includes('/api/v1/approvals/')) {
+        // Server echoes back exactly what it stored for this approval's
+        // projectName — which, per the fix, is the pseudonym the CLI sent.
+        return {
+          ok: true,
+          json: async () => ({
+            approvalId: 'a1',
+            status: 'approved',
+            approverId: 'U123',
+            tempAllow: { ruleId: 'env-file-protection', projectName: pseudonym, expiresAt: new Date(Date.now() + 600_000).toISOString() },
+          }),
+        } as Response
+      }
+      return { ok: true, json: async () => ({ ok: true }) } as Response
+    }) as unknown as typeof fetch
+
+    const firstCode = await hookPreToolUseCommand({
+      input: stdinFrom(envProductionReadPayload),
+      cwd: revealingCwd,
+      config: configFor('https://api.velar.test'),
+      prompter: null,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+    expect(firstCode).toBe(0) // approved via Slack
+    expect(approvalCalls).toBe(1)
+
+    // Second call for the same rule/project: isTempAllowed() must find the
+    // grant using the SAME pseudonym computation — no new approval request.
+    const secondCode = await hookPreToolUseCommand({
+      input: stdinFrom(envProductionReadPayload),
+      cwd: revealingCwd,
+      config: configFor('https://api.velar.test'),
+      prompter: neverAskPrompter,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+    expect(secondCode).toBe(0) // silently temp-allowed, no re-prompt
+    expect(approvalCalls).toBe(1) // no second create-approval call
+
+    // events.jsonl lives under revealingCwd/.velar, not the outer tmpDir —
+    // readEvents() assumes cwd === tmpDir, which doesn't hold in this describe.
+    const eventsPath = path.join(revealingCwd, '.velar', 'events.jsonl')
+    const events = fs
+      .readFileSync(eventsPath, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l)) as Record<string, unknown>[]
+    expect(events[events.length - 1]).toMatchObject({ decision: 'temp_allowed' })
   })
 })
