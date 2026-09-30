@@ -39,6 +39,17 @@ export function createTtyPrompter(): Prompter | null {
           const rl = readline.createInterface({ input, output, terminal: true })
           rl.question(question, (answer) => {
             rl.close()
+            // rl.close() only closes the readline.Interface — it never closes
+            // streams passed into it (documented Node behavior). input/output
+            // here wrap a real tty device (/dev/tty, CONIN$/CONOUT$), which
+            // never hits natural EOF the way a regular file would, so the
+            // underlying fd stays open as a live libuv handle unless
+            // destroyed explicitly. index.ts's entrypoint only ever sets
+            // process.exitCode (never calls process.exit()), so a leaked
+            // handle here silently keeps the whole hook process alive after
+            // the user has already answered approve/deny.
+            input.destroy()
+            output.destroy()
             resolve(answer)
           })
         })

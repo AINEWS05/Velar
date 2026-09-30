@@ -2,6 +2,20 @@
 
 All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.4.6 — 2026-09-30
+
+### Fixed: `velar hook pre-tool-use` could hang after an approve/deny decision instead of exiting
+
+**What happened.** The terminal-prompt approval fallback (`createTtyPrompter()` in `src/approval.ts` — used when Slack/dashboard approval isn't configured, or is unreachable, for a `critical`-risk operation) opens the real controlling terminal directly (`/dev/tty` on POSIX, `CONIN$`/`CONOUT$` on Windows) as raw `fs` streams, wraps them in a `readline.Interface`, and asks the user to approve or deny. After the user answered, the code called `rl.close()` — which only closes the `readline.Interface` itself, not the streams passed into it (documented Node.js behavior). A real tty/console device never hits natural end-of-file the way a regular file does, so the underlying file descriptor stayed open as a live handle. `src/index.ts`'s entrypoint only ever sets `process.exitCode` (the recommended pattern, since it lets pending I/O flush) rather than calling `process.exit()` — so the process only exits once the event loop is fully empty. The leaked stream handle kept it from ever going empty, meaning the whole hook process could stay alive indefinitely after the user had already answered.
+
+**Impact.** Reported from a real Linux environment: after approving or denying a critical-risk operation at the terminal prompt, the `velar hook pre-tool-use` process did not return control, appearing to hang. This is specific to the terminal-prompt fallback path — it requires an actual interactive terminal to be reached at all (Slack-configured orgs, or non-interactive/CI invocations, never exercise this code path since `createTtyPrompter()` returns `null` and the hook fails closed instead). Local decision-making (allow/block) itself was never affected — the hang, when it occurred, happened strictly after the decision was already finalized and reported.
+
+**Fix.** `confirm()` now explicitly calls `input.destroy()` and `output.destroy()` right after the answer callback fires, alongside the existing `rl.close()`. Added a regression test (`tests/approval.test.ts`) that mocks `node:fs`/`node:readline` to assert both streams are destroyed once the question resolves — `createTtyPrompter()` itself can't be exercised directly in CI, since it requires a real attached console.
+
+### Upgrading
+
+No action required for Slack-configured orgs (this path is never reached). If you rely on the terminal-prompt fallback, upgrade with `npx @velar-dev/cli@latest init` in each project.
+
 ## 0.4.5 — 2026-09-06
 
 ### 🔒 Security fix: the Slack/dashboard approval request sent your real project folder name, unhashed
