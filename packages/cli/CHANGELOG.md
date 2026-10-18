@@ -2,6 +2,32 @@
 
 All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.4.7 — 2026-10-18
+
+Requires `@velar-dev/rules@0.3.1` and `@velar-dev/shared@0.3.1` (publish those first).
+
+### 🔒 Security: Bash reads of `.env` and decode-and-execute are now caught (text match only)
+
+Found by the 2026-10-18 bypass verification: in 0.4.6, 33 of 38 tested cases — including plain `cat .env` — passed through unblocked, because `env-file-protection` only applied to file tools. Full results and reproduction commands: `apps/web/docs/security/2026-10-18-bash-env-read-bypass.md`.
+
+- New `bash-env-file-reference` (critical): a command naming a real `.env` file. Not flagged: `.env.example/.sample/.template`, `process.env`, `import.meta.env`, `dotenv`, `cp .env.example .env`.
+- New `decode-and-execute` (critical): `base64 -d | sh`, `eval "$(… | base64 -d)"`, escape-encoded text piped into a shell.
+- New `inline-interpreter-exec` (warn only): `python -c`, `node -e`, `sh -c`, … (critical would cause approval fatigue).
+- Support table now has two axes — "does the host honour a deny" and "what do the rules recognise" — so "Bash: can block" no longer overclaims.
+- All 38 cases are regression tests (`tests/bash-bypass-regression.test.ts`).
+
+**Still not caught — and will not be by text matching:** a file name assembled at run time (`a=.en; cat ${a}v`), globs (`cat .e*`), quote/escape splitting, `python -c`/`node -e` bodies that build the name (warned only), a directory-wide `Grep`, and anything else that never spells `.env` out. Velar is a safety net against accidents and obvious patterns, **not a sandbox**; combine it with Claude Code `permissions.deny` and/or OS-level isolation.
+
+### Upgrading
+
+`npx @velar-dev/cli@latest init` in each project. Expect more approval prompts for commands that name `.env` — that is the intended behaviour.
+
+### Earlier notes for 0.4.6 (documented 2026-10-18)
+
+**Known limitation of 0.4.6, now fixed in 0.4.7:** `.env` reads via the Bash tool were not blocked.
+
+Found by feeding 38 cases through the real `velar hook pre-tool-use` (2026-10-18). `env-file-protection` only applies to file tools (Read/Write/Edit/Grep). Bash commands are judged by text rules only, so `cat .env` and 32 other variants (base64-decode-and-run, variable expansion, globs, `python -c`/`node -e`, git indirection, `source .env`, …) pass through unblocked; only `curl file://…/.env` produced a warning. The README previously said "Try asking it to read `.env` … Velar blocks it" and the support table said "bash: can block" without this qualification; both are now corrected. Details and reproduction commands: `apps/web/docs/security/2026-10-18-bash-env-read-bypass.md`. Fixed for the text-visible forms in 0.4.7; Velar is a safety net against accidents and obvious patterns, not a sandbox.
+
 ## 0.4.6 — 2026-09-30
 
 ### Fixed: `velar hook pre-tool-use` could hang after an approve/deny decision instead of exiting

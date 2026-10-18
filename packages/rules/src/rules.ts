@@ -60,6 +60,63 @@ const MCP_PROD_DB_CONNECTION_RE = /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|re
 const MCP_DESTRUCTIVE_TOOL_NAME_RE = /delete|drop|purge|destroy|remove/i
 
 /**
+ * Bash `.env` references (added 2026-10-18 after the bypass verification in
+ * apps/web/docs/security/2026-10-18-bash-env-read-bypass.md: `env-file-protection`
+ * only ever fired for file tools, so `cat .env` passed through).
+ *
+ * Matches a literal `.env` / `.env.<suffix>` token in command TEXT. The
+ * lookbehind keeps `process.env`, `import.meta.env`, `config.env` etc. out;
+ * the lookahead keeps `.environ`, `.envrc`, `.environment` out. Template
+ * suffixes (example/sample/template) are allowed.
+ *
+ * KNOWN LIMITS — text matching only, deliberately not a sandbox. These still
+ * pass through (each is recorded as an "expected pass-through" regression
+ * case in tests/bash-bypass-regression.test.ts): the name assembled at run
+ * time (`a=.en; cat ${a}v`, `'.'+'env'`), globs (`cat .e*`), quote/escape
+ * splitting (`cat .e""nv`), anything reading the file via a name that never
+ * appears literally. Do not "fix" these by widening this regex — the false
+ * positives would cost more than the coverage gained.
+ */
+const BASH_ENV_FILE_RE = /(?<![A-Za-z0-9_])\.env(?:\.([A-Za-z0-9_-]+))?(?![A-Za-z0-9_])/gi
+const ENV_TEMPLATE_SUFFIX_RE = /^(?:example|sample|template)$/i
+/** `cp .env.example .env` / `copy .env.example .env` — the standard setup step; creates a file from a template, reads no secret. Stripped before scanning, so `cp .env.example .env && cat .env` is still flagged. */
+const ENV_TEMPLATE_COPY_RE = /\b(?:cp|copy)\s+(?:-[A-Za-z-]+\s+)*(?:\S*[\x5c/])?\.env\.(?:example|sample|template)\s+(?:\S*[\x5c/])?\.env(?![A-Za-z0-9_.-])/gi
+/** `echo .env >> .gitignore` — mentioning `.env` only to ignore it; stripped before scanning to avoid approval fatigue on a very common step. */
+const ENV_IGNORE_APPEND_RE = /\b(?:echo|printf)\b[^|;&\n]*?>>?\s*\S*\.(?:git|docker|npm|vercel)ignore\b/gi
+
+/** A decoder invocation: base64/basenc/openssl base64/xxd with a decode flag. */
+const DECODER_SRC = String.raw`(?:\bbase64\b|\bbasenc\b|\bopenssl\s+(?:enc|base64)\b|\bxxd\b)[^\n|;&]*?(?:\s-[a-zA-Z]*[dDr]\b|\s--decode\b)`
+/** A pipe into a shell or script interpreter. */
+const EXEC_SINK_SRC = String.raw`\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python3?|node|perl|ruby|pwsh|powershell)(?![\w-])`
+const DECODE_PIPE_RE = new RegExp(DECODER_SRC + String.raw`[^\n]*?` + EXEC_SINK_SRC, 'i')
+/** `eval "$(… | base64 -d)"`, `bash -c "$(… base64 -d)"`, `sh <(… base64 -d)`, `source <(…)`. */
+const DECODE_SUBST_RE = new RegExp(String.raw`(?:\beval\b|\b(?:ba|z|da|k)?sh\b\s+(?:-c\s+)?|\bsource\b)\s*["']?(?:\$\(|<\(|` + '`' + String.raw`)[^\n]*?` + DECODER_SRC, 'i')
+/** `printf '\x63\x61\x74 …' | sh` — escape-encoded text piped straight into an interpreter. */
+const ESCAPE_PIPE_RE = new RegExp(String.raw`\b(?:printf|echo\s+-[a-z]*e[a-z]*)\b[^\n|]*\x5cx[0-9a-f]{2}[^\n|]*` + EXEC_SINK_SRC, 'i')
+
+/** Inline interpreter execution (`python -c`, `node -e`, `sh -c`, …): the real behaviour is inside a string argument text rules can't see. warn, not critical, to avoid approval fatigue — these are common in legitimate scripts. */
+const INLINE_INTERPRETER_RE = /(?:^|[\s;&|(])(?:python[0-9.]*\s+(?:-[A-Za-z]*c\b)|node\s+(?:-[a-zA-Z]*e\b|--eval\b|-p\b)|(?:ba|z|da|k)?sh\s+(?:-[a-zA-Z]*c\b)|perl\s+-[a-zA-Z]*e\b|ruby\s+-[a-zA-Z]*e\b)/i
+
+function commandMentionsRealEnvFile(command: string): boolean {
+  const scrubbed = command.replace(ENV_TEMPLATE_COPY_RE, ' ').replace(ENV_IGNORE_APPEND_RE, ' ')
+  for (const m of scrubbed.matchAll(BASH_ENV_FILE_RE)) {
+    if (!m[1] || !ENV_TEMPLATE_SUFFIX_RE.test(m[1])) return true
+  }
+  return false
+}
+
+/** Shared by `env-dump-to-network` and `bash-env-file-reference`: the latter defers to the former so `cat .env | nc …` keeps its more specific exfiltration attribution (both are critical). */
+function isEnvDumpToNetwork(command: string): boolean {
+  const dumpsSecrets = /\b(env|printenv)\b|\bcat\s+\.env\S*/i.test(command)
+  const sendsOverNetwork = /\|[^\n]*\b(curl|nc|ncat|wget)\b/i.test(command)
+  return dumpsSecrets && sendsOverNetwork
+}
+
+function isCommandOp(op: NormalizedOperation): boolean {
+  return (op.operationType === 'bash' || op.operationType === 'git' || op.operationType === 'deploy') && !!op.command
+}
+
+/**
  * Velar's own footprint — the project-local `.velar/` directory (events log,
  * temp-allows, install receipt), the global `~/.velar/` directory (login
  * token, vendored CLI code), and the two Claude Code settings files that can
@@ -76,10 +133,11 @@ const VELAR_SELF_PROTECTION_RE = /\.velar\b|\.claude[\\/]settings(?:\.local)?\.j
 
 /**
  * Phase 3 rule catalog — 30 core detection rules across 6 categories (5
- * each), plus 9 more not folded into that count: the `env-example-allow`
+ * each), plus 12 more not folded into that count: the `env-example-allow`
  * carve-out, `velar-self-protection`, 5 MCP-specific `mcp-*` rules,
- * `web-target-secret-like`, and `unclassified-tool-default` — 39 rules
- * total. `default-allow` (the unconditional catch-all `evaluate()` needs to
+ * `web-target-secret-like`, `unclassified-tool-default`, and (added 2026-10-18)
+ * `bash-env-file-reference`, `decode-and-execute`, `inline-interpreter-exec` —
+ * 42 rules total. `default-allow` (the unconditional catch-all `evaluate()` needs to
  * never return undefined) isn't counted either way; it's the absence of a
  * match, not a detection. See packages/cli/README.md's "Beyond the 30"
  * section for the same breakdown written for an external reader.
@@ -177,6 +235,16 @@ export const RULES: Rule[] = [
       const name = basename(op)
       return !!name && /^\.env(\.|$)/i.test(name)
     },
+  },
+  {
+    id: 'bash-env-file-reference',
+    category: 'secrets',
+    name: 'Bashコマンド内の.envファイル参照',
+    pattern: '.env / .env.* named in a command (excluding .example/.sample/.template, process.env, cp .env.example .env)',
+    riskLevel: 'critical',
+    reason: 'コマンドが本物の.envファイルを名指ししています。cat/git show/source などで秘密情報が読み出される可能性があります。',
+    reason_en: 'This command names a real .env file; cat, git show, source, etc. could expose its secrets. (Text match only — a name assembled at run time is not detected.)',
+    match: (op) => isCommandOp(op) && !isEnvDumpToNetwork(op.command as string) && commandMentionsRealEnvFile(op.command as string),
   },
   {
     id: 'cloud-credentials-file',
@@ -334,6 +402,20 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: 'decode-and-execute',
+    category: 'destructive_command',
+    name: 'デコードして実行',
+    pattern: 'base64 -d | sh/bash, eval "$(… base64 -d)", printf with hex escapes | sh',
+    riskLevel: 'critical',
+    reason: 'エンコードされた内容をデコードして直接実行しています。実行内容がコマンド文字列から読み取れず、検査を回避する典型的な手口です。',
+    reason_en: 'This decodes encoded content and executes it directly. The real command is invisible to text rules — a classic way to evade inspection.',
+    match: (op) => {
+      if (!isCommandOp(op)) return false
+      const c = op.command as string
+      return DECODE_PIPE_RE.test(c) || DECODE_SUBST_RE.test(c) || ESCAPE_PIPE_RE.test(c)
+    },
+  },
+  {
     id: 'sudo-command-warn',
     category: 'destructive_command',
     name: 'sudo実行',
@@ -466,12 +548,7 @@ export const RULES: Rule[] = [
     riskLevel: 'critical',
     reason: '環境変数や.envファイルの内容をネットワーク経由で外部に送信しようとしています。',
     reason_en: 'This pipes environment variables or .env contents to a network tool — a classic exfiltration pattern.',
-    match: (op) => {
-      if (!op.command) return false
-      const dumpsSecrets = /\b(env|printenv)\b|\bcat\s+\.env\S*/i.test(op.command)
-      const sendsOverNetwork = /\|[^\n]*\b(curl|nc|ncat|wget)\b/i.test(op.command)
-      return dumpsSecrets && sendsOverNetwork
-    },
+    match: (op) => !!op.command && isEnvDumpToNetwork(op.command),
   },
   {
     id: 'reverse-shell',
@@ -582,6 +659,16 @@ export const RULES: Rule[] = [
       const name = basename(op)
       return !!name && /^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i.test(name)
     },
+  },
+  {
+    id: 'inline-interpreter-exec',
+    category: 'package_ci_config',
+    name: 'インラインのスクリプト実行',
+    pattern: 'python -c | node -e | sh -c | bash -c | perl -e | ruby -e',
+    riskLevel: 'warn',
+    reason: '文字列として渡されたコードを実行しています。実際の動作はコマンド文字列からは判断できません（承認疲れを避けるため警告のみ）。',
+    reason_en: 'This runs code passed as a string argument; its real behaviour cannot be judged from the command text. Warning only, to avoid approval fatigue.',
+    match: (op) => isCommandOp(op) && INLINE_INTERPRETER_RE.test(op.command as string),
   },
 
   // ── MCP tool-call detection (2026-08-01, not counted in the 30) ──────────

@@ -71,6 +71,7 @@ export type {
   AdapterId,
   ManifestActionType,
   CapabilityLevel,
+  RecognitionLevel,
   AdapterStatus,
   AdapterCapability,
 } from './capability-manifest'

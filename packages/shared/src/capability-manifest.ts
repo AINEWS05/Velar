@@ -18,6 +18,15 @@
 export type AdapterId = 'claude-code' | 'codex' | 'cursor'
 export type ManifestActionType = 'file_read' | 'file_write' | 'bash' | 'git' | 'deploy' | 'mcp_tool_call' | 'unclassified'
 export type CapabilityLevel = 'block' | 'observe' | 'unsupported'
+/**
+ * What Velar's own rule engine can RECOGNISE about an operation, independent
+ * of whether the host agent will honour a deny. 'structured' = a normalised
+ * file path / operation type is judged (e.g. the Read tool's file_path);
+ * 'text' = only a command string is pattern-matched, so anything the string
+ * doesn't spell out literally (assembled names, globs, interpreter bodies)
+ * is invisible; 'none' = no recognition for this action type.
+ */
+export type RecognitionLevel = 'structured' | 'text' | 'none'
 export type AdapterStatus = 'GA' | 'Beta' | 'Preview' | 'Planned' | 'Unsupported'
 
 export interface AdapterCapability {
@@ -25,7 +34,17 @@ export interface AdapterCapability {
   displayName: string
   status: AdapterStatus
   /** Per-action-type capability. 'block' = can prevent it before it runs. 'observe' = can see it happened but not stop it. 'unsupported' = no integration exists at all. */
-  capabilities: Record<ManifestActionType, CapabilityLevel>
+  /**
+   * AXIS 1 — does the HOST honour a deny? (formerly `capabilities`)
+   * Per-action-type: 'block' = the host will not run the operation when the hook says deny. 'observe' = the host runs it regardless (we can only see it). 'unsupported' = no integration exists. Says nothing about whether Velar's rules would recognise a dangerous operation — see `ruleRecognition`.
+   */
+  hostEnforcement: Record<ManifestActionType, CapabilityLevel>
+  /**
+   * AXIS 2 — what do Velar's RULES recognise? A host that blocks perfectly still only blocks what the rules flag. See `RecognitionLevel`.
+   */
+  ruleRecognition: Record<ManifestActionType, RecognitionLevel>
+  /** Free-text limits of rule recognition for a specific action type (e.g. why Bash is 'text'). Rendered next to the support table. */
+  recognitionNotes?: Partial<Record<ManifestActionType, string>>
   /**
    * Free-text qualifier for a specific action type, shown alongside its
    * capability cell wherever a single block/observe/unsupported value can't
@@ -40,6 +59,10 @@ export interface AdapterCapability {
 }
 
 const ALL_ACTION_TYPES: ManifestActionType[] = ['file_read', 'file_write', 'bash', 'git', 'deploy', 'mcp_tool_call', 'unclassified']
+
+function allNone(): Record<ManifestActionType, RecognitionLevel> {
+  return Object.fromEntries(ALL_ACTION_TYPES.map((t) => [t, 'none'])) as Record<ManifestActionType, RecognitionLevel>
+}
 
 function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
   return Object.fromEntries(ALL_ACTION_TYPES.map((t) => [t, 'unsupported'])) as Record<ManifestActionType, CapabilityLevel>
@@ -95,7 +118,7 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
     id: 'claude-code',
     displayName: 'Claude Code',
     status: 'GA',
-    capabilities: {
+    hostEnforcement: {
       ...(Object.fromEntries(
         ALL_ACTION_TYPES.filter((t) => t !== 'mcp_tool_call' && t !== 'unclassified').map((t) => [t, 'block']),
       ) as Record<Exclude<ManifestActionType, 'mcp_tool_call' | 'unclassified'>, CapabilityLevel>),
@@ -109,6 +132,19 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
       // silently default-allowed. See `notes.unclassified` below.
       unclassified: 'observe',
     },
+    ruleRecognition: {
+      file_read: 'structured',
+      file_write: 'structured',
+      bash: 'text',
+      git: 'text',
+      deploy: 'text',
+      mcp_tool_call: 'text',
+      unclassified: 'none',
+    },
+    recognitionNotes: {
+      bash:
+        'Bash/git/deployは「コマンド文字列に対する文字列ルール」でのみ判定します（rm -rf、force push、秘密情報らしき文字列、.envの名指し等）。コマンドが実行時に何を読み書きするかは理解しません。変数展開で組み立てたファイル名、glob（cat .e*）、引用符分割、python -c / node -e の内部、git経由の間接参照は認識できません。Velarはサンドボックスではありません — Claude Codeのpermissions.denyやOSレベルの隔離との併用を推奨します。',
+    },
     notes: {
       mcp_tool_call:
         '既知の危険パターン（tool名にdelete/drop/purge/destroy/remove等）と、秘密情報・.env参照・本番DB接続文字列らしき引数はcritical判定（block相当）に到達します。それ以外の未知のツール呼び出しはwarn（observeのみ、既定）— unclassifiedToolRisk設定でcriticalに引き上げ可能です。',
@@ -120,7 +156,7 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
     id: 'codex',
     displayName: 'OpenAI Codex',
     status: 'Preview',
-    capabilities: {
+    hostEnforcement: {
       file_read: 'unsupported',
       file_write: 'block',
       bash: 'observe',
@@ -128,6 +164,15 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
       deploy: 'unsupported',
       mcp_tool_call: 'unsupported',
       unclassified: 'unsupported',
+    },
+    ruleRecognition: {
+      file_read: 'none',
+      file_write: 'structured',
+      bash: 'text',
+      git: 'none',
+      deploy: 'none',
+      mcp_tool_call: 'none',
+      unclassified: 'none',
     },
     notes: {
       file_write:
@@ -139,7 +184,8 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
     id: 'cursor',
     displayName: 'Cursor',
     status: 'Planned',
-    capabilities: allUnsupported(),
+    hostEnforcement: allUnsupported(),
+    ruleRecognition: allNone(),
   },
 ] as const
 
@@ -152,7 +198,7 @@ export function getAdapterCapability(id: AdapterId): AdapterCapability {
 /** True if the adapter can currently block OR observe at least one action type — i.e. there's a real, working integration today. */
 export function isCurrentlySupported(id: AdapterId): boolean {
   const adapter = getAdapterCapability(id)
-  return Object.values(adapter.capabilities).some((c) => c === 'block' || c === 'observe')
+  return Object.values(adapter.hostEnforcement).some((c) => c === 'block' || c === 'observe')
 }
 
 /** Adapter ids with at least one 'block' or 'observe' capability today — i.e. what public copy may describe as "supported" without a coming-soon qualifier. */

@@ -10,7 +10,7 @@
  * block matches this function's current output — a hand-edit of the table
  * that drifts from the manifest fails the test.
  */
-import { CAPABILITY_MANIFEST, type AdapterCapability, type CapabilityLevel } from '@velar-dev/shared'
+import { CAPABILITY_MANIFEST, type AdapterCapability, type CapabilityLevel, type RecognitionLevel } from '@velar-dev/shared'
 
 export const SUPPORT_TABLE_START_MARKER = '<!-- SUPPORT-TABLE:START (generated from packages/shared/src/capability-manifest.ts — do not hand-edit; run `pnpm --filter @velar-dev/cli run gen:support-table`) -->'
 export const SUPPORT_TABLE_END_MARKER = '<!-- SUPPORT-TABLE:END -->'
@@ -31,21 +31,57 @@ const ACTION_TYPE_LABEL: Record<string, string> = {
   deploy: 'デプロイ',
 }
 
+/** AXIS 1 — does the host honour a deny? */
 const CAPABILITY_LABEL: Record<CapabilityLevel, string> = {
-  block: '🛑 ブロック可',
-  observe: '👁 検知のみ',
+  block: '🛑 denyが有効（実行を止める）',
+  observe: '👁 止まらない（検知・記録のみ）',
   unsupported: '—',
 }
 
-export function renderSupportTableMarkdown(newline: string = '\n'): string {
+/** AXIS 2 — what do Velar's rules recognise? */
+const RECOGNITION_LABEL: Record<RecognitionLevel, string> = {
+  structured: '🎯 パス/操作を構造判定',
+  text: '🔤 コマンド文字列の一致のみ',
+  none: '—',
+}
+
+function renderAxisTable<T extends string>(
+  labelOf: Record<T, string>,
+  pick: (adapter: AdapterCapability, actionType: string) => T,
+  newline: string,
+): string {
   const actionTypes = Object.keys(ACTION_TYPE_LABEL)
   const header = `| ツール | ステータス | ${actionTypes.map((t) => ACTION_TYPE_LABEL[t]).join(' | ')} |`
   const divider = `| --- | --- | ${actionTypes.map(() => '---').join(' | ')} |`
   const rows = CAPABILITY_MANIFEST.map((adapter) => {
-    const cells = actionTypes.map((t) => CAPABILITY_LABEL[adapter.capabilities[t as keyof typeof adapter.capabilities]])
+    const cells = actionTypes.map((t) => labelOf[pick(adapter, t)])
     return `| ${adapter.displayName} | ${STATUS_LABEL[adapter.status]} | ${cells.join(' | ')} |`
   })
   return [header, divider, ...rows].join(newline)
+}
+
+/**
+ * Two separate tables, on purpose: "the host will stop it if we say deny"
+ * and "Velar's rules can tell it is dangerous" are independent facts. A
+ * single "ブロック可" cell conflated them and let the Bash row overclaim
+ * (see apps/web/docs/security/2026-10-18-bash-env-read-bypass.md).
+ */
+export function renderSupportTableMarkdown(newline: string = '\n'): string {
+  const hostTable = renderAxisTable(CAPABILITY_LABEL, (a, t) => a.hostEnforcement[t as keyof typeof a.hostEnforcement], newline)
+  const recTable = renderAxisTable(RECOGNITION_LABEL, (a, t) => a.ruleRecognition[t as keyof typeof a.ruleRecognition], newline)
+  const notes = CAPABILITY_MANIFEST.flatMap((a) =>
+    a.recognitionNotes?.bash ? [`- **${a.displayName} / bashコマンド・git・デプロイ:** ${a.recognitionNotes.bash}`] : [],
+  )
+  return [
+    '**① ホストがdenyを守るか**（Velarが「止める」と判定したとき、エージェント側が実際に実行を止めるか）',
+    '',
+    hostTable,
+    '',
+    '**② Velarのルールが何を認識するか**（そもそも危険な操作だと判定できるか。①が「止める」でも、②で認識できなければ止まりません）',
+    '',
+    recTable,
+    ...(notes.length ? ['', ...notes] : []),
+  ].join(newline)
 }
 
 export function renderSupportTableBlock(newline: string = '\n'): string {

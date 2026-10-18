@@ -16,8 +16,9 @@ describe('support table generation', () => {
   it('lists every adapter in the manifest exactly once', () => {
     const table = renderSupportTableMarkdown()
     for (const adapter of CAPABILITY_MANIFEST) {
-      const occurrences = table.split(adapter.displayName).length - 1
-      expect(occurrences).toBe(1)
+      // One row per table (host enforcement, rule recognition) — two tables on purpose.
+      const rows = table.split(/\r?\n/).filter((l) => l.startsWith(`| ${adapter.displayName} |`))
+      expect(rows).toHaveLength(2)
     }
   })
 

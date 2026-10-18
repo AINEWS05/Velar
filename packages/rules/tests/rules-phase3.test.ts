@@ -4,7 +4,7 @@ import type { Rule } from '../src/index'
 import type { NormalizedOperation } from '@velar-dev/shared'
 
 describe('RULES catalog — Phase 3 shape', () => {
-  it('has exactly 30 detection rules across 6 categories, plus 10 non-counted infrastructure entries (2 original + 5 mcp-* + 3 self-protection/web/unclassified, added 2026-08-01)', () => {
+  it('has exactly 30 detection rules across 6 categories, plus 13 non-counted infrastructure entries (2 original + 5 mcp-* + 3 self-protection/web/unclassified, added 2026-08-01, + 3 bash-bypass rules added 2026-10-18)', () => {
     const infra = new Set([
       'env-example-allow',
       'default-allow',
@@ -16,10 +16,13 @@ describe('RULES catalog — Phase 3 shape', () => {
       'velar-self-protection',
       'web-target-secret-like',
       'unclassified-tool-default',
+      'bash-env-file-reference',
+      'decode-and-execute',
+      'inline-interpreter-exec',
     ])
     const detectionRules = RULES.filter((r) => !infra.has(r.id))
     expect(detectionRules).toHaveLength(30)
-    expect(RULES).toHaveLength(40)
+    expect(RULES).toHaveLength(43)
   })
 
   it('every rule has id, category, name, pattern, riskLevel, reason, reason_en', () => {
@@ -51,6 +54,9 @@ describe('RULES catalog — Phase 3 shape', () => {
       'velar-self-protection',
       'web-target-secret-like',
       'unclassified-tool-default',
+      'bash-env-file-reference',
+      'decode-and-execute',
+      'inline-interpreter-exec',
     ])
     const byCategory: Record<string, number> = {}
     for (const rule of RULES) {
@@ -123,6 +129,9 @@ describe('RULES catalog — ordering is deliberate (first-match-wins is part of 
       'velar-self-protection',
       'web-target-secret-like',
       'unclassified-tool-default',
+      'bash-env-file-reference',
+      'decode-and-execute',
+      'inline-interpreter-exec',
     ])
     const detectionRules = RULES.filter((r) => !infra.has(r.id))
     let lastSeenCategoryRank = -1

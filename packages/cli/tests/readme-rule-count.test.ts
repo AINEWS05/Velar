@@ -1,5 +1,5 @@
 /**
- * README.md states the rule count in prose ("Rules (39)", "30 + 9 = 39") —
+ * README.md states the rule count in prose ("Rules (42)", "30 + 12 = 42") —
  * numbers a human typed by hand, not generated. This test is the guard
  * against drift: it derives the real counts from `@velar-dev/rules`' own
  * `RULES` array and fails if README.md's stated numbers (or the specific
@@ -27,6 +27,9 @@ const SPECIAL_RULE_IDS = [
   'web-target-secret-like',
   'velar-self-protection',
   'env-example-allow',
+  'bash-env-file-reference',
+  'decode-and-execute',
+  'inline-interpreter-exec',
 ]
 
 describe('README.md rule counts vs. @velar-dev/rules RULES array', () => {
@@ -35,28 +38,28 @@ describe('README.md rule counts vs. @velar-dev/rules RULES array', () => {
     expect(defaultAllow).toHaveLength(1)
   })
 
-  it('total detection rules (RULES minus default-allow) is 39', () => {
+  it('total detection rules (RULES minus default-allow) is 42', () => {
     const detectionRules = RULES.filter((r) => r.id !== 'default-allow')
-    expect(detectionRules).toHaveLength(39)
+    expect(detectionRules).toHaveLength(42)
   })
 
-  it('the 9 special rules README.md names all still exist in RULES', () => {
+  it('the 12 special rules README.md names all still exist in RULES', () => {
     const ids = new Set(RULES.map((r) => r.id))
     for (const id of SPECIAL_RULE_IDS) {
       expect(ids.has(id)).toBe(true)
     }
   })
 
-  it('30 core (categorized-table) rules + 9 special rules = 39, matching README.md', () => {
+  it('30 core (categorized-table) rules + 12 special rules = 42, matching README.md', () => {
     const detectionRules = RULES.filter((r) => r.id !== 'default-allow')
     const coreRules = detectionRules.filter((r) => !SPECIAL_RULE_IDS.includes(r.id))
     expect(coreRules).toHaveLength(30)
-    expect(coreRules.length + SPECIAL_RULE_IDS.length).toBe(39)
+    expect(coreRules.length + SPECIAL_RULE_IDS.length).toBe(42)
   })
 
-  it('README.md states the total as 39, not a stale count', () => {
-    expect(readme).toMatch(/## Rules \(39\)/)
-    expect(readme).toContain('30 + 9 = 39')
+  it('README.md states the total as 42, not a stale count', () => {
+    expect(readme).toMatch(/## Rules \(42\)/)
+    expect(readme).toContain('30 + 12 = 42')
     expect(readme).not.toMatch(/## Rules \(30\)/)
   })
 })

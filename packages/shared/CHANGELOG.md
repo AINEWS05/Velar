@@ -2,6 +2,14 @@
 
 All notable changes to `@velar-dev/shared` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.3.1 — 2026-10-18
+
+Released together with `@velar-dev/cli@0.4.7`.
+
+### Changed (breaking for direct consumers of the manifest)
+
+- `AdapterCapability.capabilities` is renamed `hostEnforcement` ("does the host honour a deny?"), and a separate `ruleRecognition` ("what do Velar's rules recognise?": `structured` | `text` | `none`) is added, plus optional `recognitionNotes`. A single "can block" value conflated the two and overclaimed for Bash. New exported type: `RecognitionLevel`.
+
 ## 0.3.0 — 2026-08-01
 
 Released together with `@velar-dev/cli@0.3.0` — see [its CHANGELOG](https://www.npmjs.com/package/@velar-dev/cli?activeTab=readme) for the full user-facing behavior change.
