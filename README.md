@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://usevelar.com/brand/mark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://usevelar.com/brand/mark-light.svg">
+    <img src="https://usevelar.com/brand/mark-light.svg" alt="Velar" width="96" height="96">
+  </picture>
+</p>
+
 # Velar
 
 Pre-execution approval for AI coding agents. Velar blocks dangerous operations before they run — and sees nothing else.
