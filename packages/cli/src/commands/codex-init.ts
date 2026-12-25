@@ -1,32 +1,39 @@
 import path from 'node:path'
-import { runCodexInit } from '../codex-hooks-merge'
+import { CODEX_MEASURED } from '@usevelar/shared'
+import { CODEX_HOOK_TIMEOUT, runCodexInit } from '../codex-hooks-merge'
+import { CODEX_MIN_ON_FAILURE } from '../codex-version'
+import { findLegacyHookFiles, legacyReplacedNotice } from '../legacy-package'
 import { runHookSelfTest, type HookSelfTestTarget } from '../hook-selftest'
 import { readInstallReceipt, CODEX_RECEIPT_FILE_NAME } from '../install-receipt'
-import { loadConfig, resolveApiBaseUrl } from '../config'
+import { loadConfig } from '../config'
+import { setUpLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
 
 /**
  * `velar codex-init` — installs the Velar PreToolUse hook into
  * `.codex/hooks.json` for Codex CLI. Kept as its own command (not folded
- * into `velar init`) because Codex support is Preview-status and partial:
- * see packages/shared/src/capability-manifest.ts. Only file-write
- * (apply_patch) denial is actually enforced by Codex today; Bash detection
- * is observe-only. This command's own output says so explicitly rather
- * than implying parity with the Claude Code adapter.
+ * into `velar init`) because Codex support is Preview-status: whether Codex
+ * honours a deny depends on its version and the OS, and only some of those
+ * are measured (packages/shared/src/capability-manifest.ts,
+ * docs/design/codex-hook-verification.md). This command's own output says
+ * so explicitly rather than implying parity with the Claude Code adapter.
  *
  * Self-test scope is narrower than `velar init`'s: only the benign
  * allow-case self-test runs here (proves the hook process spawns and
  * exits 0 for the process). There is no Codex-shaped critical-block
- * self-test wired up yet — `velar doctor`/`velar test` remain Claude-only
- * for now; extending them to Codex is a follow-up, not done in this pass.
+ * self-test wired up yet — `velar test` remains Claude-only. `velar doctor`
+ * reports the Codex version, onFailure and whether Codex trusts the hook.
  *
  * IMPORTANT: writing hooks.json alone does not make Codex trust and run
- * the hook. Codex requires either an interactive hook-trust review (first
- * real Codex session in this project) or `--dangerously-bypass-hook-trust`
- * — this command cannot grant that trust itself.
+ * the hook. Codex skips a hook that is new or was changed in any way until a
+ * person reviews it (`/hooks`) or passes `--dangerously-bypass-hook-trust` —
+ * this command cannot grant that trust itself, and says so again on every
+ * change.
  */
-export async function codexInitCommand(cwd: string = process.cwd()): Promise<number> {
+export async function codexInitCommand(cwd: string = process.cwd(), argv: string[] = []): Promise<number> {
+  if (!setUpLanguage(argv)) return 1
   try {
+    const legacyBefore = findLegacyHookFiles(cwd)
     const result = runCodexInit(cwd)
 
     if (result.alreadyInstalled) {
@@ -36,6 +43,8 @@ export async function codexInitCommand(cwd: string = process.cwd()): Promise<num
     } else {
       console.log(`✔ Velar hook installed in ${result.hooksPath}`)
     }
+    const legacyNotice = legacyReplacedNotice(legacyBefore, cwd)
+    if (legacyNotice) console.log(legacyNotice)
     if (result.backupPath) {
       console.log(`  Existing hooks.json backed up to ${result.backupPath}`)
     }
@@ -69,23 +78,32 @@ export async function codexInitCommand(cwd: string = process.cwd()): Promise<num
     })()
 
     console.log('')
-    console.log('IMPORTANT — Codex support is Preview and partial (empirically verified, not assumed):')
-    console.log('  - File writes (apply_patch): Velar can genuinely BLOCK dangerous ones.')
-    console.log('  - Bash commands: Velar detects and logs risky ones, but cannot currently stop Codex from running them.')
-    console.log('  Compare with Claude Code, where every operation type is blocked.')
+    const codex = result.codexVersion ? `Codex ${result.codexVersion}` : 'Codex (its version could not be read, or it is a pre-release)'
+    if (result.onFailure) {
+      console.log(`✔ If the hook fails or takes longer than ${CODEX_HOOK_TIMEOUT} seconds, the operation is blocked (onFailure: "block", ${codex}).`)
+    } else {
+      console.log(`⚠ onFailure: "block" was not written for ${codex}: it needs Codex ${CODEX_MIN_ON_FAILURE} or later.`)
+      console.log('  On macOS and Linux an operation is still blocked when the hook cannot start or crashes, but not when it takes too long.')
+      console.log('  Update Codex, then run codex-init again.')
+    }
     console.log('')
-    console.log('Codex also requires you to trust this hook before it runs: start a real Codex session in this')
-    console.log('project once (Codex will prompt to review the new hook), or pass --dangerously-bypass-hook-trust')
-    console.log('to `codex`/`codex exec` yourself if you already vet hook sources that way.')
+    console.log('IMPORTANT — Codex support is Preview. Whether Codex honours a block depends on its version and your OS:')
+    console.log(`  - Measured (${CODEX_MEASURED}): Bash commands, file writes and MCP calls are blocked.`)
+    console.log('  - Codex 0.144.6 on Windows ran Bash commands although the hook said no.')
+    console.log('  - Every other version and OS, newer Codex on Windows included: not measured.')
+    console.log('')
+    console.log(
+      result.alreadyInstalled
+        ? 'Codex runs this hook only after you have reviewed it. `velar doctor` shows whether you have.'
+        : `⚠ Codex SKIPS this hook until you review it${result.upgraded ? ' again, because it was changed' : ''}: start \`codex\` in this project, open /hooks and trust it.`,
+    )
+    console.log('  `codex exec` does not ask; without that review it runs commands unchecked. --dangerously-bypass-hook-trust')
+    console.log('  runs hooks without the review, if you already vet hook sources in another way.')
 
     if (selfTestOk) {
       const config = loadConfig()
-      await recordLifecycleMilestone(
-        result.velarDir,
-        'init_success',
-        { tenantId: config?.orgId, projectName: path.basename(cwd) },
-        config ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } } : {},
-      )
+      // Queued only: an init command uses no network. It goes out with the next reported operation.
+      await recordLifecycleMilestone(result.velarDir, 'init_success', { tenantId: config?.orgId, projectName: path.basename(cwd) })
     }
 
     return selfTestOk ? 0 : 1

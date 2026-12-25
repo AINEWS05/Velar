@@ -16,8 +16,7 @@ import crypto from 'node:crypto'
  * this machine, and it isn't defeated by an honest bug or a copy-paste
  * mistake. It does not defend against an attacker who already has
  * arbitrary read access to this machine's filesystem — the same threat
- * model the existing temp-allow.ts grant and vendored-hook trust already
- * operate under.
+ * model vendored-hook trust already operates under.
  */
 export function permitSecretPath(homeDir: string = os.homedir()): string {
   return path.join(homeDir, '.velar', 'permit-secret')

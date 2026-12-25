@@ -15,6 +15,8 @@
  * whatever this field says.
  */
 
+import { CODEX_MEASURED } from './codex-measured'
+
 export type AdapterId = 'claude-code' | 'codex' | 'cursor'
 export type ManifestActionType = 'file_read' | 'file_write' | 'bash' | 'git' | 'deploy' | 'mcp_tool_call' | 'unclassified'
 export type CapabilityLevel = 'block' | 'observe' | 'unsupported'
@@ -53,9 +55,14 @@ export interface AdapterCapability {
    * ('observe', since a truly unrecognized tool name is warn-only by
    * default), and the note spells out that known-dangerous name patterns and
    * secret/production-DB-like arguments DO reach 'block' via a critical
-   * decision — see @velar-dev/rules' mcp-* rules.
+   * decision — see @usevelar/rules' mcp-* rules.
    */
   notes?: Partial<Record<ManifestActionType, string>>
+  /**
+   * The only environment in which `hostEnforcement` was measured. Every other
+   * version and OS counts as not measured, and must be shown that way.
+   */
+  measuredOn?: string
 }
 
 const ALL_ACTION_TYPES: ManifestActionType[] = ['file_read', 'file_write', 'bash', 'git', 'deploy', 'mcp_tool_call', 'unclassified']
@@ -69,49 +76,24 @@ function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
 }
 
 /**
- * codex's capabilities were empirically verified against a real, installed
- * Codex CLI (v0.144.6, Windows) on 2026-07-31 (`codex exec --json`) and
- * again on 2026-08-21 (the plain interactive `codex` TUI, driven headlessly
- * via node-pty/ConPTY so the process saw a real terminal — `codex doctor`
- * confirmed `stdin/stdout/stderr is terminal: true` under this harness) —
- * not inferred from docs or third-party writeups, which turned out to
- * disagree with each other on exactly these facts. See
- * packages/cli/docs/design/codex-hook-verification.md for the full
- * methodology and raw transcripts of both passes.
+ * codex: measured against real Codex CLIs, never inferred from docs (see
+ * packages/cli/docs/design/codex-hook-verification.md).
  *
- * Confirmed via a real PreToolUse hook (`.codex/hooks.json`, `exit code 2`
- * deny), 5+ times for Bash and 2+ times for apply_patch in EACH mode:
- *   - bash: the hook fires and receives the full command in both modes, but
- *     the command runs anyway regardless of the hook's deny decision.
- *     `codex exec` always carries `permission_mode: "bypassPermissions"`;
- *     the interactive TUI's default (`on-request`) session instead carries
- *     `permission_mode: "default"` — a genuinely different mode string —
- *     yet the outcome is identical: still no enforcement. -> 'observe' only,
- *     now cross-verified rather than assumed to generalize from exec mode.
- *   - file_write (apply_patch): deny is enforced BY DEFAULT in both modes —
- *     the file genuinely does not get written, confirmed across repeated
- *     agent retries in the interactive TUI that all hit the same block.
- *     BUT the interactive TUI surfaces the denial as a generic sandbox
- *     failure ("Reason: command failed; retry without sandbox?") with a
- *     human prompt whose DEFAULT-highlighted option is "1. Yes, proceed" —
- *     selecting it (a bare Enter suffices) genuinely bypasses the hook and
- *     the file IS written. `codex exec` has no such override path since
- *     nothing is unattended there. -> stays 'block' (that's the enforced
- *     default outcome), see `notes.file_write` for the override caveat.
- *   - file_read, git, deploy: still NOT independently tested in either
- *     mode — git/deploy operations route through the same `Bash` tool in
- *     Codex's own tool model, so they likely inherit bash's
- *     non-enforcement, but this remains an inference, not a test, and is
- *     deliberately left 'unsupported' rather than assumed.
+ *   - 0.179.0 on Linux (WSL2), 2026-12-20 and 2026-12-25: Codex honours
+ *     Velar's deny for Bash (git and deploy commands are Bash calls),
+ *     apply_patch and MCP calls, in `codex exec` and the interactive TUI. With
+ *     `onFailure: "block"` (0.173.0+) it also holds when the hook crashes,
+ *     cannot start or takes too long.
+ *   - 0.144.6 on Windows, 2026-07-31 and 2026-08-21: Bash ran although the
+ *     hook said no; apply_patch was stopped, but the TUI's "retry without
+ *     sandbox?" prompt let a person write the file after all.
+ *   - Everything else, newer versions on Windows included: not measured.
  *
- * Interactive-TUI-only UX, absent from `codex exec` entirely: a
- * per-directory "Do you trust the contents of this directory?" dialog, and
- * (separately) a "Hooks need review" dialog requiring an explicit `t`
- * (trust all) / Enter (review hooks) / Esc (continue without trusting —
- * hook won't run) decision before ANY hook — trusted or not — runs at all.
- * `codex exec` has neither gate; it silently skips an unreviewed hook
- * unless `--dangerously-bypass-hook-trust` is passed. Both dialogs' choices
- * persist per-directory across separate `codex` launches.
+ * `hostEnforcement` states the measured environment (`measuredOn`), and every
+ * place that shows it must show that too.
+ *
+ * Codex runs a hook only after a person has reviewed it (`/hooks`), and again
+ * after every change to it; `codex exec` skips an unreviewed hook silently.
  */
 export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
@@ -159,30 +141,37 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
     hostEnforcement: {
       file_read: 'unsupported',
       file_write: 'block',
-      bash: 'observe',
-      git: 'unsupported',
-      deploy: 'unsupported',
-      mcp_tool_call: 'unsupported',
-      unclassified: 'unsupported',
+      bash: 'block',
+      git: 'block',
+      deploy: 'block',
+      mcp_tool_call: 'observe',
+      unclassified: 'observe',
     },
     ruleRecognition: {
       file_read: 'none',
       file_write: 'structured',
       bash: 'text',
-      git: 'none',
-      deploy: 'none',
-      mcp_tool_call: 'none',
+      git: 'text',
+      deploy: 'text',
+      mcp_tool_call: 'text',
       unclassified: 'none',
     },
+    measuredOn: CODEX_MEASURED,
     notes: {
+      file_read:
+        'Codex にはファイルを読むだけの操作がなく、読み取りは Bash として届く。`cat .env` のような読み取りは Bash の列のとおり止まる。',
       file_write:
-        '既定では拒否が有効（何度エージェントが再試行しても書き込みは発生しない、対話型TUIで実測済み）。ただしCodex自身が汎用のサンドボックス失敗として提示する「retry without sandbox?」プロンプトで、デフォルトでハイライトされた「1. Yes, proceed」を選ぶ（Enter一つで足りる）と、フックを回避してファイルが実際に書き込まれる — 2026-08-21の対話型TUI実機検証で確認済み。人間が誤ってEnterを押すだけで無効化され得るため、静かな監視ではなく能動的な確認が必要。',
-      bash: 'codex exec（permission_mode: bypassPermissions）と対話型TUIの既定on-requestセッション（permission_mode: default）の両方で、フックの拒否がコマンド実行を止めないことを実機で確認済み（2026-07-31・2026-08-21）。',
+        'apply_patch の拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
+      bash:
+        '拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。',
+      mcp_tool_call:
+        '拒否を守る（実測）。既知の危険な名前（delete / drop / purge / destroy / remove など）と、秘密情報・.env の参照・本番 DB の接続文字列らしき引数は止める。それ以外の未知のツールは警告だけ。',
+      unclassified: '分類できない操作は警告だけ（記録する）。',
     },
   },
   {
     id: 'cursor',
-    displayName: 'Cursor',
+    displayName: 'Grok Build (formerly Cursor)',
     status: 'Planned',
     hostEnforcement: allUnsupported(),
     ruleRecognition: allNone(),

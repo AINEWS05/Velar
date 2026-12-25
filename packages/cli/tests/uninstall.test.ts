@@ -18,7 +18,7 @@ beforeEach(() => {
   fs.mkdirSync(path.join(vendorCliRoot, 'dist'), { recursive: true })
   fs.writeFileSync(
     path.join(vendorCliRoot, 'package.json'),
-    JSON.stringify({ name: '@velar-dev/cli', version: '0.0.0-test' }),
+    JSON.stringify({ name: '@usevelar/cli', version: '0.0.0-test' }),
   )
   fs.writeFileSync(path.join(vendorCliRoot, 'dist', 'index.js'), '// fake cli entry\n')
 })
@@ -155,7 +155,7 @@ describe('runUninstall — Codex adapter (.codex/hooks.json)', () => {
   const codexHooksPath = () => path.join(tmpDir, '.codex', 'hooks.json')
 
   it('removes the Velar handler from .codex/hooks.json and removes .codex/ if left empty', () => {
-    const result = runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot })
+    const result = runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot, codexVersion: '0.179.0' })
     expect(fs.existsSync(codexHooksPath())).toBe(true)
 
     const uninstallResult = runUninstall(tmpDir)
@@ -167,7 +167,7 @@ describe('runUninstall — Codex adapter (.codex/hooks.json)', () => {
   })
 
   it('keeps other event types and unrelated PreToolUse handlers in hooks.json', () => {
-    runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot })
+    runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot, codexVersion: '0.179.0' })
     const before = JSON.parse(fs.readFileSync(codexHooksPath(), 'utf8'))
     before.hooks.SessionStart = [{ hooks: [{ type: 'command', command: 'echo hi' }] }]
     before.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: 'other-tool --check' }] })
@@ -184,7 +184,7 @@ describe('runUninstall — Codex adapter (.codex/hooks.json)', () => {
 
   it('both adapters installed: uninstall cleans up both without touching the other', () => {
     runInit(tmpDir, { vendorBaseDir, vendorCliRoot })
-    runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot })
+    runCodexInit(tmpDir, { vendorBaseDir, vendorCliRoot, codexVersion: '0.179.0' })
     const result = runUninstall(tmpDir)
     expect(result.removedFromLocalSettings).toBe(true)
     expect(result.removedFromCodexHooks).toBe(true)

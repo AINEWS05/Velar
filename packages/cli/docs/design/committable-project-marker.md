@@ -74,7 +74,7 @@ portable can go in a committed `.velar/` file.**
 
 ### Open questions for 4a-3
 
-- Exact `requiredRules` format — rule IDs (coupled to `@velar-dev/rules`'
+- Exact `requiredRules` format — rule IDs (coupled to `@usevelar/rules`'
   internal naming) vs. a category-level ("secrets", "destructive-commands")
   abstraction that's more stable across rule catalog changes.
 - Whether `velar doctor`'s "not protected but should be" warning needs a

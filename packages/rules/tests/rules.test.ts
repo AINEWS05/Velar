@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate } from '../src/index'
-import type { NormalizedOperation } from '@velar-dev/shared'
+import type { NormalizedOperation } from '@usevelar/shared'
 
 describe('evaluate — env file rules', () => {
   it('classifies reading .env.production as critical', () => {
@@ -95,18 +95,5 @@ describe('evaluate — default allow (99% silent pass-through)', () => {
 
     const results = safeOps.map((op) => evaluate(op))
     expect(results.every((r) => r.riskLevel === 'allow')).toBe(true)
-  })
-})
-
-describe('evaluate — local judgement latency', () => {
-  it('evaluates 1000 operations in well under 50ms total', () => {
-    const ops: NormalizedOperation[] = Array.from({ length: 1000 }, (_, i) => ({
-      operationType: 'bash',
-      command: `echo hello-${i}`,
-    }))
-    const start = performance.now()
-    for (const op of ops) evaluate(op)
-    const elapsed = performance.now() - start
-    expect(elapsed).toBeLessThan(50)
   })
 })

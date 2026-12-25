@@ -37,6 +37,15 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
     if (result.removedVelarDir) {
       console.log('✔ Removed .velar/ (event log, install receipt, temporary allows).')
     }
+    if (result.cursor.removed) {
+      console.log(
+        result.cursor.restoredOriginal
+          ? '✔ Removed Velar from .cursor/hooks.json (restored the pre-Velar file byte-for-byte).'
+          : result.cursor.deletedHooksFile
+            ? '✔ Removed .cursor/hooks.json (Velar had created it and nothing else was added).'
+            : "✔ Removed Velar's entries from .cursor/hooks.json.",
+      )
+    }
     if (result.removedEmptyClaudeDir) {
       console.log('✔ Removed .claude/ (it was left completely empty).')
     }

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ExecutionPermit } from '@velar-dev/shared'
-import { EXECUTION_PERMIT_VERSION } from '@velar-dev/shared'
+import type { ExecutionPermit } from '@usevelar/shared'
+import { EXECUTION_PERMIT_VERSION } from '@usevelar/shared'
 import { getOrCreatePermitSecret } from './permit-secret'
 
 type UnsignedPermit = Omit<ExecutionPermit, 'signature'>

@@ -65,14 +65,17 @@ describe('capability manifest', () => {
     }
   })
 
-  it('codex is Preview: file_write blocks, bash only observes, everything else unsupported (empirically verified — see packages/cli/docs/design/codex-hook-verification.md)', () => {
+  it('codex is Preview: what was measured to block, and where (packages/cli/docs/design/codex-hook-verification.md)', () => {
     const codex = getAdapterCapability('codex')
     expect(codex.status).toBe('Preview')
     expect(codex.hostEnforcement.file_write).toBe('block')
-    expect(codex.hostEnforcement.bash).toBe('observe')
+    for (const t of ['bash', 'git', 'deploy'] as const) expect(codex.hostEnforcement[t]).toBe('block')
+    expect(codex.hostEnforcement.mcp_tool_call).toBe('observe')
     expect(codex.hostEnforcement.file_read).toBe('unsupported')
-    expect(codex.hostEnforcement.git).toBe('unsupported')
-    expect(codex.hostEnforcement.deploy).toBe('unsupported')
+    // A level without its version, OS and date would claim more than was measured.
+    expect(codex.measuredOn).toMatch(/^Codex \d+\.\d+\.\d+, Linux \(WSL2\), \d{4}-\d{2}-\d{2}$/)
+    expect(codex.notes?.bash).toMatch(/0\.144\.6（Windows.*守られず/)
+    expect(codex.notes?.bash).toMatch(/未測定/)
   })
 
   it('isCurrentlySupported / currentlySupportedAdapterIds agree with each other', () => {

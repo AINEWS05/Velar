@@ -5,11 +5,16 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup-powershell.ts'],
+    projects: [
+      // The speed is measured first, with no other test file next to it.
+      { extends: true, test: { name: 'speed', include: ['tests/latency.test.ts'], sequence: { groupOrder: 0 } } },
+      { extends: true, test: { name: 'rules', include: ['tests/**/*.test.ts'], exclude: ['tests/latency.test.ts'], sequence: { groupOrder: 1 } } },
+    ],
   },
   resolve: {
     alias: {
-      '@velar-dev/shared': path.resolve(__dirname, '../shared/src/index.ts'),
+      '@usevelar/shared': path.resolve(__dirname, '../shared/src/index.ts'),
     },
   },
 })

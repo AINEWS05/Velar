@@ -8,6 +8,15 @@ import { fingerprintFile } from '../src/vendor'
 import type { HookSelfTestResult, HookSelfTestTarget } from '../src/hook-selftest'
 import type { VersionCheckFetchFn } from '../src/version-check'
 
+// Real paths: doctor checks that the node and CLI in the hook command exist (SECURITY_HARDENING #17).
+const NODE = process.execPath
+function realFile(...parts: string[]): string {
+  const p = path.join(tmpDir, ...parts)
+  fs.mkdirSync(path.dirname(p), { recursive: true })
+  if (!fs.existsSync(p)) fs.writeFileSync(p, '// test stand-in\n')
+  return p
+}
+
 let tmpDir: string
 let configDir: string
 
@@ -52,9 +61,9 @@ function writeMatchingReceipt(command: string, overrides: Partial<InstallReceipt
     cliVersion: '0.0.0-test',
     installedAt: new Date().toISOString(),
     vendorRoot: path.join(tmpDir, 'fake-vendor-root'),
-    vendorEntryPath: path.join(tmpDir, 'fake-vendor-root', 'index.js'),
+    vendorEntryPath: realFile('fake-vendor-root', 'index.js'),
     vendorEntryFingerprint: 'a'.repeat(64),
-    hookExecutable: '/usr/bin/node',
+    hookExecutable: NODE,
     hookArgs: [path.join(tmpDir, 'fake-vendor-root', 'index.js'), 'hook', 'pre-tool-use'],
     hookCommand: command,
     settingsPath: path.join(tmpDir, '.claude', 'settings.local.json'),
@@ -73,7 +82,8 @@ const failingSelfTest = (): HookSelfTestResult => ({
 const slowSelfTest = (): HookSelfTestResult => ({ ok: true, exitCode: 0, elapsedMs: 999, stderr: '' })
 
 /** Every test below disables the version-currency check (checkVersion: false) unless it's specifically testing that feature — otherwise every test would attempt a real network call to the npm registry. */
-const noVersionCheck = { checkVersion: false as const }
+// Pin the Claude Code version so doctor never runs the real `claude --version` in tests.
+const noVersionCheck = { checkVersion: false as const, claudeCodeVersion: '2.1.353' }
 
 describe('runDoctor — missing setup', () => {
   it('fails when neither settings.local.json nor settings.json exist', async () => {
@@ -93,8 +103,8 @@ describe('runDoctor — missing setup', () => {
 
 describe('runDoctor — vendored (0.2.0+) hook command, with a matching install receipt', () => {
   function setUp() {
-    const vendoredPath = path.join('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@velar-dev', 'cli', 'dist', 'index.js')
-    const cmd = `"/usr/bin/node" "${vendoredPath}" hook pre-tool-use`
+    const vendoredPath = realFile('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = `"${NODE}" "${vendoredPath}" hook pre-tool-use`
     writeSettingsLocal(cmd)
     writeMatchingReceipt(cmd)
     return cmd
@@ -150,7 +160,7 @@ describe('runDoctor — vendored (0.2.0+) hook command, with a matching install 
         return passingSelfTest()
       },
     })
-    expect(capturedTarget?.executable).toBe('/usr/bin/node')
+    expect(capturedTarget?.executable).toBe(NODE)
     expect(capturedTarget?.expectedFingerprint).toBe('a'.repeat(64))
     expect(capturedTarget?.vendorRoot).toBe(path.join(tmpDir, 'fake-vendor-root'))
   })
@@ -158,7 +168,7 @@ describe('runDoctor — vendored (0.2.0+) hook command, with a matching install 
 
 describe('runDoctor — no install receipt (pre-4a install or receipt deleted)', () => {
   it('skips execution rather than running an unverifiable command, and warns', async () => {
-    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     // deliberately no receipt written
     let selfTestCalled = false
     const result = await runDoctor(tmpDir, {
@@ -176,8 +186,8 @@ describe('runDoctor — no install receipt (pre-4a install or receipt deleted)',
   })
 
   it('warns when the receipt exists but no longer matches the registered command', async () => {
-    writeSettingsLocal('"/usr/bin/node" "/some/NEW/path/index.js" hook pre-tool-use')
-    writeMatchingReceipt('"/usr/bin/node" "/some/OLD/path/index.js" hook pre-tool-use')
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'NEW', 'path', 'index.js')}" hook pre-tool-use`)
+    writeMatchingReceipt(`"${NODE}" "${realFile('some', 'OLD', 'path', 'index.js')}" hook pre-tool-use`)
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
     expect(result.checks.find((c) => c.id === 'install-receipt')?.level).toBe('warn')
     expect(result.checks.find((c) => c.id === 'install-receipt')?.message).toContain('does not match')
@@ -198,8 +208,8 @@ describe('runDoctor — legacy (pre-0.2.0) bare hook command', () => {
 
 describe('runDoctor — hook matcher drift (2026-08-01)', () => {
   it('passes when the matcher is exactly `.*`', async () => {
-    const vendoredPath = path.join('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@velar-dev', 'cli', 'dist', 'index.js')
-    const cmd = `"/usr/bin/node" "${vendoredPath}" hook pre-tool-use`
+    const vendoredPath = realFile('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = `"${NODE}" "${vendoredPath}" hook pre-tool-use`
     writeSettingsLocalWithMatcher(cmd, '.*')
     writeMatchingReceipt(cmd)
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
@@ -208,8 +218,8 @@ describe('runDoctor — hook matcher drift (2026-08-01)', () => {
   })
 
   it('warns (but does not fail doctor outright) when the matcher has been narrowed to a subset of tools', async () => {
-    const vendoredPath = path.join('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@velar-dev', 'cli', 'dist', 'index.js')
-    const cmd = `"/usr/bin/node" "${vendoredPath}" hook pre-tool-use`
+    const vendoredPath = realFile('home', 'user', '.velar', 'vendor', '0.2.0', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = `"${NODE}" "${vendoredPath}" hook pre-tool-use`
     writeSettingsLocalWithMatcher(cmd, 'Bash')
     writeMatchingReceipt(cmd)
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
@@ -222,7 +232,7 @@ describe('runDoctor — hook matcher drift (2026-08-01)', () => {
 
 describe('runDoctor — legacy shared settings.json location', () => {
   it('warns that the hook is registered in the old shared-settings location', async () => {
-    writeLegacySettings('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeLegacySettings(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
     expect(result.checks.find((c) => c.id === 'settings-exists')?.level).toBe('warn')
     expect(result.checks.find((c) => c.id === 'settings-exists')?.message).toContain('legacy')
@@ -280,8 +290,8 @@ describe('runDoctor — real self-test integration (no injected stub)', () => {
 
 describe('runDoctor — version-currency check (2026-08-01)', () => {
   function setUpWithVersion(cliVersion: string) {
-    const vendoredPath = path.join('home', 'user', '.velar', 'vendor', cliVersion, 'node_modules', '@velar-dev', 'cli', 'dist', 'index.js')
-    const cmd = `"/usr/bin/node" "${vendoredPath}" hook pre-tool-use`
+    const vendoredPath = realFile('home', 'user', '.velar', 'vendor', cliVersion, 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = `"${NODE}" "${vendoredPath}" hook pre-tool-use`
     writeSettingsLocal(cmd)
     writeMatchingReceipt(cmd, { cliVersion })
   }
@@ -316,7 +326,7 @@ describe('runDoctor — version-currency check (2026-08-01)', () => {
     })
     const check = result.checks.find((c) => c.id === 'version-currency')
     expect(check?.level).toBe('warn')
-    expect(check?.message).toContain('npx @velar-dev/cli@latest init')
+    expect(check?.message).toContain('npx @usevelar/cli@latest init')
     expect(check?.message).not.toContain('SECURITY')
     expect(result.ok).toBe(true) // an available update alone never fails doctor
   })
@@ -364,7 +374,7 @@ describe('runDoctor — version-currency check (2026-08-01)', () => {
   })
 
   it('is skipped when there is no install receipt (nothing to compare)', async () => {
-    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     // deliberately no receipt written
     const result = await runDoctor(tmpDir, {
       selfTest: passingSelfTest,
@@ -377,31 +387,175 @@ describe('runDoctor — version-currency check (2026-08-01)', () => {
 
 describe('runDoctor — local-activity check (2026-09-05)', () => {
   it('reports zero activity with a neutral pass, not a warn, when there is no event history yet', async () => {
-    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
-    writeMatchingReceipt('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
+    writeMatchingReceipt(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
     const check = result.checks.find((c) => c.id === 'local-activity')
     expect(check?.level).toBe('pass')
     expect(check?.message).toContain('No local event history yet')
   })
 
-  it('summarizes blocked/asked counts from .velar/events.jsonl, without touching cloud reporting', async () => {
-    writeSettingsLocal('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
-    writeMatchingReceipt('"/usr/bin/node" "/some/path/index.js" hook pre-tool-use')
+  it('summarizes critical decisions (asked a person vs stopped without asking) from .velar/events.jsonl, without touching cloud reporting', async () => {
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
+    writeMatchingReceipt(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     const velarDir = path.join(tmpDir, '.velar')
     fs.mkdirSync(velarDir, { recursive: true })
     const now = new Date()
     fs.writeFileSync(
       path.join(velarDir, 'events.jsonl'),
       [
-        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'blocked' },
-        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'approved' },
+        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' },
+        { timestamp: now.toISOString(), riskLevel: 'critical', decision: 'approved', approvalMethod: 'terminal' },
       ].map((e) => JSON.stringify(e)).join('\n') + '\n',
       'utf8',
     )
     const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
     const check = result.checks.find((c) => c.id === 'local-activity')
     expect(check?.level).toBe('pass')
-    expect(check?.message).toContain('1 blocked / 2 asked for approval in the last 24h')
+    expect(check?.message).toContain('not proof the agent stopped')
+    expect(check?.message).toContain('last 24h 2 judged critical (1 asked a person, 1 stopped without asking)')
+    expect(check?.message).not.toMatch(/asked for approval/)
+  })
+})
+
+describe('runDoctor — hook launch paths (SECURITY_HARDENING #17)', () => {
+  function writeFullSettings(pre: Record<string, unknown>, postCommand?: string) {
+    fs.mkdirSync(path.join(tmpDir, '.claude'), { recursive: true })
+    const hooks: Record<string, unknown> = { PreToolUse: [{ matcher: '.*', hooks: [pre] }] }
+    if (postCommand) hooks.PostToolUse = [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: postCommand }] }]
+    fs.writeFileSync(path.join(tmpDir, '.claude', 'settings.local.json'), JSON.stringify({ hooks }))
+  }
+  const guarded = (node: string, cli: string) => `"${node}" "${cli}" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "x" >&2; exit 2; }`
+  const missingNode = () => path.join(tmpDir, 'gone', '.nvm', 'versions', 'node', 'v0.0.0', 'bin', 'node')
+
+  it('fails, and says to run velar init again in this environment, when the node in the hook command does not exist', async () => {
+    const cli = realFile('vendor', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = guarded(missingNode(), cli)
+    writeFullSettings({ type: 'command', command: cmd, onFailure: 'block' })
+    writeMatchingReceipt(cmd)
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    const check = result.checks.find((c) => c.id === 'hook-launch-paths')
+    expect(check?.level).toBe('fail')
+    expect(check?.message).toContain(missingNode())
+    expect(check?.message).toMatch(/velar init.*again in this environment/)
+    expect(result.ok).toBe(false)
+  })
+
+  it('fails when the CLI in the hook command does not exist', async () => {
+    const cmd = guarded(NODE, path.join(tmpDir, 'gone', 'index.js'))
+    writeFullSettings({ type: 'command', command: cmd, onFailure: 'block' })
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    expect(result.checks.find((c) => c.id === 'hook-launch-paths')?.level).toBe('fail')
+    expect(result.ok).toBe(false)
+  })
+
+  it('passes the path check and the guard check for a guarded, onFailure: "block" hook with real paths', async () => {
+    const cmd = guarded(NODE, realFile('vendor', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js'))
+    writeFullSettings({ type: 'command', command: cmd, onFailure: 'block' })
+    writeMatchingReceipt(cmd)
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    expect(result.checks.find((c) => c.id === 'hook-launch-paths')?.level).toBe('pass')
+    expect(result.checks.find((c) => c.id === 'hook-launch-guard')?.level).toBe('pass')
+  })
+
+  it('warns that a 0.4.x hook (no guard, no onFailure) lets the operation run if it cannot start', async () => {
+    const cmd = `"${NODE}" "${realFile('vendor', 'index.js')}" hook pre-tool-use`
+    writeFullSettings({ type: 'command', command: cmd })
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    const check = result.checks.find((c) => c.id === 'hook-launch-guard')
+    expect(check?.level).toBe('warn')
+    expect(check?.message).toContain('velar init')
+  })
+
+  it('also fails on a broken record-only PostToolUse hook (it does not stop work, but doctor reports it)', async () => {
+    const cli = realFile('vendor', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+    const cmd = guarded(NODE, cli)
+    writeFullSettings({ type: 'command', command: cmd, onFailure: 'block' }, `"${missingNode()}" "${cli}" hook post-tool-use`)
+    writeMatchingReceipt(cmd)
+    const result = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })
+    expect(result.checks.find((c) => c.id === 'hook-launch-paths')?.level).toBe('pass')
+    const post = result.checks.find((c) => c.id === 'post-hook-launch-paths')
+    expect(post?.level).toBe('fail')
+    expect(post?.message).toContain('velar init')
+  })
+})
+
+describe('runDoctor — launch protection vs the Claude Code version (SECURITY_HARDENING #17 follow-up)', () => {
+  function writePre(pre: Record<string, unknown>) {
+    fs.mkdirSync(path.join(tmpDir, '.claude'), { recursive: true })
+    fs.writeFileSync(path.join(tmpDir, '.claude', 'settings.local.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [pre] }] } }))
+  }
+  const cli = () => realFile('vendor', 'node_modules', '@usevelar', 'cli', 'dist', 'index.js')
+  const bashGuarded = () => `"${NODE}" "${cli()}" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "x" >&2; exit 2; }`
+  const psGuarded = () => `& "${NODE}" "${cli()}" hook pre-tool-use; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; exit 2`
+  async function doctor(version: string | null) {
+    const r = await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, checkVersion: false, claudeCodeVersion: version })
+    return { r, get: (id: string) => r.checks.find((c) => c.id === id) }
+  }
+
+  it('current Claude Code with both protections: passes and lists them', async () => {
+    writePre({ type: 'command', command: bashGuarded(), onFailure: 'block' })
+    const { get } = await doctor('2.1.353')
+    expect(get('claude-code-version')?.level).toBe('pass')
+    expect(get('hook-launch-guard')?.level).toBe('pass')
+    expect(get('hook-launch-guard')?.message).toContain('exit 2 guard: on; onFailure: "block": on')
+  })
+
+  it('Claude Code older than 2.1.295: warns about the version; the guard alone passes', async () => {
+    writePre({ type: 'command', command: bashGuarded() })
+    const { get } = await doctor('2.1.294')
+    expect(get('claude-code-version')?.level).toBe('warn')
+    expect(get('claude-code-version')?.message).toContain('2.1.295')
+    expect(get('hook-launch-guard')?.level).toBe('pass')
+    expect(get('hook-launch-guard')?.message).toContain('exit 2 guard: on; onFailure: "block": off')
+  })
+
+  it('onFailure written but Claude Code is older: warns to re-run init', async () => {
+    writePre({ type: 'command', command: bashGuarded(), onFailure: 'block' })
+    const { get } = await doctor('2.1.200')
+    expect(get('hook-launch-guard')?.level).toBe('warn')
+    expect(get('hook-launch-guard')?.message).toContain('velar init')
+  })
+
+  it('Claude Code supports onFailure but it is missing: warns to re-run init', async () => {
+    writePre({ type: 'command', command: bashGuarded() })
+    const { get } = await doctor('2.1.300')
+    expect(get('hook-launch-guard')?.level).toBe('warn')
+    expect(get('hook-launch-guard')?.message).toContain('run `velar init` again to add it')
+  })
+
+  it('version unknown: warns that it could not read it; the guard alone passes', async () => {
+    writePre({ type: 'command', command: bashGuarded() })
+    const { get } = await doctor(null)
+    expect(get('claude-code-version')?.level).toBe('warn')
+    expect(get('claude-code-version')?.message).toContain('claude --version')
+    expect(get('hook-launch-guard')?.level).toBe('pass')
+  })
+
+  it('no guard at all: warns, whatever the version', async () => {
+    writePre({ type: 'command', command: `"${NODE}" "${cli()}" hook pre-tool-use` })
+    const { get } = await doctor('2.1.353')
+    expect(get('hook-launch-guard')?.level).toBe('warn')
+    expect(get('hook-launch-guard')?.message).toContain('exit 2 guard: off')
+  })
+
+  it('PowerShell hook on Claude Code before 2.1.309: fails (fail-open without Git for Windows)', async () => {
+    writePre({ type: 'command', command: psGuarded(), onFailure: 'block', shell: 'powershell' })
+    const { r, get } = await doctor('2.1.300')
+    expect(get('powershell-hook-blocks')?.level).toBe('fail')
+    expect(get('powershell-hook-blocks')?.message).toContain('2.1.309')
+    expect(r.ok).toBe(false)
+  })
+
+  it('PowerShell hook, 2.1.309+: no PowerShell finding; unknown version: warn', async () => {
+    writePre({ type: 'command', command: psGuarded(), onFailure: 'block', shell: 'powershell' })
+    expect((await doctor('2.1.309')).get('powershell-hook-blocks')).toBeUndefined()
+    writePre({ type: 'command', command: psGuarded() })
+    expect((await doctor(null)).get('powershell-hook-blocks')?.level).toBe('warn')
+  })
+
+  it('a bash-form hook never gets the PowerShell finding', async () => {
+    writePre({ type: 'command', command: bashGuarded() })
+    expect((await doctor('2.1.100')).get('powershell-hook-blocks')).toBeUndefined()
   })
 })

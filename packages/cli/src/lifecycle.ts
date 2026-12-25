@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { LIFECYCLE_EVENT_VERSION } from '@velar-dev/shared'
-import type { LifecycleEvent } from '@velar-dev/shared'
-import { computeUserIdHash, computeProjectPseudonym } from './wire-mapper'
+import { LIFECYCLE_EVENT_VERSION } from '@usevelar/shared'
+import type { LifecycleEvent } from '@usevelar/shared'
+import { computeActor, withKeyedActor } from './actor-key'
+import { computeProjectPseudonym } from './wire-mapper'
 import { ownCliVersion } from './cli-version'
 import type { ReporterConfig, FetchFn } from './reporter'
 
@@ -12,7 +13,7 @@ import type { ReporterConfig, FetchFn } from './reporter'
  *
  * A SEPARATE stream from the per-operation Action Envelope (wire-mapper.ts)
  * — its own local queue file, its own wire shape. See lifecycle-event.ts in
- * @velar-dev/shared for the full rationale on why this must never be
+ * @usevelar/shared for the full rationale on why this must never be
  * conflated with Action Envelopes, and why any dashboard aggregate built
  * from it must say "connected installs", never "total installs".
  */
@@ -31,22 +32,29 @@ function lifecycleQueuePath(velarDir: string): string {
   return path.join(velarDir, 'queue', 'lifecycle-pending.jsonl')
 }
 
-function readFiredTypes(velarDir: string): Set<string> {
-  const filePath = stateFilePath(velarDir)
-  if (!fs.existsSync(filePath)) return new Set()
+/** Reached before an account was connected (`init`, then `login`). Sent once there is one, with the time they really happened. */
+const WAITING_TYPES: ReadonlySet<LifecycleEvent['eventType']> = new Set(['init_success', 'doctor_pass', 'test_pass'])
+
+interface LifecycleState {
+  firedTypes: string[]
+  waiting?: Array<Pick<LifecycleEvent, 'eventType' | 'occurredAt'>>
+}
+
+function readState(velarDir: string): LifecycleState {
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
-    return new Set(Array.isArray(parsed?.firedTypes) ? parsed.firedTypes : [])
+    const parsed = JSON.parse(fs.readFileSync(stateFilePath(velarDir), 'utf8'))
+    return {
+      firedTypes: Array.isArray(parsed?.firedTypes) ? parsed.firedTypes : [],
+      waiting: Array.isArray(parsed?.waiting) ? parsed.waiting.filter((w: LifecycleEvent | null) => w && WAITING_TYPES.has(w.eventType) && !Number.isNaN(Date.parse(w.occurredAt))) : [],
+    }
   } catch {
-    return new Set()
+    return { firedTypes: [] }
   }
 }
 
-function markFired(velarDir: string, type: string): void {
-  const fired = readFiredTypes(velarDir)
-  fired.add(type)
+function writeState(velarDir: string, { firedTypes, waiting }: LifecycleState): void {
   fs.mkdirSync(velarDir, { recursive: true })
-  fs.writeFileSync(stateFilePath(velarDir), JSON.stringify({ firedTypes: [...fired] }, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(stateFilePath(velarDir), JSON.stringify(waiting?.length ? { firedTypes, waiting } : { firedTypes }, null, 2) + '\n', 'utf8')
 }
 
 function readLifecycleQueue(velarDir: string): LifecycleEvent[] {
@@ -88,7 +96,7 @@ export function buildLifecycleEvent(
     eventId: randomUUID(),
     tenantId: context.tenantId,
     projectPseudonym: computeProjectPseudonym(context.tenantId, context.projectName),
-    actor: computeUserIdHash(),
+    actor: computeActor(),
     eventType: type,
     occurredAt: new Date().toISOString(),
     cliVersion: ownCliVersion(),
@@ -96,6 +104,10 @@ export function buildLifecycleEvent(
 }
 
 const SEND_TIMEOUT_MS = 1500
+/** How long one command may spend sending milestones. */
+const SEND_BUDGET_MS = 3000
+/** What the server answers when it will never take this one: malformed, or meant for an organization this token is not for. A proxy that says 403 does not count. */
+const REFUSALS: ReadonlySet<unknown> = new Set(['invalid_payload', 'org_mismatch'])
 
 /**
  * One direct, bounded-timeout best-effort send — bypasses the local queue
@@ -104,35 +116,37 @@ const SEND_TIMEOUT_MS = 1500
  * there's no "later" to durably retry into.
  */
 export async function sendLifecycleEvent(config: ReporterConfig, event: LifecycleEvent, fetchImpl: FetchFn): Promise<boolean> {
+  return (await post(config, event, fetchImpl)) === 'sent'
+}
+
+async function post(config: ReporterConfig, event: LifecycleEvent, fetchImpl: FetchFn): Promise<'sent' | 'refused' | 'failed'> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
   try {
     const res = await fetchImpl(`${config.apiBaseUrl}/api/v1/lifecycle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
-      body: JSON.stringify(event),
+      body: JSON.stringify(withKeyedActor(event)),
       signal: controller.signal,
     })
-    return res.ok
+    if (res.ok) return 'sent'
+    const answer = (await res.json()) as { error?: unknown } | null
+    return REFUSALS.has(answer?.error) ? 'refused' : 'failed'
   } catch {
-    return false
+    return 'failed'
   } finally {
     clearTimeout(timer)
   }
 }
 
-async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn): Promise<void> {
-  const queue = readLifecycleQueue(velarDir)
-  const remaining: LifecycleEvent[] = []
-  let stillSending = true
-  for (const item of queue) {
-    if (stillSending) {
-      const ok = await sendLifecycleEvent(config, item, fetchImpl)
-      if (!ok) stillSending = false
-    }
-    if (!stillSending) remaining.push(item)
+/** Also called after each reported operation (reporter.ts): the init commands and the hooks only queue their milestones. */
+export async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn, deadlineMs?: number): Promise<void> {
+  const deadline = deadlineMs ?? Date.now() + SEND_BUDGET_MS
+  for (const item of readLifecycleQueue(velarDir)) {
+    if (Date.now() >= deadline || (await post(config, item, fetchImpl)) === 'failed') return
+    // Read again: another hook may have added one in the meantime.
+    writeLifecycleQueue(velarDir, readLifecycleQueue(velarDir).filter((e) => e.eventId !== item.eventId))
   }
-  writeLifecycleQueue(velarDir, remaining)
 }
 
 /**
@@ -147,9 +161,14 @@ async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fet
  * gated on being logged in, and if it happened before login, it is never
  * retroactively (and misleadingly) reported as fresh.
  *
- * Nothing is queued or sent at all when `context.tenantId` is falsy (not
- * logged in) — see lifecycle-event.ts for why this is what makes any
- * server-side aggregate a count of "connected installs".
+ * Nothing is queued or sent when `context.tenantId` is falsy (not logged in)
+ * — see lifecycle-event.ts for why this is what makes any server-side
+ * aggregate a count of "connected installs". What a person did on the way to
+ * connecting (WAITING_TYPES) is kept in the state file, and queued by the
+ * first call after that.
+ *
+ * With a reporterConfig it also sends the queue. The hooks give none: they
+ * answer the agent within a time limit, and reportEvent() sends within that.
  */
 export async function recordLifecycleMilestone(
   velarDir: string,
@@ -157,16 +176,23 @@ export async function recordLifecycleMilestone(
   context: { tenantId?: string | null; projectName: string },
   options: { reporterConfig?: ReporterConfig | null; fetchImpl?: FetchFn } = {},
 ): Promise<void> {
+  const { firedTypes, waiting = [] } = readState(velarDir)
+  const tenantId = context.tenantId
+  if (tenantId && waiting.length > 0) {
+    writeState(velarDir, { firedTypes })
+    for (const w of waiting) appendToLifecycleQueue(velarDir, { ...buildLifecycleEvent(w.eventType, { tenantId, projectName: context.projectName }), occurredAt: w.occurredAt })
+  }
   if (FIRST_ONLY_TYPES.has(type)) {
-    const fired = readFiredTypes(velarDir)
-    if (fired.has(type)) return
-    markFired(velarDir, type)
+    if (firedTypes.includes(type)) return
+    writeState(velarDir, { firedTypes: [...firedTypes, type], waiting: tenantId ? [] : waiting })
   }
 
-  if (!context.tenantId) return
+  if (!tenantId) {
+    if (WAITING_TYPES.has(type) && !waiting.some((w) => w.eventType === type)) writeState(velarDir, { firedTypes, waiting: [...waiting, { eventType: type, occurredAt: new Date().toISOString() }] })
+    return
+  }
 
-  const event = buildLifecycleEvent(type, { tenantId: context.tenantId, projectName: context.projectName })
-  appendToLifecycleQueue(velarDir, event)
+  appendToLifecycleQueue(velarDir, buildLifecycleEvent(type, { tenantId, projectName: context.projectName }))
   if (options.reporterConfig) {
     await flushLifecycleQueue(velarDir, options.reporterConfig, options.fetchImpl ?? fetch)
   }

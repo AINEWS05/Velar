@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -46,71 +46,33 @@ afterEach(() => {
   console.error = originalError
 })
 
-describe('initCommand — login integration', () => {
-  it('with no account connected and no terminal to open a browser from, skips login gracefully and still protects the project', async () => {
-    const code = await initCommand(tmpDir, [], {
-      configDir,
-      vendorBaseDir,
-      vendorCliRoot: realCliRoot,
-      loginOptions: { isInteractive: false },
-    })
-    expect(code).toBe(0)
+describe('initCommand', () => {
+  const init = (argv: string[] = []) => initCommand(tmpDir, argv, { configDir, vendorBaseDir, vendorCliRoot: realCliRoot })
+
+  it('protects the project and ends with how to connect to the dashboard', async () => {
+    expect(await init()).toBe(0)
     expect(loadConfig(configDir)).toBeNull()
-    expect(logs.some((l) => l.includes('Connecting to your Velar account'))).toBe(true)
-    expect(logs.some((l) => l.includes('Skipping for now'))).toBe(true)
     expect(logs.some((l) => l.includes('protection checks passed'))).toBe(true)
+    expect(logs.at(-1)).toBe('\nダッシュボードにつなぐなら velar login(npx で入れた時は npx @usevelar/cli login)')
   }, 30_000)
 
-  it('when an account is already connected (config.json pre-exists), skips the login step entirely', async () => {
+  it('when an account is already connected, says so and leaves it alone', async () => {
     saveConfig({ token: 'vlr_existing123456', orgId: 'org_existing' }, configDir)
-
-    const code = await initCommand(tmpDir, [], {
-      configDir,
-      vendorBaseDir,
-      vendorCliRoot: realCliRoot,
-      fetchImpl: async () => ({ ok: true }) as Response,
-    })
-    expect(code).toBe(0)
-    expect(logs.some((l) => l.includes('Already connected to Velar (org org_existing)'))).toBe(true)
-    expect(logs.some((l) => l.includes('Connecting to your Velar account'))).toBe(false)
+    expect(await init(['--token', 'vlr_other_token_123456', '--org-id', 'org_other'])).toBe(0)
+    expect(logs.at(-1)).toContain('Already connected to Velar (org org_existing)')
+    expect(loadConfig(configDir)).toMatchObject({ token: 'vlr_existing123456', orgId: 'org_existing' })
   }, 30_000)
 
-  it('when browser pairing succeeds during init, saves the returned token/org and only ever reaches the network through the injected fetchImpl', async () => {
-    let fetchCalls = 0
-    const code = await initCommand(tmpDir, [], {
-      configDir,
-      vendorBaseDir,
-      vendorCliRoot: realCliRoot,
-      fetchImpl: async () => {
-        fetchCalls++
-        return { ok: true } as Response
-      },
-      loginOptions: {
-        isInteractive: true,
-        openBrowser: () => {},
-        generateSessionId: () => 'fixed-session-id',
-        pollForApproval: async () => ({ token: 'vlr_from_browser_123456', orgId: 'org_from_browser' }),
-      },
-    })
-    expect(code).toBe(0)
-    expect(loadConfig(configDir)).toMatchObject({ token: 'vlr_from_browser_123456', orgId: 'org_from_browser' })
-    expect(logs.some((l) => l.includes('Opening your browser'))).toBe(true)
-    expect(fetchCalls).toBeGreaterThan(0)
+  it('--lang saves the language and is used at once', async () => {
+    vi.stubEnv('VELAR_LANG', '')
+    expect(await init(['--lang', 'en'])).toBe(0)
+    expect(logs[0]).toContain('given in English (your saved setting)')
+    expect(logs.at(-1)).toContain('run velar login')
+    vi.unstubAllEnvs()
   }, 30_000)
 
-  it('when browser pairing times out during init, still protects the project locally (exit 0) without an account', async () => {
-    const code = await initCommand(tmpDir, [], {
-      configDir,
-      vendorBaseDir,
-      vendorCliRoot: realCliRoot,
-      loginOptions: {
-        isInteractive: true,
-        openBrowser: () => {},
-        pollForApproval: async () => 'timeout',
-      },
-    })
-    expect(code).toBe(0)
-    expect(loadConfig(configDir)).toBeNull()
-    expect(logs.some((l) => l.includes('Skipping for now'))).toBe(true)
-  }, 30_000)
+  it('a language it does not know stops it before anything is written', async () => {
+    expect(await init(['--lang', 'fr'])).toBe(1)
+    expect(fs.readdirSync(tmpDir)).toEqual([])
+  })
 })

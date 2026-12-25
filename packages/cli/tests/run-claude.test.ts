@@ -60,6 +60,15 @@ describe('runClaudeCommand — happy path', () => {
     )
   })
 
+  it('never asks for a shell and forwards args unmodified (no cmd.exe quoting)', () => {
+    initProject()
+    const spawn = vi.fn().mockReturnValue({ status: 0 }) as unknown as SpawnFn
+    runClaudeCommand(['-p', 'a & b "c"'], tmpDir, spawn)
+    const [, args, opts] = (spawn as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!
+    expect(args).toEqual(['-p', 'a & b "c"'])
+    expect(opts).not.toHaveProperty('shell')
+  })
+
   it('propagates a non-zero exit status from claude', () => {
     initProject()
     const spawn = vi.fn().mockReturnValue({ status: 3 }) as unknown as SpawnFn

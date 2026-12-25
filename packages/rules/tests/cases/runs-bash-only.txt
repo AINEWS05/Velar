@@ -1,0 +1,32 @@
+ls -la ~/.velar/vendor
+===
+ls ~/.velar/vendor/ 2>&1; npm view @usevelar/cli version 2>&1 | tail -1
+===
+cat .claude/settings.json
+===
+cat .claude/settings.json | head -20
+===
+grep -n "velar" .claude/settings.local.json
+===
+test -f .claude/settings.json && echo yes
+===
+find ~/.velar -type f | head
+===
+node -e "console.log(require('$PWD/package.json').version)"
+===
+python3 "$DIR/train.py" -c "$CFG"
+===
+node "$ROOT/cli.js" -e "$ENV"
+===
+python3 -u "$DIR/train.py" -c "$CFG"
+===
+function f { echo "$1"; }; f a
+===
+function build
+{
+  rm -rf dist
+  mkdir -p dist
+}
+build
+===
+log() { echo "$1"; }; rm -rf dist; log done

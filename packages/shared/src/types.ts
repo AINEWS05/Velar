@@ -12,15 +12,19 @@ export type RiskLevel = 'allow' | 'warn' | 'critical'
 /**
  * What ultimately happened to the operation. 'temp_allowed' (Phase 2) means
  * a prior Slack "10-minute allow" grant covered this operation silently.
+ * 'asked' (2026-12-01) means Velar handed the decision to the host's own
+ * confirm prompt (Claude Code PreToolUse `permissionDecision: "ask"`); the
+ * hook never learns what the human chose. Local-only: it has no wire value
+ * and is not reported to the dashboard.
  */
-export type Decision = 'allowed' | 'warned' | 'blocked' | 'approved' | 'temp_allowed'
+export type Decision = 'allowed' | 'warned' | 'blocked' | 'approved' | 'temp_allowed' | 'asked'
 
 /** Coarse classification of the tool call being evaluated. */
 export type OperationType = 'file_read' | 'file_write' | 'bash' | 'git' | 'deploy' | 'mcp_tool_call' | 'unclassified'
 
 /**
- * How a `critical` decision was resolved. Phase 1 only ever produces
- * 'terminal' (or 'none' when no interactive terminal is available to ask).
+ * How a `critical` decision was resolved. 'none': stopped by the rules,
+ * nobody was asked. 'terminal': only in records from before 2026-12-25.
  * Phase 2 adds 'slack' (resolved via a Slack approval card) and 'timeout'
  * (no one resolved the Slack card within 120s — fails closed to blocked).
  */
@@ -35,6 +39,8 @@ export interface NormalizedOperation {
   operationType: OperationType
   /** Full path when applicable (file_read/file_write). Not logged. */
   path?: string
+  /** Set for a tool that prints matching lines of many files (Grep): the folder or file it searches, and the file filter it was given. Not logged. */
+  contentSearch?: { in?: string; files?: string }
   /** Full command string when applicable (bash/git/deploy). Not logged. */
   command?: string
   /**
@@ -64,7 +70,7 @@ export interface NormalizedOperation {
    * org-defined string (MCP tool names keep going through `mcpToolName`
    * above and are deliberately never mirrored here even if classify.ts also
    * fails to recognize the specific mcp__ tool — see mcp-unknown-tool-default
-   * in @velar-dev/rules, which handles that case on its own branch).
+   * in @usevelar/rules, which handles that case on its own branch).
    */
   originalToolName?: string
   /**
@@ -76,6 +82,16 @@ export interface NormalizedOperation {
   webTargetText?: string
   /** True when the hook payload's `agent_id`/`agent_type` fields were present — i.e. this operation was issued by a Task-tool subagent, not the top-level session. */
   isSubagent?: boolean
+  /**
+   * Which shell will run `command` (2026-12-01). `bash` (default) or
+   * `powershell` when the host says so (Claude Code PowerShell tool);
+   * `auto` when it is not known (Cursor / Codex on Windows) — the rule
+   * engine then judges the command as both and keeps the stricter verdict.
+   * In-memory only.
+   */
+  shellDialect?: 'bash' | 'powershell' | 'auto'
+  /** Working folder of the command — used only to expand wildcards (`cat .e*`) at hook time. In-memory only, never logged or sent. */
+  cwd?: string
   /** Raw `agent_type` from the hook payload (e.g. `general-purpose`, or a user-defined subagent name) — in-memory only. Never persisted/sent raw; see subagentTypeHash on ActionEnvelope for the cloud-safe form. */
   agentType?: string
 }

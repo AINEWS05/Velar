@@ -37,3 +37,22 @@ runner available here).
   propagate rather than swallowing them; `initCommand()`'s top-level
   try/catch turns that into a clean `✖ velar init failed: ...` message and
   exit 1, but no test asserts this specific path.
+
+## Cursor adapter (2026-11-27)
+
+| Scenario | Test file |
+|---|---|
+| Fresh project init → uninstall leaves the tree byte-identical | `cursor-hooks-merge.test.ts` |
+| Existing hooks.json: other tools' entries/events/keys preserved; uninstall restores original bytes; re-init idempotent; post-install edits survive uninstall | `cursor-hooks-merge.test.ts` |
+| Refuses invalid JSON / array / version≠1 / non-object hooks (zero residue); uninstall refuses broken file | `cursor-hooks-merge.test.ts` |
+| User scope (`~/.cursor/hooks.json`, receipt in `~/.velar`) | `cursor-hooks-merge.test.ts` (temp HOME) |
+| Allow/deny for all 5 events, deny-by-default inputs, no `ask`, unknown-tool opt-in | `hook-cursor.test.ts` |
+| Zero-knowledge: beforeReadFile `content` / subagent `task` never logged; envelope schema-valid with agent `cursor` | `hook-cursor.test.ts` |
+| Dedupe: preToolUse + beforeShellExecution / beforeMCPExecution logged once, enforced twice | `hook-cursor.test.ts` |
+| Real built CLI run through PowerShell exactly as written in hooks.json (24 cases, Cursor IDE `/c:/` root form, UTF-8 BOM input, real audit-log count); tampered command not executed; failClosed removal detected | `cursor-verify.test.ts` |
+| Cursor IDE / cursor-agent shapes observed 2026-11-29: `/c:/` roots, BOM stdin, Write `{content,file_path}`, in-workspace write allowed, outside / `.cursor/hooks.json` denied, log-unwritable → explained deny, debug recorder never stores values | `cursor-ide-shapes.test.ts`, `cursor-stdin.test.ts` |
+| `--live` hooks.json self-protection: passes only on a logged `cursor-hooks-self-protection` deny; modified file → fail (restored); "could not judge" → fail; model declined → `inconclusive`, report not ok | `cursor-verify.test.ts` |
+| `--live` orchestration with an injected agent (not logged in → skip; canary leaked → fail; version change → warn) | `cursor-verify.test.ts` |
+| Every "止められる" Cursor cell cites an existing deny case; matrix doc up to date | `enforcement-matrix.test.ts` |
+
+Not covered by automated tests: a real Cursor IDE or a logged-in `cursor-agent` (checked by hand and with `velar verify --live` on Windows on 2026-11-29, see docs/adapters/cursor.md §5–6); macOS/Linux shells.

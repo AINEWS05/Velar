@@ -122,4 +122,39 @@ describe('loginCommand', () => {
     expect(loadConfig(tmpDir)).toBeNull()
     expect(errorLogs.some((l) => l.includes('link expired'))).toBe(true)
   })
+
+  describe('the name of the computer', () => {
+    const login = async (args: string[]) => {
+      let given: { deviceName?: string } | undefined
+      const code = await loginCommand(args, {
+        configDir: tmpDir,
+        isInteractive: true,
+        openBrowser: () => {},
+        pollForApproval: async (_apiBaseUrl, _sessionId, options) => {
+          given = options
+          return 'denied'
+        },
+      })
+      return { code, given }
+    }
+
+    it('is not sent; only --device-name sends a text', async () => {
+      expect((await login([])).given).toEqual({ deviceName: undefined })
+      expect((await login(['--device-name', 'work laptop'])).given).toEqual({ deviceName: 'work laptop' })
+      expect((await login(['--device-name=work'])).given).toEqual({ deviceName: 'work' })
+    })
+
+    it.each([[['--device-name']], [['--device-name', '  ']], [['--device-name', '--api-url']], [['--device-name', 'x'.repeat(51)]]])('refuses %j', async (args) => {
+      expect(await login(args)).toEqual({ code: 1, given: undefined })
+      expect(errorLogs.join()).toContain('--device-name needs a name')
+    })
+  })
+
+  it('keeps how strict the organization is with unknown tools', async () => {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ unclassifiedToolRisk: 'critical' }))
+    for (const token of ['vlr_first_token_1234567890', 'vlr_second_token_1234567890']) {
+      expect(await loginCommand(['--token', token, '--org-id', 'org_1'], { configDir: tmpDir, isInteractive: false })).toBe(0)
+      expect(loadConfig(tmpDir)).toMatchObject({ token, orgId: 'org_1', unclassifiedToolRisk: 'critical' })
+    }
+  })
 })

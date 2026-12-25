@@ -1,0 +1,143 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+/**
+ * Launch guard for the Claude Code PreToolUse hook (SECURITY_HARDENING #17,
+ * 2026-12-20).
+ *
+ * The fail-closed exit code of hook-fail-closed.ts only exists once Velar's
+ * process is running. When the hook command itself cannot start — the node
+ * path recorded by `velar init` is gone (nvm switched versions), or the
+ * settings file is read in another environment (Windows Claude Code opening a
+ * WSL folder runs the WSL path through Git Bash) — the shell exits 127 and
+ * Claude Code treats that as a non-blocking error: the tool call ran.
+ *
+ * Two layers, so it holds on every Claude Code version:
+ *  1. `onFailure: "block"` on the handler (Claude Code v2.1.295+, per
+ *     https://code.claude.com/docs/en/hooks, checked 2026-12-20).
+ *  2. The command itself turns any exit other than 0 into 2, and prints a
+ *     message when the hook did not decide (anything but 0 or 2). The hook
+ *     only ever exits 0 or 2 (#16), so an allow is never turned into a deny
+ *     and a deny keeps Velar's own message.
+ */
+
+export type HookShell = 'bash' | 'powershell'
+
+/** Shown when the hook could not start. `{code}` is replaced by a shell expression for the exit code. */
+export function hookLaunchFailureMessage(code: string): string {
+  return (
+    `Velar hook could not start in this environment (exit ${code}), so this operation is blocked. ` +
+    'Run velar init again in this environment. / ' +
+    'Velar のフックがこの環境で起動できません。この環境で velar init をやり直してください。'
+  )
+}
+
+/** Double-quoted for bash/sh and PowerShell alike (the paths Velar writes never contain `"` on Windows; POSIX escapes it). */
+export function quoteForShell(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`
+}
+
+/**
+ * The guarded command string. bash/sh (Linux, macOS, Git Bash on Windows):
+ *   "<node>" "<cli>" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "…" >&2; exit 2; }
+ * PowerShell (Windows without Git Bash; `&` is required to call a quoted path):
+ *   & "<node>" "<cli>" hook pre-tool-use; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; …; exit 2
+ * In PowerShell a command that cannot be found leaves $LASTEXITCODE unset,
+ * which is not 0, so it also ends as 2.
+ */
+export function buildGuardedHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell): string {
+  const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook ${subcommand}`
+  if (form === 'powershell') {
+    const [before, after] = hookLaunchFailureMessage('\u0000')
+      .replace(/'/g, "''")
+      .split('\u0000')
+    return (
+      `& ${call}; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; ` +
+      `if ($null -eq $c) { $c = 'none' }; if ($c -ne 2) { [Console]::Error.WriteLine('${before}' + $c + '${after}') }; exit 2`
+    )
+  }
+  return `${call} || { c=$?; [ $c -eq 2 ] || echo "${hookLaunchFailureMessage('$c')}" >&2; exit 2; }`
+}
+
+/**
+ * Codex's launch guard (POSIX sh only). Codex runs a call when its hook fails
+ * (non-zero other than 2, or cannot start — measured on Linux with Codex
+ * 0.179.0, 2026-12-20), and Codex takes Velar's deny as JSON on stdout + exit
+ * 0 (codex-deny.ts). So when Velar did not answer 0, the shell prints the same
+ * JSON deny and exits 0:
+ *   "<node>" "<cli>" hook codex-pre-tool-use || { c=$?; printf '%s\n' '<deny json>'; echo "…(exit $c)…" >&2; exit 0; }
+ * Velar itself exits 0 for allow and for a deny it wrote, so its own output
+ * passes through untouched. The JSON holds no `'`, so single quotes are safe.
+ */
+export function buildCodexGuardedHookCommand(executable: string, entryPath: string, denyJson: string): string {
+  const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook codex-pre-tool-use`
+  if (denyJson.includes("'")) throw new Error('deny JSON must not contain a single quote')
+  return `${call} || { c=$?; printf '%s\\n' '${denyJson}'; echo "${hookLaunchFailureMessage('$c')}" >&2; exit 0; }`
+}
+
+/** The unguarded call, for hooks whose failure must not stop work (PostToolUse). */
+export function buildPlainHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell): string {
+  const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook ${subcommand}`
+  return form === 'powershell' ? `& ${call}` : call
+}
+
+/**
+ * Which shell Claude Code will use for a command hook. Per the docs' `shell`
+ * field: "bash" (Git Bash on Windows, sh on macOS/Linux) by default, "powershell"
+ * on Windows when Git Bash isn't installed. Velar writes `shell` explicitly on
+ * Windows so the command's syntax and the shell always agree.
+ */
+export function chooseHookShell(platform: NodeJS.Platform, gitBashPath: string | null): HookShell {
+  return platform === 'win32' && !gitBashPath ? 'powershell' : 'bash'
+}
+
+/** Git Bash as Claude Code looks for it: CLAUDE_CODE_GIT_BASH_PATH, then the Git install next to git.exe on PATH, then the default install folders. */
+export function findGitBash(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): string | null {
+  const explicit = env.CLAUDE_CODE_GIT_BASH_PATH
+  if (explicit && exists(explicit)) return explicit
+  const candidates: string[] = []
+  for (const dir of (env.PATH ?? env.Path ?? '').split(';')) {
+    if (!dir || !exists(path.win32.join(dir, 'git.exe'))) continue
+    // <Git>\cmd\git.exe, <Git>\bin\git.exe, <Git>\mingw64\bin\git.exe
+    candidates.push(path.win32.join(dir, '..', 'bin', 'bash.exe'), path.win32.join(dir, '..', '..', 'bin', 'bash.exe'))
+  }
+  for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, 'Programs')]) {
+    if (base) candidates.push(path.win32.join(base, 'Git', 'bin', 'bash.exe'))
+  }
+  return candidates.find((c) => exists(c)) ?? null
+}
+
+const VERSION_MANAGERS: { name: string; pattern: RegExp }[] = [
+  { name: 'nvm', pattern: /[\\/]\.nvm[\\/]versions[\\/]/i },
+  { name: 'nvm-windows', pattern: /[\\/](nvm|nvm4w)[\\/]v?\d+\.\d+\.\d+[\\/]/i },
+  { name: 'fnm', pattern: /[\\/](fnm|\.fnm)[\\/]|fnm_multishells/i },
+  { name: 'volta', pattern: /[\\/]\.?volta[\\/]tools[\\/]image[\\/]node[\\/]/i },
+  { name: 'asdf', pattern: /[\\/]\.asdf[\\/]installs[\\/]nodejs[\\/]/i },
+  { name: 'mise', pattern: /[\\/]mise[\\/]installs[\\/]node[\\/]/i },
+  { name: 'nodenv', pattern: /[\\/]\.nodenv[\\/]versions[\\/]/i },
+  { name: 'n', pattern: /[\\/]n[\\/]versions[\\/]node[\\/]/i },
+  { name: 'nodist', pattern: /[\\/]nodist[\\/]v(-x64)?[\\/]/i },
+]
+
+/** The version manager whose folder holds this node, or null. Its path disappears when the version changes or is removed. */
+export function detectVersionManagedNode(execPath: string): string | null {
+  return VERSION_MANAGERS.find((m) => m.pattern.test(execPath))?.name ?? null
+}
+
+/** The node and CLI paths a Velar hook command runs: its first two double-quoted strings. */
+export function parseHookCommandPaths(command: string): { executable: string; entryPath: string } | null {
+  const quoted = [...command.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\"/g, '"'))
+  if (quoted.length < 2) return null
+  return { executable: quoted[0], entryPath: quoted[1] }
+}
+
+/** True when the path exists and (on POSIX) is executable by this user. */
+export function isRunnableFile(p: string, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    if (!fs.statSync(p).isFile()) return false
+    if (platform !== 'win32') fs.accessSync(p, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}

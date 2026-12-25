@@ -31,7 +31,7 @@ export interface ApprovalCreateResponse {
   /**
    * Whether apps/api actually posted a Slack card for this request. When
    * false (org has no Slack configured, or posting failed), the CLI should
-   * fall back to a local terminal prompt immediately rather than polling
+   * block immediately rather than polling
    * for up to 120s for a card that will never appear.
    */
   slackPosted: boolean

@@ -1,7 +1,7 @@
 {
-  "name": "@velar-dev/cli",
-  "version": "0.4.7",
-  "description": "Pre-execution approval for AI coding agents (Claude Code: full support; Codex CLI: Preview, file writes only; Cursor: planned) — blocks dangerous operations before they run. Sees nothing else.",
+  "name": "@usevelar/cli",
+  "version": "0.5.0",
+  "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code; Codex CLI (preview); Grok Build, formerly Cursor (planned).",
   "license": "MIT",
   "author": "Velar",
   "homepage": "https://github.com/AINEWS05/Velar#readme",
@@ -44,11 +44,13 @@
     "typecheck": "tsc --build",
     "build": "tsc --build",
     "test": "vitest run",
-    "gen:support-table": "node scripts/gen-support-table.mjs"
+    "test:verify": "vitest run --config vitest.verify.config.ts",
+    "gen:support-table": "node scripts/gen-support-table.mjs",
+    "gen:enforcement-matrix": "node scripts/gen-enforcement-matrix.mjs"
   },
   "dependencies": {
-    "@velar-dev/rules": "workspace:*",
-    "@velar-dev/shared": "workspace:*"
+    "@usevelar/rules": "workspace:*",
+    "@usevelar/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20",

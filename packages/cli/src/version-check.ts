@@ -16,7 +16,7 @@ export interface NpmVersionInfo {
 const REGISTRY_TIMEOUT_MS = 3000
 
 /**
- * Fetches `@velar-dev/cli`'s latest published version + security advisory
+ * Fetches `@usevelar/cli`'s latest published version + security advisory
  * note from the public npm registry (`GET /<pkg>/latest`, no auth needed).
  * Never throws: network failure, timeout, or a malformed response all
  * resolve to `null` — a doctor check building on this must degrade to "could
@@ -25,7 +25,7 @@ const REGISTRY_TIMEOUT_MS = 3000
  */
 export async function fetchLatestPublishedVersion(
   fetchImpl: VersionCheckFetchFn = fetch,
-  packageName = '@velar-dev/cli',
+  packageName = '@usevelar/cli',
 ): Promise<NpmVersionInfo | null> {
   try {
     const controller = new AbortController()

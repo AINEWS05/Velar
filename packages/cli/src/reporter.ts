@@ -1,4 +1,6 @@
-import type { ActionEnvelope } from '@velar-dev/shared'
+import type { ActionEnvelope } from '@usevelar/shared'
+import { withKeyedActor } from './actor-key'
+import { flushLifecycleQueue } from './lifecycle'
 import { appendToQueue, readQueue, removeFromQueue } from './queue'
 
 export interface ReporterConfig {
@@ -10,6 +12,14 @@ export type FetchFn = typeof fetch
 
 const SEND_TIMEOUT_MS = 1500
 
+/**
+ * How long one hook call may spend emptying the report queue. A host stops a
+ * hook that runs past its own limit (Codex: 15s in the entry Velar writes)
+ * and may then run the operation, so a long queue on a slow connection must
+ * not use that time up. What is left stays queued for the next call.
+ */
+export const REPORT_BUDGET_MS = 3000
+
 /** One bounded-timeout attempt to send a single event. Never throws. */
 export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, fetchImpl: FetchFn = fetch): Promise<boolean> {
   const controller = new AbortController()
@@ -18,7 +28,7 @@ export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, f
     const res = await fetchImpl(`${config.apiBaseUrl}/api/v1/events`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
-      body: JSON.stringify(event),
+      body: JSON.stringify(withKeyedActor(event)),
       signal: controller.signal,
     })
     return res.ok
@@ -45,10 +55,14 @@ export async function reportEvent(
   event: ActionEnvelope,
   fetchImpl: FetchFn = fetch,
   warn: (msg: string) => void = () => {},
+  /** Absolute ms-since-epoch deadline for the flush loop — hosts with a hard hook timeout (Cursor) pass one so reporting can never push the hook past it. */
+  deadlineMs?: number,
 ): Promise<void> {
   appendToQueue(velarDir, event, warn)
   if (!config) return
-  await flushQueue(velarDir, config, fetchImpl)
+  const { sent, remaining } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
+  // Not when the API just failed to answer.
+  if (sent > 0 || remaining === 0) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
 }
 
 /**
@@ -59,10 +73,12 @@ export async function flushQueue(
   velarDir: string,
   config: ReporterConfig,
   fetchImpl: FetchFn = fetch,
+  deadlineMs?: number,
 ): Promise<{ sent: number; remaining: number }> {
   const queue = readQueue(velarDir)
   let sent = 0
   for (const item of queue) {
+    if (deadlineMs !== undefined && Date.now() >= deadlineMs) break
     const ok = await sendEvent(config, item, fetchImpl)
     if (!ok) break
     removeFromQueue(velarDir, item.actionId)

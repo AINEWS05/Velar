@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { reportEvent, sendEvent, flushQueue } from '../src/reporter'
 import { readQueue } from '../src/queue'
-import type { ActionEnvelope } from '@velar-dev/shared'
+import type { ActionEnvelope } from '@usevelar/shared'
 
 let tmpDir: string
 

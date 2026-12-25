@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readLocalActivityStats } from '../src/local-stats'
+import { readLocalActivityStats, formatWindow } from '../src/local-stats'
 
 let tmpDir: string
 
@@ -22,74 +22,81 @@ const NOW = Date.parse('2026-09-05T12:00:00.000Z')
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
+const W = (o: Partial<Record<string, number>> = {}) => ({ critical: 0, askedHuman: 0, blockedWithoutAsking: 0, tempAllowReused: 0, hostAsked: 0, blocked: 0, ...o })
+const at = (ms: number) => new Date(NOW - ms).toISOString()
+
 describe('readLocalActivityStats — no file', () => {
   it('returns all zeros when events.jsonl does not exist', () => {
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats).toEqual({ blockedLast24h: 0, blockedLast7d: 0, askedLast24h: 0, askedLast7d: 0, totalEvents: 0 })
+    expect(readLocalActivityStats(tmpDir, NOW)).toEqual({ last24h: W(), last7d: W(), totalEvents: 0, unreadableLines: 0 })
   })
 })
 
-describe('readLocalActivityStats — counting', () => {
-  it('counts blocked and critical (ask) events within the last 24h', () => {
+describe('readLocalActivityStats — what counts as "asked a person" (2026-12-20)', () => {
+  it('only terminal / slack / timeout count as asked; critical stopped with approvalMethod none is "stopped without asking"', () => {
     writeEvents([
-      { timestamp: new Date(NOW - 1 * HOUR).toISOString(), riskLevel: 'critical', decision: 'blocked' },
-      { timestamp: new Date(NOW - 2 * HOUR).toISOString(), riskLevel: 'critical', decision: 'approved' },
-      { timestamp: new Date(NOW - 3 * HOUR).toISOString(), riskLevel: 'allow', decision: 'allowed' },
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' }, // no terminal / Codex / Cursor
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'terminal' },
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'approved', approvalMethod: 'slack' },
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'timeout' },
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'temp_allowed', approvalMethod: 'slack' }, // reuse: nobody asked
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'asked', approvalMethod: 'none' }, // Claude Code's own prompt
+      { timestamp: at(1 * HOUR), riskLevel: 'warn', decision: 'warned', approvalMethod: 'none' },
+      { timestamp: at(1 * HOUR), riskLevel: 'allow', decision: 'allowed', approvalMethod: 'none' },
     ])
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.blockedLast24h).toBe(1)
-    expect(stats.askedLast24h).toBe(2) // both critical events, regardless of outcome
-    expect(stats.totalEvents).toBe(3)
+    const s = readLocalActivityStats(tmpDir, NOW)
+    expect(s.last24h).toEqual(W({ critical: 6, askedHuman: 3, blockedWithoutAsking: 1, tempAllowReused: 1, hostAsked: 1, blocked: 3 }))
+    expect(s.totalEvents).toBe(8)
   })
 
-  it('separates the 24h window from the 7-day window', () => {
-    writeEvents([
-      { timestamp: new Date(NOW - 1 * HOUR).toISOString(), riskLevel: 'critical', decision: 'blocked' },
-      { timestamp: new Date(NOW - 3 * DAY).toISOString(), riskLevel: 'critical', decision: 'blocked' },
-      { timestamp: new Date(NOW - 6 * DAY).toISOString(), riskLevel: 'critical', decision: 'temp_allowed' },
-    ])
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.blockedLast24h).toBe(1)
-    expect(stats.blockedLast7d).toBe(2)
-    expect(stats.askedLast24h).toBe(1)
-    expect(stats.askedLast7d).toBe(3)
+  it('an unreadable hook input (hook-input-unreadable) counts as stopped without asking', () => {
+    writeEvents([{ timestamp: at(HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none', matchedRuleId: 'hook-input-unreadable' }])
+    expect(readLocalActivityStats(tmpDir, NOW).last24h.blockedWithoutAsking).toBe(1)
   })
+})
 
-  it('excludes events older than 7 days', () => {
+describe('readLocalActivityStats — windows', () => {
+  it('separates the 24h window from the 7-day window and drops events older than 7 days', () => {
     writeEvents([
-      { timestamp: new Date(NOW - 8 * DAY).toISOString(), riskLevel: 'critical', decision: 'blocked' },
+      { timestamp: at(1 * HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' },
+      { timestamp: at(3 * DAY), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'terminal' },
+      { timestamp: at(6 * DAY), riskLevel: 'critical', decision: 'temp_allowed', approvalMethod: 'slack' },
+      { timestamp: at(8 * DAY), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' },
     ])
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.blockedLast7d).toBe(0)
-    expect(stats.askedLast7d).toBe(0)
-    expect(stats.totalEvents).toBe(1) // still counted toward totalEvents (all-time)
+    const s = readLocalActivityStats(tmpDir, NOW)
+    expect(s.last24h).toEqual(W({ critical: 1, blockedWithoutAsking: 1, blocked: 1 }))
+    expect(s.last7d).toEqual(W({ critical: 3, blockedWithoutAsking: 1, askedHuman: 1, tempAllowReused: 1, blocked: 2 }))
+    expect(s.totalEvents).toBe(4)
   })
+})
 
-  it('does not count warn or allow-decision events as blocked/asked', () => {
-    writeEvents([
-      { timestamp: new Date(NOW - 1 * HOUR).toISOString(), riskLevel: 'warn', decision: 'warned' },
-      { timestamp: new Date(NOW - 1 * HOUR).toISOString(), riskLevel: 'allow', decision: 'allowed' },
-    ])
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.blockedLast24h).toBe(0)
-    expect(stats.askedLast24h).toBe(0)
-    expect(stats.totalEvents).toBe(2)
-  })
-
-  it('skips malformed lines without throwing', () => {
+describe('readLocalActivityStats — unreadable lines', () => {
+  it('counts lines that are not JSON or have no valid timestamp, and keeps going', () => {
     fs.writeFileSync(
       path.join(tmpDir, 'events.jsonl'),
-      'not json\n' + JSON.stringify({ timestamp: new Date(NOW - 1 * HOUR).toISOString(), riskLevel: 'critical', decision: 'blocked' }) + '\n\n',
+      'not json\n' + JSON.stringify({ timestamp: 'not-a-date', riskLevel: 'critical' }) + '\n' + JSON.stringify({ timestamp: at(HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' }) + '\n\n',
       'utf8',
     )
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.blockedLast24h).toBe(1)
-    expect(stats.totalEvents).toBe(1)
+    const s = readLocalActivityStats(tmpDir, NOW)
+    expect(s.unreadableLines).toBe(2)
+    expect(s.totalEvents).toBe(1)
+    expect(s.last24h.blockedWithoutAsking).toBe(1)
   })
 
-  it('ignores an event with an unparseable timestamp', () => {
-    writeEvents([{ timestamp: 'not-a-date', riskLevel: 'critical', decision: 'blocked' }])
-    const stats = readLocalActivityStats(tmpDir, NOW)
-    expect(stats.totalEvents).toBe(0)
+  it('a JSON null line and a JSON array line are counted as unreadable, not a crash', () => {
+    fs.writeFileSync(
+      path.join(tmpDir, 'events.jsonl'),
+      'null\n[]\n[1,2]\n"text"\n42\n' + JSON.stringify({ timestamp: at(HOUR), riskLevel: 'critical', decision: 'blocked', approvalMethod: 'none' }) + '\n',
+      'utf8',
+    )
+    const s = readLocalActivityStats(tmpDir, NOW)
+    expect(s.unreadableLines).toBe(5)
+    expect(s.totalEvents).toBe(1)
+    expect(s.last24h.blockedWithoutAsking).toBe(1)
+  })
+})
+
+describe('formatWindow', () => {
+  it('says "judged critical", not "blocked", and names who was asked', () => {
+    expect(formatWindow(W({ critical: 4, askedHuman: 1, blockedWithoutAsking: 3 }))).toBe('4 judged critical (1 asked a person, 3 stopped without asking)')
   })
 })

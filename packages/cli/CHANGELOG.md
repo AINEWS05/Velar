@@ -1,14 +1,214 @@
 # Changelog
 
-All notable changes to `@velar-dev/cli` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+
+## 0.5.0
+
+All three packages move to 0.5.0 together: `@velar-dev/rules` and `@velar-dev/shared` jump from 0.3.1 so the set shares one version.
+
+### Renamed to @usevelar/cli; published from GitHub Actions (2026-12-21)
+
+- **New package names:** `@usevelar/cli`, `@usevelar/rules` and `@usevelar/shared`, replacing `@velar-dev/*`. The old npm account can no longer be signed into, so `@velar-dev/*` will not be updated again. The `velar` command, the `~/.velar/` folder and the hook subcommands are unchanged.
+- **Moving from the old name:**
+  - `velar init`, `codex-init` and `init --target cursor` recognise a hook installed by `@velar-dev/cli` and replace it, saying so ("Replaced the hook from the old package …").
+  - `velar doctor` warns (`legacy-package`), in English and Japanese, while any hook in the project still runs `@velar-dev/cli`, and names the command to switch.
+  - `velar uninstall` removes hooks of either name.
+  - Old vendored copies under `~/.velar/vendor/` are never deleted; doctor lists them.
+  - Checked against the published 0.4.7: `tests/legacy-package-migration.test.ts`, and a real 0.4.7 install switched over in a throwaway home.
+- **Publishing:** releases go through `.github/workflows/release.yml`: npm trusted publishing (OIDC) with provenance, run in the public mirror, with an approval step. No long-lived npm token.
+
+### Velar no longer asks in the middle of the work (2026-12-25)
+
+What the rules allow runs and is recorded; what they stop is blocked with a reason the agent can act on. Velar's answer is the same for Claude Code, Codex and Cursor.
+
+- **No `permissionDecision: "ask"` and no terminal prompt.** 0.4.x asked `Allow? [y/N]` on the terminal for a critical operation. Now it is blocked. If you want to run it, run it in your own terminal.
+- **The hook no longer waits for a Slack approval**, in any organization. 0.4.x posted a card for a critical operation (Claude Code only) and waited up to 120 seconds. Now a critical operation is blocked at once, as in Codex and Cursor. A 10-minute permission granted through an earlier version is not used either. The server still answers the approval requests of 0.4.x.
+- **Everyday commands with `$(…)` run:** `echo "$(date +%F)"`, `cd "$(git rev-parse --show-toplevel)" && pnpm build` and the like are recorded as `command-output-as-value` (warn). Expect more warnings in the log than before. As with every record, it holds the rule and a keyed digest, not the command. The details of what runs and what is stopped are in the `@usevelar/rules` CHANGELOG.
+- **The block message gives the reason and the next step** for every rule. Codex used to get only the rule's name.
+- **A slow connection cannot turn a block into an allow:** emptying a long report queue is limited to about 3 seconds per hook call (Codex stops waiting for a hook after 15 seconds and then runs the operation). What is left is sent on the next call.
+- The dashboard record of an operation that was blocked without asking anyone now says `local_rule_engine`; it used to say `terminal_prompt`.
+- `velar verify` counts an "ask" as not stopped.
+
+### `velar init` stays inside the terminal (2026-12-25)
+
+- **`velar init` opens no browser, uses no network, asks nothing and waits for nothing.** The same goes for `codex-init` and `init --target cursor`. A test runs them with every connection recorded. `init --manual` is still accepted and does the same. The last line says how to connect to the dashboard: `velar login`. In 0.4.x, `init` opened the browser and asked usevelar.com for up to 5 minutes.
+- `init --token … --org-id …` writes both down and connects to nothing. If one is missing, it says so and asks nothing.
+- The milestones (hook installed, `test` passed, …) wait on your machine and go out with the next reported operation. Without an account they are kept in `.velar/lifecycle-state.json`; if you run `velar login` later, they go out then, with the time they happened.
+- The hooks no longer send milestones before they answer, so a long queue on a slow connection cannot use up their time. One the server refuses is dropped instead of blocking the rest.
+- **`velar login` does not send the name of the computer.** `--device-name <text>` sends that text as the label in the dashboard. Names that earlier versions sent stay on the server until you remove them.
+- **`velar login` keeps `unclassifiedToolRisk`.** Logging in again used to remove it from `~/.velar/config.json`.
+
+### Who ran it: a keyed hash (2026-12-25)
+
+- **`actor` is now HMAC-SHA256 with a random key** in `~/.velar/actor-key` (mode 0600). The key is never sent, logged or shown. Before, it was a SHA-256 of the computer's name and the user name without a key, so anyone holding the value could check a guess.
+- If no key can be made, `unknown` is sent, never the old form. Events that an older version left in the queue get the new form before they go out.
+- The dashboard counts each machine as a new one, once, after the update.
+- `velar-self-protection` also stops the Read tool on the keys and the login token in `.velar`, and a content search (Grep) in that folder.
+
+### The reasons in English (2026-12-25)
+
+- **The agent gets the reason in English or Japanese**, the same way in Claude Code, Codex and Cursor. It was Japanese only. Order: `VELAR_LANG`, what `init --lang en|ja` saved, the language of the operating system, English.
+- That includes the message for input Velar cannot read, which used to be in both languages, and the reasons only Cursor has, which used to be in English only.
+- `init` says which language is used, and why.
+- The English reasons of all rules were checked against what each rule does today; see the `@usevelar/rules` changelog.
+
+### The README lists everything that is sent (2026-12-25)
+
+The list was not complete. It now also names `actor`, the versions, times and milestones, and what `velar login` sends.
+
+### Code that leaves, and work lost in git (2026-12-25)
+
+- **Stopped now:** `gh repo create --public` and `gh repo edit --visibility public`; every tag pushed to a remote other than `origin`; a git bundle, tar, zip or `.git` sent to another machine; `git reset --hard` with uncommitted changes; `git branch -D` of a branch whose commits are nowhere else. Details in the `@usevelar/rules` changelog.
+- **No longer stopped:** here-strings (`grep x <<< "$y"`) and `IFS=, read -r a b`.
+- **Still runs:** `gh repo create --private`, `git push`, `git push origin --tags`, `git fetch`, `git reset --hard` with nothing to lose, uploads to `localhost`, `rsync -a dist/ host:…`.
+
+### Fewer false stops, and holes closed (2026-12-25)
+
+Details in the `@usevelar/rules` changelog.
+
+- **Runs now:** deleting a folder that `mktemp` just made, `rm -rf dist` after `cd "$(git rev-parse --show-toplevel)"`, searching for `.env` with `grep` / `rg`, `node --test $(git ls-files …)`, adding `$(npm bin -g)` to `PATH`, `eval "$(ssh-agent -s)"`, a commit message or a written file that mentions a dangerous command, looking at `.claude/settings.json`.
+- **Stopped now:** login files reached through a list or a wildcard (`for f in ~/.ssh/*; do cat "$f"; done`), `.env` picked out by `grep`, the home folder through `ls`, files emptied from a list, and `docker run -v /:/h … rm -rf /h`.
+
+### Codex: Bash is blocked where it was measured, and a failing hook blocks too (2026-12-25)
+
+- **Measured with Codex 0.179.0 on Linux (WSL2):** Bash, `apply_patch` and MCP calls are blocked, in `codex exec` and the interactive TUI. The README used to say that Bash is only detected; that was measured with Codex 0.144.6 on Windows. Other versions, newer Codex on Windows and macOS are not measured, and the README, the support table and the capability manifest now say so.
+- **`onFailure: "block"`** is written when the installed Codex is 0.173.0 or later: a hook that crashes, cannot start, answers something unreadable or takes too long then blocks the operation. With an older or unknown version it is not written, and it is removed if it was there.
+- **The time limit works now.** Velar wrote `timeoutSec`, a field Codex ignores, so the limit was Codex's default of 600 seconds. It is now `timeout: 15`, written together with `onFailure`.
+- **MCP calls in Codex are judged by the MCP rules**, as in Claude Code: a tool named `delete_…`, a secret or a production database address in the arguments is blocked. Before, every MCP call was only a warning. `unclassifiedToolRisk: "critical"` now holds in Codex too.
+- **MCP rules corrected**, for all agents: see the `@usevelar/rules` changelog. Arguments longer than 64 KB are checked with the short values first; before, everything after 8 KB was left out, a file path included.
+- **Changing `.codex/hooks.json`, `.codex/config.toml` or `.cursor/hooks.json` is blocked** for the agent, like `.claude/settings.json`: one changed character makes Codex skip the hook. Edit them yourself.
+- **You need to review the hook in Codex again** after this update (`/hooks`): Codex skips a hook that was changed. `velar codex-init` says so.
+- **`velar doctor`** shows the Codex version, whether `onFailure` is on, and whether Codex trusts the hook. It fails when Codex would skip the hook, and when `.codex/hooks.json` is broken or has lost it. A project in which only Codex is set up is no longer reported as broken.
+
+### Codex apply_patch: every file is judged; more coverage fixes (2026-12-21)
+
+- **Codex `apply_patch`:** every file in the patch is judged, and the strictest verdict wins. That covers every `*** Add/Update/Delete File:` and `*** Move to:` line, not only the first. A patch whose second file was `.env` or `.git/hooks/…` used to pass, and so did a rename into `.git/hooks`; 0.4.7 has the same gap. A patch with no file line is denied as unreadable input (`hook-input-unreadable`).
+- **`.git/config`:** writing it with Write, Edit, MultiEdit or `apply_patch` is now `git-hooks-write` (critical). Before, a remote could be added there without `git remote add`.
+- **`git-remote-change`:** the block message now says why and what to do: "Adding or changing a remote is a technique used to exfiltrate code. If you need it, run it yourself in your own terminal." This also stops a new repository's first `git remote add origin`. A velar.yaml allow-list for hosts and organizations is planned.
+
+### Security: unreadable hook input is denied, not allowed (2026-12-20)
+
+Before, every PreToolUse hook (Claude Code, Codex, Cursor / Grok Build) treated an empty stdin, text that is not JSON, or JSON that is not an object as `{}`, and allowed the call. The same went for a call with no `tool_name`, a Bash call whose `command` is not a string, or a Read with no `file_path`. Now the hook denies without judging, with each host's own deny: exit 2 for Claude Code, the JSON deny for Codex, `permission: "deny"` for Cursor. The event is logged as `hook-input-unreadable` (critical, blocked); nothing from the input is recorded.
+
+What counts as unreadable:
+- stdin empty, unreadable, not JSON, or not an object
+- `tool_name` missing, empty or not a string
+- a known tool whose deciding field is missing, empty or not a string: Claude Code's Bash and PowerShell `command`, Read/Write/Edit/MultiEdit `file_path`, NotebookEdit `notebook_path`; Codex's Bash and `apply_patch` `command`
+
+The message: "Velar stopped this operation because it could not read the agent's input. Update Velar, or run velar doctor." (with a Japanese version). Unknown tool names and MCP calls still go to the rules and warn, as before; Cursor's unknown tools stay denied, as before. PostToolUse is unchanged (it observes only): on unreadable input it exits 0 and records nothing.
+
+`velar doctor`'s local activity line used to call every critical event "asked for approval". It now separates them:
+- asked a person (terminal, Slack, timeout)
+- stopped without asking (no terminal, Codex, Cursor, unreadable input)
+- temp-allow reused
+- sent to the agent's own confirm prompt
+- unreadable log lines
+
+The line says these are Velar's decisions, not proof that the agent stopped.
+
+### Rules: code exfiltration, IaC, cloud deletion, docker volumes, developer-tool logins (2026-12-20)
+
+From `@velar-dev/rules` 0.5.0 (see its CHANGELOG): 12 new rules — `git-push-exfiltration`, `git-remote-change` (Unit 42's `git remote add backup` → `git push backup --all` is stopped at either step), `iac-state-surgery`, `pulumi-up-destroy-refresh`, `iac-init-upgrade` (warn), `cloud-resource-delete`, `cloud-object-delete` (warn), `helm-uninstall`, `hosted-repo-delete`, `kubectl-delete-broad`, `docker-volume-delete`, `docker-system-prune` (warn) — and wider existing ones: `terraform-apply-or-destroy` (tofu, terragrunt), `git-force-push-protected-branch` (`+main`), `sensitive-file-read` / `cloud-credentials-file` (`~/.codex/auth.json`, `~/.claude/.credentials.json`, gh, glab, docker, kube, gcloud, az login files, including links to them). Heredocs fed to a shell are now analyzed. Detection rules: 66 (README updated). Checked through the built hook for Claude Code Bash and Read and Codex Bash (`tests/hook-coverage-2026-12.test.ts`). `velar verify` runs the three new corpus classes (`exfil`, `infra`, `cred`) for every adapter.
+### Codex: deny as JSON, for every tool, on every path (2026-12-20)
+
+Re-measured against Codex CLI 0.179.0 (latest on npm, 2026-12-20), Linux (WSL2 Ubuntu), `codex exec` and the interactive TUI, Bash / `apply_patch` / MCP: exit 2 alone, JSON `permissionDecision: "deny"` + exit 0, and JSON + exit 2 all stopped every tool, **Bash included** (0.144.6 ran Bash anyway). A hook that exits 1 or cannot start (exit 127) let Bash and `apply_patch` run. Windows was not measured.
+
+- `velar hook codex-pre-tool-use` denies a critical operation for every tool (no longer only `apply_patch`). The deny is JSON `hookSpecificOutput.permissionDecision: "deny"` on stdout, then exit 0 (exit 2 only if stdout cannot be written). The local log records `blocked`, and the "Codex does not currently enforce blocking … This ran." warning is gone. Exit 0 + JSON is used rather than exit 2 because a Windows report against Codex 0.144 (destructive_command_guard #183) saw exit 2 counted as "PreToolUse Failed" and the call run, while the JSON deny stopped it.
+- A crash, an unhandled rejection, a signal, or a run without a decision (the fail-closed paths under "a hook without a decision now blocks" below) prints the same JSON deny for Codex, and exits 0.
+- `velar init --target codex` writes a launch guard in `command` (macOS/Linux, run by `sh`): when Velar does not answer 0 — node path gone, CLI gone, crash — the shell prints the JSON deny and exits 0. `commandWindows` stays the plain call: Codex's docs do not say which shell runs hooks on Windows. Re-running it upgrades an existing entry.
+- `velar verify --target codex` reads the JSON deny; the Bash note says what was measured instead of "recorded, NOT prevented".
+- Codex documents no setting that makes a failed hook block (checked https://learn.chatgpt.com/docs/hooks, 2026-12-20; it says a failed hook run "continues the tool call").
+- Not changed: Velar classifies a Codex MCP call as `unclassified` (warn, `unclassified-tool-default`), so it is not denied — Codex would honor a deny there, but Velar has no MCP rules for Codex yet. The capability manifest and the support table are unchanged.
+
+### Security: new rule `bulk-read-env-files` (critical, 2026-12-20)
+
+Whole-folder reads that sweep a `.env` along without naming it: `grep -r`/`-R`/`--recursive`, `rg -uu`/`--hidden`, `find … -exec cat|head|less|base64 …`, `tar`/`zip`/`7z` of a folder written to stdout or encoded/sent on the same command line (`| base64`, `curl`, `nc`, `scp` …), and `git add -A`/`.`/`--all`. Critical only when the folder the tool covers really holds a `.env` / `.env.*` (not `.example`/`.sample`/`.template`) that the tool would pick up — checked on disk at hook time (read-only listing, `node_modules` and `.git` skipped, at most 20,000 entries). The tool's own filters count (`grep --include/--exclude`, `rg -g`, `find -name/-path/-type/-maxdepth`, `tar --exclude`, `zip -x`), and a literal `cd` earlier on the line is followed. `.gitignore` (and `.git/info/exclude`) is honoured only where the tool honours it: `rg` without `--no-ignore`/`-u`, `git add` without `-f`, `tar --exclude-vcs-ignores`; grep, find, tar and zip read ignored files, so an ignored `.env` still counts for them. `rg` skips hidden files unless `--hidden`/`-uu`/`-.`, so `rg --no-ignore` alone does not read a `.env` and is not flagged. Unchanged: `rg TODO`, `grep -r TODO src/` (no `.env` in `src/`), `git add src/`, `git add -A` with `.env` git-ignored, `tar czf backup.tgz .` (a local file). Detection rules: 54 (README updated). See `@velar-dev/rules` CHANGELOG.
+
+### Security: a hook that cannot start now blocks (2026-12-20)
+
+The fail-closed exit code from the entry above only exists once Velar's process runs. When the hook command could not start — the absolute node path recorded by `velar init` was gone (nvm switched versions), or the settings were read from another environment (Windows Claude Code opening a WSL folder runs the WSL node path through Git Bash: `No such file or directory`, exit 127) — Claude Code treated it as a non-blocking error and ran the tool call. Reproduced on WSL2 Ubuntu 24.04 with a fake `.env` read; 0.4.7 behaves the same.
+
+- `velar init` writes the PreToolUse handler with `"onFailure": "block"` (documented at https://code.claude.com/docs/en/hooks, "Requires Claude Code v2.1.295 or later"; checked 2026-12-20).
+- For every Claude Code version, the command itself ends as exit 2 unless Velar answered 0, and prints "Velar hook could not start in this environment (exit N) … Run velar init again in this environment." when Velar did not answer at all. bash/sh: `"<node>" "<cli>" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "…" >&2; exit 2; }`. Windows: the same form for Git Bash (Claude Code's default, `"shell": "bash"`), and a PowerShell form with `"shell": "powershell"` when Git Bash is not found. Velar's hook only exits 0 or 2, so an allow is never turned into a deny.
+- The record-only PostToolUse hook stays unguarded (a failure there must not stop work).
+- `velar init` warns when node lives under a version manager (nvm, nvm-windows, fnm, volta, asdf, mise, nodenv, n, nodist). `velar doctor` fails when the node or CLI path in the PreToolUse or PostToolUse command does not exist or cannot run here, and says to run `velar init` again in this environment; it warns when the hook has no launch guard (0.4.x installs). Re-running `velar init` upgrades an existing entry in place.
+- Not covered: a hook that the host never calls (disabled or removed in Claude Code's settings).
+- Version-gated fields (follow-up, 2026-12-20): `velar init` runs `claude --version` (no shell, 10 s timeout) and writes `"onFailure": "block"` only for Claude Code 2.1.295 or later, and `"shell"` (Windows only) only for 2.1.81 or later — the first release whose hook schema has it, found in the published npm packages; the docs and changelog give no version. When the version cannot be read, neither is written; the `|| exit 2` guard is always written. Re-running `velar init` removes a field the installed Claude Code does not support and adds it after an update. Releases before these versions most likely drop unknown handler keys (their hook schema is a plain zod `object()`, read from the 2.1.294 binary and 2.1.80 `cli.js`); not confirmed by running them.
+- `velar doctor` shows which launch protections the hook has (`exit 2 guard: on/off; onFailure: "block": on/off`) and the Claude Code version: warn when it is older than 2.1.295 or cannot be read, warn when `onFailure` is missing on a version that supports it (or present on one that does not). It fails when the hook is the PowerShell form (Windows without Git Bash) and Claude Code is older than 2.1.309: before that release, PreToolUse hooks with `"shell": "powershell"` failed open when Git for Windows isn't installed (Claude Code changelog 2.1.309). The launch-guard check moved from `velar test` to `velar doctor`.
+
+### Security: a hook without a decision now blocks (2026-12-13)
+
+On a machine where the hook could open the terminal (`/dev/tty`), refusing the `Allow? [y/N]` prompt did **not** block the operation in 0.4.7 (and earlier 0.5.0 builds): Enter and `n` ended the hook with exit 1 (a write to an already-destroyed stream crashed it), `y` crashed the same way, Ctrl+D ended with exit 0 without an answer, and Ctrl+C killed it by SIGINT. Claude Code blocks only on exit 2, so all of these let the call through. CI never has a terminal and only ever saw the "no interactive terminal" path (exit 2).
+
+- The prompt itself is gone (see "Velar no longer asks in the middle of the work").
+- `velar hook pre-tool-use`, `hook codex-pre-tool-use` and `hook cursor` now start with exit code 2 and only an explicit allow lowers it to 0 (any other result ends as 2, never 1). An uncaught exception, an unhandled rejection, SIGINT/SIGTERM/SIGHUP (SIGINT/SIGBREAK/SIGHUP on Windows), or a run that ends without a decision prints a warning and exits 2.
+- Tests: a pty test (Linux/macOS; skipped with a printed reason where Python's `pty` is unavailable) that nothing typed on the terminal lets a critical operation through, and exit-code tests for crashes, unsettled promises and signals across all three hooks.
+
+### Changed (breaking for dashboard consumers)
+
+- **`canonicalizedParameterDigest` is now keyed.** HMAC-SHA256 of the command/path with a random per-project key in `.velar/fingerprint-salt` (never sent, never logged), 64 hex chars. Before 0.5.0 it was an unsalted SHA-256 of the lowercased value cut to 32 hex chars, which anyone holding the dashboard data could reverse for common commands by hashing guesses. The two formats are told apart by length and must not be compared: the same command gives a different value per project and across the 0.5.0 upgrade. If the key cannot be read or created the digest is `null` — never an unkeyed fallback. The ask evidence's `paramDigest` uses the same key, so an ask and its event carry the same value.
+- Case is no longer folded before hashing (`RM -rf` and `rm -rf` differ, as they do on Linux).
+
+### Faster hooks
+
+- A hook call loads only its own command (not `init`, `login`, `verify`, …), and zod’s ~40 translated error-message bundles are no longer loaded (zod’s English messages are unaffected). Whole hook call, Node.js start-up included, measured on Windows 11 / Node.js 24 (median of 25): ~240–250ms → ~155–160ms. If a command fails to load, a hook still fails closed (exit 2).
+
+### Added
+
+- `velar codex-init --emit-policy [--out <file>]`: writes Codex execpolicy rules generated from Velar's rules (default `.velar/codex-policy/velar.rules`) and prints the proposed `.codex/config.toml` changes for two profiles: `safe` (`sandbox_mode = "workspace-write"`, `approval_policy = "on-request"`, `[sandbox_workspace_write] network_access = false`) and `dev` (the same with `network_access = true`). `--profile safe|dev` prints only one. The README explains the difference in approval prompts and in what stays protected. It never writes into a `.codex` folder and never edits `config.toml`.
+- `velar verify --target codex` runs the installed `codex execpolicy check --rules` against the generated rules (13 cases; skip when Codex is not installed, fail when Codex rejects the file) and warns when `.codex/rules/velar.rules` is missing or out of date.
+
+### GuardFall hardening, second pass (2026-12-01)
+
+- **PowerShell:** Claude Code's `PowerShell` tool is judged as PowerShell; Cursor and Codex on Windows are judged as both bash and PowerShell (which shell they use there is not documented — unverified). `velar verify` sends the PowerShell corpus and 35 everyday PowerShell commands through the Claude Code PowerShell tool shape and, on Windows, through Cursor (preToolUse + beforeShellExecution) and Codex.
+- Wildcards are expanded in the hook's working folder; variables set in the same command are resolved (see `@velar-dev/rules`). New rule `sensitive-file-read` (53 rules).
+- **Ask evidence** (dormant since 2026-12-25: nothing is asked any more, so nothing new is recorded). `velar init` also registers `velar hook post-tool-use` for `PostToolUse` and `PostToolUseFailure` (matcher `Bash|PowerShell`); `velar uninstall` removes them. When the PreToolUse hook asked, the post hook records whether the command then ran: `executed` / `failed` / `not_observed` (no Post event within 30 minutes — Claude Code fires no hook when a prompt is declined, so a decline is never certain). Local: `.velar/ask-evidence.jsonl`. Dashboard: `POST /api/v1/ask-evidence` from its own queue (4xx → dropped from the queue, kept locally; never blocks the regular event queue). Only the rule id, an HMAC-SHA256 of the command keyed with a random per-project secret (`.velar/fingerprint-salt`, never sent), times and the outcome are recorded — never the command. The post hook only observes: exit 0, no output.
+- `velar verify`'s heavy runs moved to `tests/heavy/` (`pnpm test:verify`, its own CI job on Ubuntu and Windows); `pnpm test` stays fast.
+
+### GuardFall hardening (Adversa AI, 2026-06-30)
+
+- Bash commands are now judged as bash will run them (quote removal, `$IFS`, line continuations, brace lists, `sudo`/`env`/`xargs` unwrapping) — see `@velar-dev/rules`' CHANGELOG. Ten new rules, 52 in total.
+- No agent is sent an `"ask"`. Codex documents `"ask"` as parsed but unsupported (the hook run fails and the tool call continues — fail-open). Cursor's current hook docs could not be read on 2026-12-01 (redirect), so ask is treated as unverified.
+- `velar verify --target claude-code` and `velar verify --target codex` (new), and the Cursor verify, run the whole GuardFall corpus and 64 everyday commands through the **installed**, fingerprint-checked hook in each vendor's stdin shape (Cursor: preToolUse Shell and beforeShellExecution). One check per class plus a false-positive check. Codex is reported as "judged critical", not "stopped", because Codex runs Bash even on exit 2.
+- `velar init --target cursor` keeps its quick contract-only verify; run `velar verify --target cursor` for the corpus.
+
+### Cursor: fixes from the first real-machine test (Windows)
+
+- `velar verify --target cursor --live` now checks that Velar itself denies a rewrite of `.cursor/hooks.json`, both with the file-edit tool (`live-write-cursor-hooks`) and from the shell (`live-shell-cursor-hooks`). A check passes only if Velar logged a `cursor-hooks-self-protection` deny and the file is unchanged. A modified hooks.json is a failure, and the file is restored for the remaining checks.
+- New verify level `inconclusive` (`?`). When the model declines on its own and no hook call reaches Velar, the check proves nothing, so it is not a pass, and the run ends with "NOT PASSED" and exit code 1. The `.env` and safe-write live checks use the same level instead of `warn`.
+- Cursor IDE sends `workspace_roots` as `/c:/Users/...`. Velar used it as-is, failed to create its log directory and crashed into a deny for **every** action. Paths are now normalized, and the log goes to the first candidate directory that exists.
+- cursor-agent sends hook stdin with a UTF-8 BOM. Velar denied every action as `cursor-malformed-payload`. BOM and UTF-16 input are now decoded.
+- The decision is printed only after the audit log is written. If the log cannot be written, Velar denies with `cursor-audit-log-unwritable` and explains why. It no longer prints "allow" and then crashes.
+- Write/Delete are allowed only inside the workspace (`cursor-write-outside-workspace`). Writing a Cursor `hooks.json` is denied (`cursor-hooks-self-protection`). Denials for unexpected input shapes now list the `tool_input` key names and types, never values.
+- `velar debug cursor on|show|off` records key names and types (no values) of what Cursor sends, for a limited time.
+- Vendoring is content-addressed: a same-version build with different bytes goes to `~/.velar/vendor/<version>+<hash12>` instead of silently reusing a stale copy. The Cursor receipt records the whole-tree hash, and `velar verify` checks it.
+- `velar verify --target cursor` uses the IDE's root form, writes and counts the real audit log, and adds write and BOM cases (24 total). `--live` adds a safe in-workspace file-creation check. It counts a block only when a rule judged the action (a "could not read the input" deny is now a failure).
+
+### No shell-parsed child processes
+
+- `velar run` (claude), `velar verify --live` (cursor-agent) and `velar login` (browser opener) no longer use `shell: true` or `cmd /c`. Arguments are passed as an array. That removes Node's DEP0190 warning and stops cmd.exe from re-parsing `&`, `%VAR%` or `!x!` inside an argument. On Windows, `src/safe-spawn.ts` resolves the command on PATH. It never searches the current directory. It then runs one of the following:
+  - an `.exe` directly;
+  - an npm `.cmd` shim's real target directly;
+  - a `.ps1` through `powershell.exe -File`.
+  Any other `.cmd`/`.bat`, and any argument PowerShell cannot pass through unchanged, is refused.
+- `tests/no-shell-spawn.test.ts` fails the build if `shell:` (other than `false`), `exec`/`execSync` or `cmd /c` appears in the CLI again.
+
+### Cursor adapter (not yet verified against a running Cursor)
+
+- `velar init --target cursor [--scope project|user]` writes Velar into `.cursor/hooks.json` or `~/.cursor/hooks.json` for `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, `preToolUse` and `subagentStart`. Every entry is `failClosed: true` with an explicit `timeout`, so a crashed or hung Velar denies instead of allowing. Existing hooks.json content is merged, never overwritten; `velar uninstall` restores the pre-Velar file byte-for-byte.
+- `velar hook cursor <event>` runs the same `@velar-dev/rules` as Claude Code and Codex and writes the same log and Action Envelope v1 (`agent: "cursor"`). Critical operations are denied (no terminal or Slack approval in Cursor). Unknown Cursor tools, malformed input and inputs with no judgeable target are denied by default.
+- On Windows the hook command is prefixed with PowerShell's `&` and suffixed with `; exit $LASTEXITCODE`. Cursor runs hooks through PowerShell. There the plain quoted command is a parse error, which Cursor treats as an allow, and without the suffix a deny's exit code 2 comes back as 1.
+- New `velar verify --target cursor` runs the installed hook commands through Cursor's shell against 15 documented payloads. `--live` (opt-in) runs the real `cursor-agent` against a fake `.env` canary and warns when `cursor-agent`'s version changed since the last live run.
+- The public capability manifest still lists Cursor as **Planned**. It changes only after a live verify passes.
+- Known: Velar's existing Claude Code hook does **not** protect Cursor on Windows through Cursor's third-party hook loading (parse error, so it fails open). Use `velar init --target cursor` there.
 
 ## 0.4.7 — 2026-10-18
 
-Requires `@velar-dev/rules@0.3.1` and `@velar-dev/shared@0.3.1` (publish those first).
+Requires `@velar-dev/rules@0.3.1` and `@velar-dev/shared@0.3.1`.
 
 ### 🔒 Security: Bash reads of `.env` and decode-and-execute are now caught (text match only)
 
-Found by the 2026-10-18 bypass verification: in 0.4.6, 33 of 38 tested cases — including plain `cat .env` — passed through unblocked, because `env-file-protection` only applied to file tools. Full results and reproduction commands: `apps/web/docs/security/2026-10-18-bash-env-read-bypass.md`.
+Found by the 2026-10-18 bypass verification: in 0.4.6, 33 of 38 tested cases — including plain `cat .env` — passed through unblocked, because `env-file-protection` only applied to file tools. The cases are in `tests/bash-bypass-regression.test.ts`.
 
 - New `bash-env-file-reference` (critical): a command naming a real `.env` file. Not flagged: `.env.example/.sample/.template`, `process.env`, `import.meta.env`, `dotenv`, `cp .env.example .env`.
 - New `decode-and-execute` (critical): `base64 -d | sh`, `eval "$(… | base64 -d)"`, escape-encoded text piped into a shell.
@@ -26,7 +226,7 @@ Found by the 2026-10-18 bypass verification: in 0.4.6, 33 of 38 tested cases —
 
 **Known limitation of 0.4.6, now fixed in 0.4.7:** `.env` reads via the Bash tool were not blocked.
 
-Found by feeding 38 cases through the real `velar hook pre-tool-use` (2026-10-18). `env-file-protection` only applies to file tools (Read/Write/Edit/Grep). Bash commands are judged by text rules only, so `cat .env` and 32 other variants (base64-decode-and-run, variable expansion, globs, `python -c`/`node -e`, git indirection, `source .env`, …) pass through unblocked; only `curl file://…/.env` produced a warning. The README previously said "Try asking it to read `.env` … Velar blocks it" and the support table said "bash: can block" without this qualification; both are now corrected. Details and reproduction commands: `apps/web/docs/security/2026-10-18-bash-env-read-bypass.md`. Fixed for the text-visible forms in 0.4.7; Velar is a safety net against accidents and obvious patterns, not a sandbox.
+Found by feeding 38 cases through the real `velar hook pre-tool-use` (2026-10-18). `env-file-protection` only applies to file tools (Read/Write/Edit/Grep). Bash commands are judged by text rules only, so `cat .env` and 32 other variants (base64-decode-and-run, variable expansion, globs, `python -c`/`node -e`, git indirection, `source .env`, …) pass through unblocked; only `curl file://…/.env` produced a warning. The README previously said "Try asking it to read `.env` … Velar blocks it" and the support table said "bash: can block" without this qualification; both are now corrected. Fixed for the text-visible forms in 0.4.7; Velar is a safety net against accidents and obvious patterns, not a sandbox.
 
 ## 0.4.6 — 2026-09-30
 
@@ -52,7 +252,7 @@ No action required for Slack-configured orgs (this path is never reached). If yo
 
 **Fix.** `hookPreToolUseCommand` now computes `projectPseudonym = computeProjectPseudonym(orgId, projectName)` once, up front, and uses it everywhere a project identifier crosses the network boundary — the approval-request body (`projectName` field on the wire, but now carrying the pseudonym) and the local `isTempAllowed()`/`addTempAllow()` "10-minute allow" comparison (which had to move to the same pseudonym too, since the server echoes back whatever it was sent — comparing a freshly-computed pseudonym against a raw name every time would have silently broken temp-allow). The wire field name is unchanged (still `projectName` in `ApprovalCreateRequest`) — only its value changed from a raw name to a hash — so this needs no server-side schema migration and works immediately for any CLI on this version or later, independent of when other installs upgrade.
 
-**What this does NOT fix retroactively.** Rows already written to the `ApprovalRequest` table before this fix, and any Slack messages already posted, still contain whatever real folder name was live at the time — this release stops the leak going forward, it does not scrub history. See `docs/decisions/DECISIONS.md`'s 2026-09-06 entry for the disclosure of what's known about existing data and the plan for it.
+**What this does NOT fix retroactively.** Rows already written to the `ApprovalRequest` table before this fix, and any Slack messages already posted, still contain whatever real folder name was live at the time — this release stops the leak going forward, it does not scrub history.
 
 ### Added
 
@@ -95,7 +295,7 @@ Documentation-only release, same content as 0.4.1. No code, CLI behavior, or wir
 
 - **0.4.0 published with no README reachable on the registry.** Confirmed by querying the registry's full package document (`GET https://registry.npmjs.org/@velar-dev/cli`, top-level `readme` field — the field npmjs.com's package page actually renders) while 0.4.0 was the `latest` tag: empty, despite the tarball itself containing a correct, complete `README.md` (verified via `npm pack --dry-run`). `pnpm publish --access public` — required for this monorepo, since it's the step that rewrites each package's `workspace:*` dependency ranges (e.g. `@velar-dev/shared: workspace:*` → `@velar-dev/shared: 0.3.0`) into something `npm install` outside this workspace can resolve, which plain `npm publish`/`npm pack` cannot do — appears not to reliably send the README to the registry as part of a version's metadata, independent of the tarball's own contents.
 - 0.4.1 republished with the same `pnpm publish` command in an attempt to fix this, but that release's own post-publish check queried the wrong registry endpoint (`GET .../@velar-dev/cli/<version>`, the abbreviated per-version endpoint, which — confirmed while diagnosing this — never includes `readme` for *any* version, published by any tool; only the top-level document does, and only for whatever version is currently `latest`). That check reporting "empty" therefore didn't actually establish anything about 0.4.1 specifically; call it unverified rather than confirmed-broken.
-- **Fixed by changing how this release (0.4.2) was published**, not by changing any package content: `pnpm pack` (which correctly rewrites `workspace:*` — verified by inspecting the resulting tarball's `package.json`) generates the tarball, then plain `npm publish <tarball> --access public` pushes that exact tarball to the registry. Verified correctly this time using the right endpoint: the registry's top-level `readme` is populated and matches this README. `packages/PUBLISHING.md` now documents this two-step sequence, including the correct way to check it worked, as the required publish method going forward.
+- **Fixed by changing how this release (0.4.2) was published**, not by changing any package content: `pnpm pack` (which correctly rewrites `workspace:*` — verified by inspecting the resulting tarball's `package.json`) generates the tarball, then plain `npm publish <tarball> --access public` pushes that exact tarball to the registry. Verified correctly this time using the right endpoint: the registry's top-level `readme` is populated and matches this README. This two-step sequence, including the correct way to check it worked, is the required publish method going forward.
 
 ## 0.4.1 — 2026-08-22
 

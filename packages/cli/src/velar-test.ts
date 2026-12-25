@@ -18,7 +18,7 @@ export interface VelarTestResult {
   checks: VelarTestCheck[]
 }
 
-/** One block-case per @velar-dev/rules category — order matches rules.ts's own category ordering. */
+/** One block-case per @usevelar/rules category — order matches rules.ts's own category ordering. */
 const BLOCK_CATEGORIES = [
   'secrets',
   'production_db',

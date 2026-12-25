@@ -7,6 +7,15 @@ import { writeInstallReceipt, type InstallReceipt } from '../src/install-receipt
 import { fingerprintFile } from '../src/vendor'
 import type { HookSelfTestResult } from '../src/hook-selftest'
 
+// Real paths: doctor checks that the node and CLI in the hook command exist (SECURITY_HARDENING #17).
+const NODE = process.execPath
+function realFile(...parts: string[]): string {
+  const p = path.join(tmpDir, ...parts)
+  fs.mkdirSync(path.dirname(p), { recursive: true })
+  if (!fs.existsSync(p)) fs.writeFileSync(p, '// test stand-in\n')
+  return p
+}
+
 let tmpDir: string
 
 beforeEach(() => {
@@ -32,9 +41,9 @@ function writeMatchingReceipt(command: string) {
     cliVersion: '0.0.0-test',
     installedAt: new Date().toISOString(),
     vendorRoot: path.join(tmpDir, 'fake-vendor-root'),
-    vendorEntryPath: path.join(tmpDir, 'fake-vendor-root', 'index.js'),
+    vendorEntryPath: realFile('fake-vendor-root', 'index.js'),
     vendorEntryFingerprint: 'a'.repeat(64),
-    hookExecutable: '/usr/bin/node',
+    hookExecutable: NODE,
     hookArgs: [path.join(tmpDir, 'fake-vendor-root', 'index.js'), 'hook', 'pre-tool-use'],
     hookCommand: command,
     settingsPath: path.join(tmpDir, '.claude', 'settings.local.json'),
@@ -43,7 +52,7 @@ function writeMatchingReceipt(command: string) {
 }
 
 function setUp() {
-  const cmd = `"/usr/bin/node" "${path.join(tmpDir, 'fake-vendor-root', 'index.js')}" hook pre-tool-use`
+  const cmd = `"${NODE}" "${realFile('fake-vendor-root', 'index.js')}" hook pre-tool-use`
   writeSettingsLocal(cmd)
   writeMatchingReceipt(cmd)
 }

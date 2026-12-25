@@ -29,7 +29,7 @@ export interface HookSelfTestTarget {
 /**
  * A synthetic PreToolUse payload for a plain read of a path that matches no
  * rule — deterministically classifies as risk "allow", so the self-test
- * never blocks, never prompts, and never waits on Slack.
+ * never blocks.
  */
 const SELF_TEST_PAYLOAD = JSON.stringify({
   hook_event_name: 'PreToolUse',
@@ -40,10 +40,9 @@ const SELF_TEST_PAYLOAD = JSON.stringify({
 /**
  * A synthetic PreToolUse payload for a critical-risk operation (reading a
  * real .env file). Used by `velar test` to prove the hook actually BLOCKS,
- * not just that it runs — evaluated with VELAR_HOOK_SELF_TEST=1, which
- * short-circuits the approval flow (no real terminal prompt, no real Slack
- * wait) and returns the block decision (exit 2) immediately. See
- * hookPreToolUseCommand's self-test short-circuit.
+ * not just that it runs — evaluated with VELAR_HOOK_SELF_TEST=1, so
+ * nothing is logged or reported and only the block decision (exit 2) comes
+ * back.
  */
 const CRITICAL_SELF_TEST_PAYLOAD = JSON.stringify({
   hook_event_name: 'PreToolUse',
@@ -52,7 +51,7 @@ const CRITICAL_SELF_TEST_PAYLOAD = JSON.stringify({
 })
 
 /**
- * One synthetic PreToolUse payload per rule category (@velar-dev/rules'
+ * One synthetic PreToolUse payload per rule category (@usevelar/rules'
  * RuleCategory), each hand-picked to match exactly one `critical` rule and
  * nothing earlier in the evaluation order — verified against
  * packages/rules/src/rules.ts by hand, not guessed. Used by `velar test` (see

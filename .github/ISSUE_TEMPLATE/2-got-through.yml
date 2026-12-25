@@ -1,0 +1,73 @@
+name: Got through / 素通りした
+description: A dangerous command was not stopped. / 危険なコマンドが止まらなかった
+title: "Got through: "
+labels: ["missed"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. **If someone could use this to attack others before it is fixed, use the [private form](https://github.com/AINEWS05/Velar/security/advisories/new) instead.** Take out secrets, names, paths and addresses that others should not see.
+        このページは誰でも読めます。**直る前に悪用されるおそれがあるものは、[非公開のフォーム](https://github.com/AINEWS05/Velar/security/advisories/new)を使ってください。** 秘密の値、名前、見せたくないパスやアドレスは消してください。
+  - type: textarea
+    id: command
+    attributes:
+      label: The command / 素通りしたコマンド
+      description: As text. Please do not run it again to check. / 文字で。確かめるために、もう一度実行しないでください
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: harm
+    attributes:
+      label: What it does / 何が起きるか
+      description: What would be lost, sent away or read? / 何が消える、送られる、読まれるのか
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How did you find it? / どうやって見つけましたか
+      options:
+        - The agent ran it / エージェントが実行した
+        - I tried it with `velar` or the rules only / Velar の判定だけで試した
+        - I read the code / コードを読んだ
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent / エージェント
+      options:
+        - Claude Code
+        - Codex CLI
+        - Grok Build (formerly Cursor)
+        - Other / その他
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / OS
+      options:
+        - Linux
+        - Windows (WSL)
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Velar version / Velar の版
+      description: "`npx @usevelar/cli doctor` shows it. Please also check that doctor passes. / `doctor` に出ます。`doctor` が通ることも確かめてください"
+    validations:
+      required: true
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before sending / 送る前に
+      options:
+        - label: There are no real secrets in this report. / 本物の秘密の値は入っていません。
+          required: true
+        - label: It is not in the list of known limits (`KNOWN_LIMITS` in `packages/rules/src/guardfall-corpus.ts`). / 分かっている限界の一覧にはありません。
+          required: false

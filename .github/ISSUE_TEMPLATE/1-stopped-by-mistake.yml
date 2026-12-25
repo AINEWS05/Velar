@@ -1,0 +1,69 @@
+name: Stopped by mistake / 誤って止められた
+description: Velar stopped an ordinary command. / 普段のコマンドが止められた
+title: "Stopped by mistake: "
+labels: ["false-stop"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Take out secrets, names, paths and addresses that others should not see.
+        このページは誰でも読めます。秘密の値、名前、見せたくないパスやアドレスは消してください。
+  - type: textarea
+    id: command
+    attributes:
+      label: The command / 止められたコマンド
+      description: As text, in the shape that was stopped. / 止められた時の形のまま、文字で
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID / ルールの ID
+      description: The name in brackets in the message. / メッセージのかっこの中の名前
+      placeholder: shell-unresolvable
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is safe / 安全だと言える理由
+      description: What were you or the agent doing? / 何をしている時でしたか
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent / エージェント
+      options:
+        - Claude Code
+        - Codex CLI
+        - Grok Build (formerly Cursor)
+        - Other / その他
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / OS
+      options:
+        - Linux
+        - Windows (WSL)
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Velar version / Velar の版
+      description: "`npx @usevelar/cli doctor` shows it. / `doctor` に出ます"
+    validations:
+      required: true
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before sending / 送る前に
+      options:
+        - label: There are no real secrets in this report. / 本物の秘密の値は入っていません。
+          required: true

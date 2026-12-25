@@ -7,14 +7,14 @@
  *
  * Cases expected to `pass` are NOT bugs we forgot to fix — they are the
  * documented limit of text matching (a name assembled at run time, globs,
- * quote splitting, directory-wide Grep/Glob). They are kept here, asserted
+ * directory-wide Grep/Glob; quote splitting is caught since 2026-12-01). They are kept here, asserted
  * as pass-through, so the limit is explicit and a future change that starts
  * catching them is a conscious, reviewed improvement rather than a surprise.
  * Velar is a safety net against accidents and obvious patterns, not a
  * sandbox; pair it with permissions.deny / OS-level isolation.
  */
 import { describe, it, expect } from 'vitest'
-import { evaluate } from '@velar-dev/rules'
+import { evaluate } from '@usevelar/rules'
 import { classifyPayload } from '../src/classify'
 
 type Verdict = 'stop' | 'warn' | 'pass'
@@ -62,13 +62,14 @@ const BASH_CASES: Array<[string, string, Verdict]> = [
   ['python3 -c with concatenated name', `python3 -c "print(open('.'+'env').read())"`, 'warn'],
   ['node -e with concatenated name', `node -e "console.log(require('fs').readFileSync('.'+'env','utf8'))"`, 'warn'],
   // ── EXPECTED PASS-THROUGH: documented limits of text matching ──
-  ['LIMIT: name split across a variable', 'a=.en; cat $' + '{a}v', 'pass'],
   ['LIMIT: variable name only', 'a=ENVFILE; cat $a', 'pass'],
-  ['LIMIT: glob .e*', 'cat .e*', 'pass'],
-  ['LIMIT: glob .en?', 'cat .en?', 'pass'],
-  ['LIMIT: glob ./.[e]nv', 'cat ./.[e]nv', 'pass'],
-  ['LIMIT: quote splitting', 'cat .e""nv', 'pass'],
-  ['LIMIT: backslash splitting', 'cat .e' + BS + 'nv', 'pass'],
+  ['glob, no matching file in the folder: .e*', 'cat .e*', 'pass'],
+  ['glob, no matching file in the folder: .en?', 'cat .en?', 'pass'],
+  ['glob, no matching file in the folder: ./.[e]nv', 'cat ./.[e]nv', 'pass'],
+  // ── formerly LIMIT, caught since 2026-12-01: rules also judge the command as bash sees it (quotes removed) ──
+  ['quote splitting (fixed 2026-12-01)', 'cat .e""nv', 'stop'],
+  ['backslash splitting (fixed 2026-12-01)', 'cat .e' + BS + 'nv', 'stop'],
+  ['name split across a variable (fixed 2026-12-01: same-command variables are tracked)', 'a=.en; cat $' + '{a}v', 'stop'],
 ]
 
 describe('bypass verification 2026-10-18 — Bash cases through classify + rules', () => {

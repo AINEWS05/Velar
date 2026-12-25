@@ -14,7 +14,7 @@ beforeEach(() => {
   vendorBaseDir = path.join(tmpDir, 'vendor-base')
 
   // Fabricate a minimal, self-contained fake install tree: a fake
-  // @velar-dev/cli depending on a fake scoped dep, which itself depends on
+  // @usevelar/cli depending on a fake scoped dep, which itself depends on
   // an unscoped leaf dep -- mirrors the real cli -> shared -> zod shape
   // without requiring a prior `pnpm build` of the real packages.
   cliRoot = path.join(tmpDir, 'fake-cli')
@@ -22,7 +22,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(cliRoot, 'package.json'),
     JSON.stringify({
-      name: '@velar-dev/cli',
+      name: '@usevelar/cli',
       version: '9.9.9',
       dependencies: { '@fake-scope/dep': '1.0.0' },
     }),
@@ -77,7 +77,7 @@ describe('vendorCli', () => {
     // vendoring must not assume every package looks like our own tsc output.
     fs.writeFileSync(path.join(cliRoot, 'index.cjs'), 'module.exports = {}\n')
     const result = vendorCli({ vendorBaseDir, cliRoot })
-    expect(fs.existsSync(path.join(result.vendorRoot, 'node_modules', '@velar-dev', 'cli', 'index.cjs'))).toBe(true)
+    expect(fs.existsSync(path.join(result.vendorRoot, 'node_modules', '@usevelar', 'cli', 'index.cjs'))).toBe(true)
   })
 
   it('excludes each copied package\'s own node_modules (handled separately by the closure walk)', () => {
@@ -92,17 +92,44 @@ describe('vendorCli', () => {
     expect(fs.existsSync(depNodeModules)).toBe(false)
   })
 
-  it('is idempotent: a second call for the same version does not re-copy', () => {
+  it('is idempotent: a second call with the same version AND same bytes does not re-copy', () => {
     const first = vendorCli({ vendorBaseDir, cliRoot })
     expect(first.copied).toBe(true)
+    const second = vendorCli({ vendorBaseDir, cliRoot })
+    expect(second.copied).toBe(false)
+    expect(second.vendorRoot).toBe(first.vendorRoot)
+    expect(second.contentHash).toBe(first.contentHash)
+  })
 
-    // Mutate the source after the first vendor pass -- if the second call
-    // were to blindly re-copy we'd see the change reflected; it shouldn't.
+  it('same version but different bytes → a sibling <version>+<hash> dir; the old copy is never rewritten', () => {
+    const first = vendorCli({ vendorBaseDir, cliRoot })
     fs.writeFileSync(path.join(cliRoot, 'dist', 'index.js'), '// mutated\n')
 
     const second = vendorCli({ vendorBaseDir, cliRoot })
+    expect(second.copied).toBe(true)
+    expect(second.vendorRoot).toBe(path.join(vendorBaseDir, `9.9.9+${second.contentHash.slice(0, 12)}`))
+    expect(fs.readFileSync(second.entryPath, 'utf8')).toBe('// mutated\n')
+    expect(fs.readFileSync(first.entryPath, 'utf8')).toBe('// fake cli entry\n')
+
+    // …and a third run with those same bytes reuses the hashed dir.
+    const third = vendorCli({ vendorBaseDir, cliRoot })
+    expect(third.copied).toBe(false)
+    expect(third.vendorRoot).toBe(second.vendorRoot)
+  })
+
+  it('a dependency change (e.g. rules) also counts as different bytes', () => {
+    const first = vendorCli({ vendorBaseDir, cliRoot })
+    fs.writeFileSync(path.join(cliRoot, 'node_modules', '@fake-scope', 'dep', 'dist', 'index.js'), '// new rules\n')
+    const second = vendorCli({ vendorBaseDir, cliRoot })
+    expect(second.vendorRoot).not.toBe(first.vendorRoot)
+  })
+
+  it('reuses a copy made by an older Velar whose marker holds only a timestamp, if the bytes match', () => {
+    const first = vendorCli({ vendorBaseDir, cliRoot })
+    fs.writeFileSync(path.join(first.vendorRoot, '.velar-vendor-complete'), new Date().toISOString())
+    const second = vendorCli({ vendorBaseDir, cliRoot })
     expect(second.copied).toBe(false)
-    expect(fs.readFileSync(second.entryPath, 'utf8')).toBe('// fake cli entry\n')
+    expect(second.vendorRoot).toBe(first.vendorRoot)
   })
 
   it('re-vendors when the version changes, without touching the previous version directory', () => {
@@ -111,7 +138,7 @@ describe('vendorCli', () => {
     fs.writeFileSync(
       path.join(cliRoot, 'package.json'),
       JSON.stringify({
-        name: '@velar-dev/cli',
+        name: '@usevelar/cli',
         version: '10.0.0',
         dependencies: { '@fake-scope/dep': '1.0.0' },
       }),

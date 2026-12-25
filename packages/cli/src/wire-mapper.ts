@@ -1,10 +1,11 @@
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { RULES } from '@velar-dev/rules'
-import { WIRE_SCHEMA_VERSION, ACTION_ENVELOPE_VERSION } from '@velar-dev/shared'
+import { computeActor } from './actor-key'
+import { keyedDigest } from './param-digest'
+import { RULES } from '@usevelar/rules'
+import { WIRE_SCHEMA_VERSION, ACTION_ENVELOPE_VERSION } from '@usevelar/shared'
 import type {
   ApprovalMethod,
   Decision,
@@ -12,17 +13,11 @@ import type {
   RiskLevel,
   VelarWireEvent,
   ActionEnvelope,
-} from '@velar-dev/shared'
+} from '@usevelar/shared'
 import { ownCliVersion } from './cli-version'
 
 /** @deprecated read ownCliVersion() instead — this constant used to be hand-maintained separately from package.json and drifted. Kept only so existing imports don't break; always resolves dynamically now. */
 export const CLI_VERSION = ownCliVersion()
-
-/** A stable, non-reversible-in-practice pseudonym for "who ran this" — never the actual username in the clear. */
-export function computeUserIdHash(): string {
-  const raw = `${os.hostname()}:${os.userInfo().username}`
-  return createHash('sha256').update(raw).digest('hex').slice(0, 32)
-}
 
 /**
  * A stable-per-org pseudonym for the project directory name — never the
@@ -47,34 +42,40 @@ export function computeSubagentTypeHash(tenantId: string, agentType: string): st
 }
 
 /**
- * A digest of the operation's raw path/command — NEVER the raw value
+ * A keyed digest of the operation's raw path/command — NEVER the raw value
  * itself. Lets the dashboard notice "the same target was hit repeatedly"
- * without ever learning what that target actually was. Callers must only
- * ever pass this the in-memory NormalizedOperation, never persist the
- * pre-hash input anywhere.
+ * without learning what that target was.
+ *
+ * Since 0.5.0: HMAC-SHA256 with the project's local secret key
+ * (param-digest.ts), 64 hex chars. Before 0.5.0 it was an unsalted
+ * SHA-256 of the lowercased value, truncated to 32 hex chars — reversible
+ * for common commands by hashing guesses. The two formats are told apart by
+ * length and never compared. If the key cannot be read or created, the
+ * digest is null: an unkeyed digest is never sent as a fallback.
  */
-export function computeCanonicalizedParameterDigest(operation: NormalizedOperation): string | null {
+export function computeCanonicalizedParameterDigest(operation: NormalizedOperation, velarDir: string): string | null {
   const raw = operation.path ?? operation.command
   if (!raw) return null
-  // Canonicalize lightly (lowercase, trim) so trivial formatting
-  // differences don't produce a different digest for what's effectively
-  // the same target — still a one-way hash, never reversible to the raw value.
-  return createHash('sha256').update(raw.trim().toLowerCase()).digest('hex').slice(0, 32)
+  try {
+    return keyedDigest(velarDir, raw)
+  } catch {
+    return null
+  }
 }
 
 let cachedPolicyVersion: string | null = null
 
-/** @velar-dev/rules' own package version — resolved the same safe way vendor.ts resolves runtime deps (walk up from the real resolved entry file; never `require('pkg/package.json')` directly, which breaks on packages with a restrictive "exports" map). */
+/** @usevelar/rules' own package version — resolved the same safe way vendor.ts resolves runtime deps (walk up from the real resolved entry file; never `require('pkg/package.json')` directly, which breaks on packages with a restrictive "exports" map). */
 export function resolvePolicyVersion(): string {
   if (cachedPolicyVersion) return cachedPolicyVersion
   try {
     const req = createRequire(__filename)
-    let dir = path.dirname(req.resolve('@velar-dev/rules'))
+    let dir = path.dirname(req.resolve('@usevelar/rules'))
     for (let i = 0; i < 10; i++) {
       const pkgPath = path.join(dir, 'package.json')
       if (fs.existsSync(pkgPath)) {
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-        if (pkg.name === '@velar-dev/rules' && typeof pkg.version === 'string') {
+        if (pkg.name === '@usevelar/rules' && typeof pkg.version === 'string') {
           cachedPolicyVersion = pkg.version
           return pkg.version
         }
@@ -99,7 +100,7 @@ const CATEGORY_TO_TARGET_CLASS: Record<string, ActionEnvelope['targetClass']> = 
   package_ci_config: 'package_ci_config',
 }
 
-/** Looks up the matched rule's category (from @velar-dev/rules' catalog) and maps it to a coarse, safe-to-send target class. 'generic' when the rule has no category (the allow/default-allow rules) or isn't found. */
+/** Looks up the matched rule's category (from @usevelar/rules' catalog) and maps it to a coarse, safe-to-send target class. 'generic' when the rule has no category (the allow/default-allow rules) or isn't found. */
 export function classifyTargetClass(ruleId: string): ActionEnvelope['targetClass'] {
   const rule = RULES.find((r) => r.id === ruleId)
   if (!rule) return 'generic'
@@ -123,6 +124,9 @@ export function classifyEnvironment(ruleId: string): ActionEnvelope['environment
 }
 
 function mapDecisionForWire(decision: Decision): VelarWireEvent['decision'] {
+  // 'asked' is local-only (the outcome is the human's, in the host's prompt);
+  // callers never report it. Refuse rather than invent a wire value.
+  if (decision === 'asked') throw new Error('decision "asked" has no wire representation and must not be reported')
   return decision === 'warned' ? 'allowed' : decision
 }
 
@@ -138,9 +142,9 @@ function mapApprovalMethodToDecisionSource(
       return 'terminal_prompt'
     case 'timeout':
       return 'timeout_fail_closed'
-    case 'none':
+    case 'none': // stopped by the rules, nobody was asked
     default:
-      return 'terminal_prompt'
+      return 'local_rule_engine'
   }
 }
 
@@ -162,7 +166,7 @@ export function buildWireEvent(params: {
     eventId: randomUUID(),
     timestamp: new Date().toISOString(),
     orgId: params.orgId,
-    userIdHash: computeUserIdHash(),
+    userIdHash: computeActor(),
     projectName: params.projectName,
     agentName: params.agentName,
     operationType: params.operation.operationType,
@@ -180,7 +184,11 @@ export interface BuildActionEnvelopeParams {
   tenantId: string
   projectName: string
   agentName: string
+  /** Host agent version when the hook payload states one (Cursor's cursor_version). Claude Code / Codex leave it unset → null. */
+  agentVersion?: string | null
   operation: NormalizedOperation
+  /** The project's .velar directory — holds the local key for canonicalizedParameterDigest (never sent). */
+  velarDir: string
   matchedRuleId: string
   riskLevel: RiskLevel
   decision: Decision
@@ -201,11 +209,12 @@ export function buildActionEnvelope(params: BuildActionEnvelopeParams): ActionEn
     actionId: randomUUID(),
     tenantId: params.tenantId,
     projectPseudonym: computeProjectPseudonym(params.tenantId, params.projectName),
-    actor: computeUserIdHash(),
+    actor: computeActor(),
     agent: params.agentName,
     // Claude Code does not currently expose its own version to a
     // PreToolUse hook payload — reported as null rather than guessed.
-    agentVersion: null,
+    // Cursor does (cursor_version), validated by the Cursor classifier.
+    agentVersion: params.agentVersion ?? null,
     actionType: params.operation.operationType,
     // Safe by construction: 'unclassified' is never used for an MCP tool
     // call (those keep their own dedicated mcp_tool_call/mcpToolName
@@ -215,7 +224,7 @@ export function buildActionEnvelope(params: BuildActionEnvelopeParams): ActionEn
       params.operation.operationType === 'unclassified' ? (params.operation.originalToolName ?? null) : null,
     targetClass: classifyTargetClass(params.matchedRuleId),
     environment: classifyEnvironment(params.matchedRuleId),
-    canonicalizedParameterDigest: computeCanonicalizedParameterDigest(params.operation),
+    canonicalizedParameterDigest: computeCanonicalizedParameterDigest(params.operation, params.velarDir),
     riskFactors: deriveRiskFactors(params.matchedRuleId),
     riskLevel: params.riskLevel,
     matchedRuleIds: [params.matchedRuleId],

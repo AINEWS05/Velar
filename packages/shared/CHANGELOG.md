@@ -1,6 +1,19 @@
 # Changelog
 
-All notable changes to `@velar-dev/shared` are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+All notable changes to `@usevelar/shared` (published as `@velar-dev/shared` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+
+## 0.5.0
+
+Version aligned with `@usevelar/cli` 0.5.0 (jumps from 0.3.1).
+
+### Renamed to @usevelar/shared (2026-12-21)
+
+Published as `@usevelar/shared` from 0.5.0, replacing `@velar-dev/shared`. The old npm account can no longer be signed into, so `@velar-dev/shared` will not be updated again. Released from GitHub Actions with npm trusted publishing and provenance.
+
+### Added
+
+- `askEvidenceSchema` (`ask-evidence/1`, `.strict()`): whether a command Velar asked about then ran — rule id, keyed digest, times, outcome. No field can carry the command. Velar no longer asks since 2026-12-25; the schema stays for records from earlier builds.
+- `NormalizedOperation.shellDialect` and `NormalizedOperation.cwd` (in memory only; `buildVelarEvent` never copies them).
 
 ## 0.3.1 — 2026-10-18
 

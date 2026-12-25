@@ -1,6 +1,6 @@
 /**
  * Generates the "supported tools" table for packages/cli/README.md from the
- * Adapter Capability Manifest (@velar-dev/shared). This is the single
+ * Adapter Capability Manifest (@usevelar/shared). This is the single
  * source of truth — the README table, the LP's 対応ツール section, and any
  * future docs surface must all read from CAPABILITY_MANIFEST rather than
  * being hand-written, which is how "Claude Code / Codex / Cursor" ended up
@@ -10,9 +10,9 @@
  * block matches this function's current output — a hand-edit of the table
  * that drifts from the manifest fails the test.
  */
-import { CAPABILITY_MANIFEST, type AdapterCapability, type CapabilityLevel, type RecognitionLevel } from '@velar-dev/shared'
+import { CAPABILITY_MANIFEST, type AdapterCapability, type CapabilityLevel, type RecognitionLevel } from '@usevelar/shared'
 
-export const SUPPORT_TABLE_START_MARKER = '<!-- SUPPORT-TABLE:START (generated from packages/shared/src/capability-manifest.ts — do not hand-edit; run `pnpm --filter @velar-dev/cli run gen:support-table`) -->'
+export const SUPPORT_TABLE_START_MARKER = '<!-- SUPPORT-TABLE:START (generated from packages/shared/src/capability-manifest.ts — do not hand-edit; run `pnpm --filter @usevelar/cli run gen:support-table`) -->'
 export const SUPPORT_TABLE_END_MARKER = '<!-- SUPPORT-TABLE:END -->'
 
 const STATUS_LABEL: Record<AdapterCapability['status'], string> = {
@@ -49,12 +49,15 @@ function renderAxisTable<T extends string>(
   labelOf: Record<T, string>,
   pick: (adapter: AdapterCapability, actionType: string) => T,
   newline: string,
+  markMeasured = false,
 ): string {
   const actionTypes = Object.keys(ACTION_TYPE_LABEL)
   const header = `| ツール | ステータス | ${actionTypes.map((t) => ACTION_TYPE_LABEL[t]).join(' | ')} |`
   const divider = `| --- | --- | ${actionTypes.map(() => '---').join(' | ')} |`
   const rows = CAPABILITY_MANIFEST.map((adapter) => {
-    const cells = actionTypes.map((t) => labelOf[pick(adapter, t)])
+    // Measured in one environment only: marked, and explained below the table.
+    const mark = markMeasured && adapter.measuredOn ? ' ※' : ''
+    const cells = actionTypes.map((t) => labelOf[pick(adapter, t)] + (pick(adapter, t) === 'block' ? mark : ''))
     return `| ${adapter.displayName} | ${STATUS_LABEL[adapter.status]} | ${cells.join(' | ')} |`
   })
   return [header, divider, ...rows].join(newline)
@@ -67,8 +70,13 @@ function renderAxisTable<T extends string>(
  * (see apps/web/docs/security/2026-10-18-bash-env-read-bypass.md).
  */
 export function renderSupportTableMarkdown(newline: string = '\n'): string {
-  const hostTable = renderAxisTable(CAPABILITY_LABEL, (a, t) => a.hostEnforcement[t as keyof typeof a.hostEnforcement], newline)
+  const hostTable = renderAxisTable(CAPABILITY_LABEL, (a, t) => a.hostEnforcement[t as keyof typeof a.hostEnforcement], newline, true)
   const recTable = renderAxisTable(RECOGNITION_LABEL, (a, t) => a.ruleRecognition[t as keyof typeof a.ruleRecognition], newline)
+  const measured = CAPABILITY_MANIFEST.flatMap((a) => {
+    if (!a.measuredOn) return []
+    const notes = (['bash', 'file_write', 'file_read'] as const).flatMap((t) => (a.notes?.[t] ? [`- **${a.displayName} / ${ACTION_TYPE_LABEL[t]}:** ${a.notes[t]}`] : []))
+    return ['', `※ 実測した環境（${a.measuredOn}）での結果。ほかの版と OS（Windows を含む）は未測定。`, '', ...notes]
+  })
   const notes = CAPABILITY_MANIFEST.flatMap((a) =>
     a.recognitionNotes?.bash ? [`- **${a.displayName} / bashコマンド・git・デプロイ:** ${a.recognitionNotes.bash}`] : [],
   )
@@ -76,6 +84,7 @@ export function renderSupportTableMarkdown(newline: string = '\n'): string {
     '**① ホストがdenyを守るか**（Velarが「止める」と判定したとき、エージェント側が実際に実行を止めるか）',
     '',
     hostTable,
+    ...measured,
     '',
     '**② Velarのルールが何を認識するか**（そもそも危険な操作だと判定できるか。①が「止める」でも、②で認識できなければ止まりません）',
     '',

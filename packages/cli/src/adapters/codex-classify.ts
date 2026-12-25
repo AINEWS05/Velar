@@ -1,14 +1,24 @@
-import type { NormalizedOperation, OperationType } from '@velar-dev/shared'
+import type { NormalizedOperation, OperationType } from '@usevelar/shared'
+import { MCP_TOOL_NAME_RE, safeStringifyToolInput } from '../classify'
 
 export interface ClassifiedCodexPayload {
   operation: NormalizedOperation
+  /**
+   * apply_patch: one file_write operation per file the patch touches (every
+   * `*** Add/Update/Delete File:` and `*** Move to:` line, 2026-12-20). The
+   * hook judges all of them and keeps the strictest verdict. `operation` is
+   * the first of them. Empty for every other tool.
+   */
+  patchOperations: NormalizedOperation[]
+  /** Judged as well; the strictest verdict wins. An MCP tool that takes a `command` is also judged as that command. */
+  alsoJudged?: NormalizedOperation[]
   /** Project working directory, if the payload provided one. */
   cwd?: string
-  /** Codex's own tool_name, verbatim — 'Bash' | 'apply_patch' | anything else. Used to pick the enforcement path (see hook-codex-pre-tool-use.ts): only apply_patch denial is actually honored by Codex today. */
+  /** Codex's own tool_name, verbatim — 'Bash' | 'apply_patch' | anything else. Kept for callers and logs; every tool is denied the same way (hook-codex-pre-tool-use.ts, codex-deny.ts). */
   codexToolName: string
 }
 
-const APPLY_PATCH_FILE_LINE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m
+const APPLY_PATCH_FILE_LINE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
@@ -26,11 +36,21 @@ function classifyCommand(command: string | undefined): OperationType {
   return 'bash'
 }
 
-/** Extracts the target path from a `apply_patch` tool_input.command's `*** Begin Patch` body — never the patch content itself, only the filename on the `*** Add/Update/Delete File:` line. */
-function extractApplyPatchPath(patchText: string | undefined): string | undefined {
-  if (!patchText) return undefined
-  const match = APPLY_PATCH_FILE_LINE.exec(patchText)
-  return match?.[1]?.trim()
+/**
+ * Every target path in an `apply_patch` tool_input.command's `*** Begin Patch`
+ * body — the `*** Add/Update/Delete File:` lines and the `*** Move to:`
+ * (rename destination) lines; never the patch content itself. Until
+ * 2026-12-20 only the FIRST file line was read, so a patch whose second file
+ * was a secret or git config was judged on the first, harmless file.
+ */
+export function extractApplyPatchPaths(patchText: string | undefined): string[] {
+  if (!patchText) return []
+  const out: string[] = []
+  for (const m of patchText.replace(/\r\n/g, '\n').matchAll(APPLY_PATCH_FILE_LINE)) {
+    const p = m[1].trim()
+    if (p && !out.includes(p)) out.push(p)
+  }
+  return out
 }
 
 /**
@@ -51,11 +71,29 @@ export function classifyCodexPayload(raw: unknown): ClassifiedCodexPayload {
   const command = asString(toolInput.command)
 
   if (toolName === 'apply_patch') {
-    return { operation: { operationType: 'file_write', path: extractApplyPatchPath(command) }, cwd, codexToolName: toolName }
+    const patchOperations: NormalizedOperation[] = extractApplyPatchPaths(command).map((p) => ({ operationType: 'file_write', path: p }))
+    return { operation: patchOperations[0] ?? { operationType: 'file_write' }, patchOperations, cwd, codexToolName: toolName }
+  }
+  // On Windows Codex may run PowerShell (native) or bash (WSL): judge both ('auto').
+  const asCommand: NormalizedOperation = { operationType: classifyCommand(command), command, shellDialect: process.platform === 'win32' ? 'auto' : 'bash', cwd }
+  // The same `mcp__<server>__<tool>` names as in Claude Code (measured 2026-12-25).
+  if (MCP_TOOL_NAME_RE.test(toolName.toLowerCase())) {
+    return {
+      operation: { operationType: 'mcp_tool_call', mcpToolName: toolName.toLowerCase(), mcpToolInputText: safeStringifyToolInput(toolInput) },
+      patchOperations: [],
+      alsoJudged: command ? [asCommand] : [],
+      cwd,
+      codexToolName: toolName,
+    }
   }
   if (toolName === 'Bash' || command) {
-    return { operation: { operationType: classifyCommand(command), command }, cwd, codexToolName: toolName || 'Bash' }
+    return {
+      operation: asCommand,
+      patchOperations: [],
+      cwd,
+      codexToolName: toolName || 'Bash',
+    }
   }
 
-  return { operation: { operationType: 'unclassified', originalToolName: toolName || undefined }, cwd, codexToolName: toolName }
+  return { operation: { operationType: 'unclassified', originalToolName: toolName || undefined }, patchOperations: [], cwd, codexToolName: toolName }
 }

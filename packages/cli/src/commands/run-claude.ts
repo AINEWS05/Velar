@@ -1,19 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
+import { spawnCommandSync, type SpawnFn } from '../safe-spawn'
 
-export type SpawnFn = (
-  command: string,
-  args: string[],
-  options: SpawnSyncOptions,
-) => SpawnSyncReturns<Buffer | string>
-
-/** Quotes a single argument for cmd.exe when spawning with `shell: true`. */
-function quoteForWindowsShell(arg: string): string {
-  if (arg === '') return '""'
-  if (!/[\s"^&|<>()]/.test(arg)) return arg
-  return `"${arg.replace(/"/g, '""')}"`
-}
+export type { SpawnFn }
 
 /**
  * Thin wrapper that launches the real `claude` CLI as a child process.
@@ -23,7 +12,7 @@ function quoteForWindowsShell(arg: string): string {
 export function runClaudeCommand(
   args: string[],
   cwd: string = process.cwd(),
-  spawn: SpawnFn = spawnSync,
+  spawn: SpawnFn = spawnCommandSync,
 ): number {
   const settingsPath = path.join(cwd, '.claude', 'settings.json')
   if (!fs.existsSync(settingsPath)) {
@@ -31,13 +20,10 @@ export function runClaudeCommand(
     return 1
   }
 
-  // On Windows, global npm bins are `.cmd`/`.ps1` shims; spawnSync without a
-  // shell frequently fails to resolve them via PATH (spurious ENOENT even
-  // when the command is genuinely installed), so use the shell there. Args
-  // are quoted ourselves since `shell: true` does not escape them for us.
-  const isWin = process.platform === 'win32'
-  const spawnArgs = isWin ? args.map(quoteForWindowsShell) : args
-  const result = spawn('claude', spawnArgs, { stdio: 'inherit', cwd, shell: isWin })
+  // No shell: args go through as an array. On Windows `claude` is usually an
+  // npm `.cmd` shim, which spawnCommandSync resolves to the real claude.exe
+  // (or refuses) instead of letting cmd.exe re-parse user-supplied args.
+  const result = spawn('claude', args, { stdio: 'inherit', cwd })
 
   const err = result.error as NodeJS.ErrnoException | undefined
   if (err) {

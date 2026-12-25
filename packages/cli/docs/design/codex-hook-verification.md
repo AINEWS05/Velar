@@ -236,3 +236,143 @@ two independent test passes instead of one, with `notes.bash` and
 interactive-TUI-specific behavior and the human-overridable escape hatch
 on `file_write`. `file_read`, `git`, `deploy` remain `'unsupported'` —
 still not directly tested in either mode.
+
+---
+
+# Re-verification with Codex 0.179.0 (2026-12-20, branch `fix/codex-deny-protocol`)
+
+## Why this exists
+
+- Codex's hooks page now says PreToolUse can deny Bash, `apply_patch` and MCP calls, by JSON `hookSpecificOutput.permissionDecision: "deny"`, the older `{"decision":"block"}`, or exit code 2 with the reason on stderr (https://learn.chatgpt.com/docs/hooks — `developers.openai.com/codex/hooks` redirects there; read 2026-12-20). The Bash results above came from Codex 0.144.6.
+- A Windows report against Codex 0.144 (destructive_command_guard issue #183): exit 2 was shown as "PreToolUse Failed" and the call ran; the JSON deny stopped it.
+- Velar's Codex hook answered with exit 2 only, and had no launch guard (SECURITY_HARDENING #17 covered Claude Code only).
+
+## Environment
+
+- Codex CLI **0.179.0** (the `latest` dist-tag on npm, 2026-12-20). Linux: WSL2 Ubuntu 24.04, Node 24.24.0, the npm install.
+- An isolated `CODEX_HOME` (fresh config; `auth.json` linked from the user's) so that `--trust` and any defaults did not touch the user's own config. Approval policy and sandbox were Codex's defaults for that fresh config (`permission_mode: "default"`, `--sandbox workspace-write`).
+- `codex exec --json --trust --dangerously-bypass-hook-trust --skip-git-repo-check`, and the interactive TUI (`codex --dangerously-bypass-hook-trust`) in a pty driven by a script that reads Codex's own OSC 7501 state notifications (`state=blocked:kind=permission:id=startup/trust` → Enter; for the probe's own MCP tool only, an approval prompt → approve). The screen was rendered with `@xterm/headless` to read Codex's messages.
+- Project-local `.codex/hooks.json`, `matcher: "*"`, a Node.js probe that logs the payload and answers in a fixed way. Tools: Bash (`touch <marker>`), `apply_patch` (create a file), and an MCP tool `make_marker` from a minimal stdio MCP server that writes a marker. "Ran" = the marker exists; "hook fired" = the probe logged the payload, with the real `tool_name` (`Bash`, `apply_patch`, `mcp__probe__make_marker`).
+- One run per cell (Codex's default model). Every "stopped" cell was also confirmed by Codex's own text ("Blocked by hook" / "blocked by the PreToolUse hook (probe deny)").
+
+## Results (Linux, Codex 0.179.0)
+
+| Hook answer | Bash exec | Bash TUI | apply_patch exec | apply_patch TUI | MCP exec | MCP TUI |
+|---|---|---|---|---|---|---|
+| (a) exit 2 + stderr | stopped | stopped | stopped | stopped | stopped | stopped |
+| (b) JSON deny + exit 0 | stopped | stopped | stopped | stopped | stopped | stopped |
+| (c) JSON deny + exit 2 | stopped | stopped | stopped | stopped | stopped | stopped |
+| exit 1 (hook crashed) | **ran** | **ran** ("Hook failed / hook exited with code 1") | **ran** | **ran** | n/a¹ | **ran** (after approval) |
+| cannot start (node path gone, exit 127) | **ran** | **ran** ("hook exited with code 127") | **ran** | **ran** | n/a¹ | **ran** (after approval) |
+| launch guard `… \|\| { …; exit 2; }` (#17 form) | stopped | stopped | stopped | stopped | stopped | stopped |
+| launch guard printing the JSON deny, exit 2 | stopped | stopped | stopped | stopped | stopped | stopped |
+
+¹ In `codex exec` an MCP call the hook does not deny goes on to an approval request, which `exec` rejects; it did not run for that reason, not because of the hook.
+
+End to end with the built Velar CLI of this branch, registered by `runCodexInit` (launch guard that prints the JSON deny and exits **0**):
+
+| Case | exec | TUI |
+|---|---|---|
+| a force push to `main` (critical, in a repository without a remote) | stopped; Velar logged `git-force-push-protected-branch` / `blocked` | stopped, same log |
+| `touch marker` (harmless) | ran; logged `default-allow` / `allowed` | — |
+| `touch marker` with the node path in the command replaced by one that does not exist | stopped ("the Velar hook could not start") | stopped, same |
+
+## What this means
+
+- **Codex 0.179.0 enforces Bash denies on Linux**, in `codex exec` and in the TUI — unlike 0.144.6 above. The difference is the Codex version (and possibly `permission_mode`: 0.144.6 `exec` ran with `bypassPermissions`, this pass with `default`). Not measured: `exec` with `--dangerously-bypass-approvals-and-sandbox`, and versions between 0.144.6 and 0.179.0.
+- All three answer shapes work on Linux. Velar now answers JSON deny + **exit 0** (`src/codex-deny.ts`), because of the Windows report above (exit 2 counted as a failure there). Exit 2 is kept only when stdout cannot be written.
+- **A failed hook runs the call** (exit 1, exit 127) for every tool. Codex's hooks page documents no setting that makes a failed hook block ("Codex marks that hook run as failed, reports the error, and continues the tool call"; checked 2026-12-20). So Velar prints the JSON deny on every fail-closed path (#16) and, on macOS/Linux, wraps the command in a launch guard that prints it when Velar does not answer 0.
+- The published 0.4.7 also exits 2 for a critical Bash command, so with Codex 0.179.0 on Linux the command is stopped too — while 0.4.7 prints "This ran." and logs `allowed`.
+
+## Not measured (Windows)
+
+The same probe against the Windows build of Codex 0.179.0 (`@openai/codex@0.179.0-win32-x64`, run from WSL through `powershell.exe`, isolated `CODEX_HOME`) did not reach the hook: with `--sandbox workspace-write`, every Bash, `apply_patch` and MCP call stopped at an approval request that `codex exec` rejects ("approval request failed"), and the probe never logged a payload. Running it with the sandbox and approvals turned off was not done (refused in this session). So:
+
+- Whether Codex on Windows honors exit 2, the JSON deny, or either: **unknown**. Only the third-party 0.144 report exists.
+- Which shell runs `commandWindows`: not documented, not measured. Velar keeps the plain call there (no launch guard on Windows).
+- The probe kit (Linux scripts, Windows PowerShell runner) is kept outside the repository. Re-running it on Windows needs a Codex config where calls reach the hook without an approval (for example `approval_policy="never"` with full access, in a throwaway folder), or the TUI driven by hand.
+
+---
+
+# When the hook fails, and trust (2026-12-25, branch `fix/codex-on-failure`)
+
+## Why this exists
+
+The 2026-12-20 pass found that Codex runs the operation when the hook crashes or
+cannot start. Codex 0.173.0 added a setting for that. This pass checks it, checks
+what a change to the hook does to Codex's trust in it, and measures the Velar CLI
+end to end.
+
+## What the official sources say
+
+- [Release notes of 0.173.0](https://github.com/openai/codex/releases/tag/rust-v0.173.0)
+  (2026-12-02): "Supported synchronous command and MCP tool hooks can set
+  `onFailure` to `block`. A failed `PreToolUse` check then prevents the tool from
+  running." The pull request is [#62831](https://github.com/openai/codex/pull/62831);
+  the default, `continue`, keeps the old behaviour.
+- The [hooks page](https://learn.chatgpt.com/docs/hooks) does not mention
+  `onFailure` (checked 2026-12-25). It says that `timeout` is in seconds and
+  defaults to 600, and that "Codex records trust against the hook's current hash,
+  so new or changed hooks are marked for review and skipped until trusted."
+
+## Environment and method
+
+- Codex CLI 0.179.0, Linux (WSL2, Ubuntu), Node.js v24.24.0, 2026-12-25.
+- No login. The "model" is a small server on 127.0.0.1 that always asks for the
+  same call. Codex ran with a temporary `HOME` and `CODEX_HOME`; the real
+  `~/.codex/config.toml` has the same checksum before and after.
+- Every call only writes a marker file, or is harmless if it runs (a fake `.env`,
+  `--dry-run`). "ran" = the marker file exists afterwards.
+- `docs/codex-probe/probe.cjs` in the repository repeats the first table.
+
+## Results: a hook that fails
+
+The same result for Bash, `apply_patch` and MCP calls in `codex exec`. A * means that
+it was also measured in the TUI, for Bash (the denies and `exit 1` with `onFailure`
+for `apply_patch` too).
+
+| The hook | without `onFailure` | with `onFailure: "block"` |
+|---|---|---|
+| allows | ran | ran |
+| denies with JSON, exit 0 | stopped * | not needed |
+| denies with exit 2 | stopped | not needed |
+| exit 1 | **ran** * | stopped * |
+| cannot start | **ran** | stopped * |
+| takes longer than `timeout` | **ran** | stopped * |
+| prints something unreadable | **ran** | stopped |
+
+## Results: Velar, installed with `velar codex-init`
+
+| Call | Result |
+|---|---|
+| ordinary Bash, git, node, `$(…)`, `apply_patch`, MCP | ran |
+| Bash that reads `.env`, a forced push to main, `apply_patch` on `.env.local`, an MCP tool named `delete_everything` | stopped |
+| the recorded Node.js is gone; the hook cannot start at all; the hook exits 1; the hook is too slow | stopped |
+| the same Bash calls with the sandbox and approvals turned off | read of `.env` stopped, ordinary call ran |
+| in the TUI: ordinary Bash | ran |
+| in the TUI: read of `.env`, `apply_patch` on `.env.local`, the hook exits 1 | stopped ("Blocked by hook") |
+
+## Results: trust
+
+Asked with `codex app-server`, method `hooks/list`:
+
+| What changed | `trustStatus` | `codex exec` without the bypass flag |
+|---|---|---|
+| new hook | `untrusted` | the hook is skipped: a critical command **ran** |
+| after the review | `trusted` | stopped |
+| `timeout` changed, or `onFailure` added, after the review | `modified` | the hook is skipped: a critical command **ran** (measured with `timeout`) |
+| changed back | `trusted` | not measured |
+
+- So every Velar update needs a new review. `codex-init` and `doctor` say so.
+- `timeoutSec`, which Velar wrote until now, is ignored: the limit was 600 seconds.
+- An unknown field is ignored, but an unknown value of `onFailure` makes Codex drop
+  the whole `hooks.json`. That is why Velar writes it only for a version that is
+  known to support it.
+
+## Not measured
+
+- **Windows**, with any Codex newer than 0.144.6. Steps for measuring it are in
+  `docs/codex-probe/README.md` in the repository.
+- macOS.
+- Codex versions between 0.144.6 and 0.179.0.
+- MCP calls in the TUI on this pass (2026-12-20: a deny was honoured).

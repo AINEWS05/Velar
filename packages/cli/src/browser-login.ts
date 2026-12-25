@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import os from 'node:os'
+import path from 'node:path'
 
 /** Opaque, unguessable id for a single browser-pairing attempt — never a credential itself, only a lookup key the server treats as pending until an authenticated browser approves it. */
 export function generateSessionId(): string {
@@ -14,10 +14,17 @@ export function generateSessionId(): string {
  */
 export function openBrowser(url: string): void {
   try {
+    // Only ever hand a plain http(s) URL to the OS opener.
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return
     const platform = process.platform
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\Windows'
     const child =
       platform === 'win32'
-        ? spawn('cmd', ['/c', 'start', '""', url], { stdio: 'ignore', detached: true, windowsHide: true })
+        ? // Not `cmd /c start "" <url>`: cmd.exe would treat `&` in the query
+          // string as a command separator. rundll32's URL handler takes the
+          // URL as a plain argument with no shell parsing.
+          spawn(path.win32.join(systemRoot, 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', parsed.href], { stdio: 'ignore', detached: true, windowsHide: true })
         : platform === 'darwin'
           ? spawn('open', [url], { stdio: 'ignore', detached: true })
           : spawn('xdg-open', [url], { stdio: 'ignore', detached: true })
@@ -47,37 +54,26 @@ interface PollResponse {
 const DEFAULT_POLL_INTERVAL_MS = 2000
 const DEFAULT_POLL_TIMEOUT_MS = 5 * 60_000
 
-/** Best-effort os.hostname() — never throws. A device label is not worth failing login over. */
-function safeHostname(): string | null {
-  try {
-    return os.hostname() || null
-  } catch {
-    return null
-  }
-}
-
 /**
  * Polls `GET {apiBaseUrl}/api/cli-auth/{sessionId}` until approved, denied,
  * expired, or timed out. Network hiccups are swallowed and retried — only
  * the overall deadline ends the loop.
  *
- * Sends `?host=<hostname>` on every poll — deliberately NOT part of the URL
- * the browser gets opened to (see the sibling route's own comment), so the
- * machine name never ends up in browser history or gets pasted into a
- * support channel along with the login link. Purely cosmetic: it only ever
- * affects the label shown for this token in the user's own dashboard, never
- * any auth decision. Pass `hostname: null` to omit it entirely.
+ * The name of this computer is not sent (2026-12-25). Only with
+ * `velar login --device-name <text>` does each poll carry `?host=<text>` —
+ * deliberately not in the URL the browser is opened to, so it never ends up
+ * in browser history or gets pasted along with the login link. It only labels
+ * the token in the user's own dashboard, and never affects an auth decision.
  */
 export async function pollForApproval(
   apiBaseUrl: string,
   sessionId: string,
-  options: { intervalMs?: number; timeoutMs?: number; onTick?: () => void; hostname?: string | null } = {},
+  options: { intervalMs?: number; timeoutMs?: number; onTick?: () => void; deviceName?: string } = {},
 ): Promise<PollOutcome> {
   const intervalMs = options.intervalMs ?? DEFAULT_POLL_INTERVAL_MS
   const timeoutMs = options.timeoutMs ?? DEFAULT_POLL_TIMEOUT_MS
   const deadline = Date.now() + timeoutMs
-  const hostname = options.hostname === undefined ? safeHostname() : options.hostname
-  const pollUrl = `${apiBaseUrl}/api/cli-auth/${sessionId}${hostname ? `?host=${encodeURIComponent(hostname)}` : ''}`
+  const pollUrl = `${apiBaseUrl}/api/cli-auth/${sessionId}${options.deviceName ? `?host=${encodeURIComponent(options.deviceName)}` : ''}`
 
   while (Date.now() < deadline) {
     options.onTick?.()

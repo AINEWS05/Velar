@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { vendorCli, buildHookInvocation } from './vendor'
+import { buildGuardedHookCommand, buildPlainHookCommand, chooseHookShell, detectVersionManagedNode, findGitBash, type HookShell } from './hook-launch'
 import { writeInstallReceipt, type InstallReceipt } from './install-receipt'
 import { ownCliVersion } from './cli-version'
+import { detectClaudeCodeVersion, supportedHookFields } from './claude-code-version'
 
 /**
  * The exact command Claude Code invoked for a PreToolUse hook before 0.2.0.
@@ -18,8 +20,114 @@ export const VELAR_HOOK_COMMAND = 'velar hook pre-tool-use'
  */
 const VELAR_HOOK_COMMAND_SUFFIX = 'hook pre-tool-use'
 
+/**
+ * Since 0.5.0 the command carries a launch guard after the subcommand
+ * (`|| { …; exit 2; }` in bash, `; $c = $LASTEXITCODE; …` in PowerShell —
+ * hook-launch.ts), so "ends with" no longer holds for current installs.
+ * `hook pre-tool-use` must be followed by the end, `||` or `;`, which keeps
+ * `hook codex-pre-tool-use` and `hook post-tool-use` out.
+ */
+const VELAR_HOOK_COMMAND_PATTERN = /(^|[\s"])hook pre-tool-use(\s*$|\s*\|\||\s*;)/
+
 export function isVelarHookCommand(command: unknown): command is string {
-  return typeof command === 'string' && command.trim().endsWith(VELAR_HOOK_COMMAND_SUFFIX)
+  return typeof command === 'string' && (command.trim().endsWith(VELAR_HOOK_COMMAND_SUFFIX) || VELAR_HOOK_COMMAND_PATTERN.test(command))
+}
+
+/** Claude Code's hook-handler key naming the interpreter for `command` (a settings value, not a child-process option). */
+const HANDLER_SHELL_KEY = 'shell'
+
+const HANDLER_ON_FAILURE_KEY = 'onFailure'
+
+/**
+ * Handler keys whose support depends on the Claude Code version
+ * (claude-code-version.ts). Velar owns them on its own handlers: they are
+ * written when supported and removed otherwise, so an older Claude Code never
+ * sees a key it does not know.
+ */
+const VERSION_GATED_HANDLER_KEYS = [HANDLER_SHELL_KEY, HANDLER_ON_FAILURE_KEY] as const
+
+export interface HookFieldSupport {
+  onFailure: boolean
+  shellField: boolean
+}
+
+/** Every field: for tests and callers that know the installed Claude Code is current. */
+export const ALL_HOOK_FIELDS: HookFieldSupport = { onFailure: true, shellField: true }
+
+/** On Windows, the interpreter the command is written for, when this Claude Code knows the key; nothing elsewhere (Claude Code uses sh there). */
+function shellField(form: HookShell, platform: NodeJS.Platform, fields: HookFieldSupport): Record<string, unknown> {
+  return platform === 'win32' && fields.shellField ? { [HANDLER_SHELL_KEY]: form } : {}
+}
+
+/** The PreToolUse handler Velar writes: the guarded command, `onFailure: "block"` (Claude Code 2.1.295+), and on Windows the shell the command is written for (2.1.81+). */
+export function buildVelarPreToolUseHandler(
+  command: string,
+  form: HookShell,
+  platform: NodeJS.Platform,
+  fields: HookFieldSupport = ALL_HOOK_FIELDS,
+): Record<string, unknown> {
+  return { type: 'command', command, ...(fields.onFailure ? { [HANDLER_ON_FAILURE_KEY]: 'block' } : {}), ...shellField(form, platform, fields) }
+}
+
+/** Same values for every expected key, and none of the version-gated keys that are not expected. */
+function isExactVelarHandler(h: unknown, expected: Record<string, unknown>): boolean {
+  if (!h || typeof h !== 'object') return false
+  const o = h as Record<string, unknown>
+  return (
+    Object.keys(expected).every((k) => o[k] === expected[k]) &&
+    VERSION_GATED_HANDLER_KEYS.every((k) => expected[k] !== undefined || o[k] === undefined)
+  )
+}
+
+/** A Velar handler rewritten to `expected`, keeping any other keys the user added (timeout, statusMessage, …). */
+function rewriteVelarHandler(h: Record<string, unknown>, expected: Record<string, unknown>): Record<string, unknown> {
+  const rest: Record<string, unknown> = { ...h }
+  for (const k of VERSION_GATED_HANDLER_KEYS) delete rest[k]
+  return { ...rest, ...expected }
+}
+
+/** The observation-only hook that records whether an asked command ran (ask-evidence.ts). */
+const VELAR_POST_HOOK_COMMAND_SUFFIX = 'hook post-tool-use'
+export function isVelarPostHookCommand(command: unknown): command is string {
+  return typeof command === 'string' && command.trim().endsWith(VELAR_POST_HOOK_COMMAND_SUFFIX)
+}
+
+/** Events the post hook is registered for, with the shell tools as matcher (https://code.claude.com/docs/en/hooks — PostToolUse "Runs immediately after a tool completes successfully"; PostToolUseFailure for failures). */
+export const VELAR_POST_HOOK_EVENTS = ['PostToolUse', 'PostToolUseFailure'] as const
+export const VELAR_POST_HOOK_MATCHER = 'Bash|PowerShell'
+
+/**
+ * Makes `hooks` contain exactly one Velar post-hook group per event, running
+ * `postCommand`. Other handlers are left alone. Returns true if anything changed.
+ */
+export function ensureVelarPostHooks(hooks: Record<string, unknown>, postCommand: string, postHandler: Record<string, unknown> = { type: 'command', command: postCommand }): boolean {
+  let changed = false
+  for (const ev of VELAR_POST_HOOK_EVENTS) {
+    const groups = Array.isArray(hooks[ev]) ? [...(hooks[ev] as unknown[])] : []
+    const isExact = (g: unknown) => {
+      const o = g as Record<string, unknown> | null
+      const list = o?.hooks
+      return !!o && o.matcher === VELAR_POST_HOOK_MATCHER && Array.isArray(list) && list.length === 1 && isExactVelarHandler(list[0], postHandler)
+    }
+    const velarGroups = groups.filter((g) => {
+      const list = (g as Record<string, unknown> | null)?.hooks
+      return Array.isArray(list) && list.some((h) => isVelarPostHookCommand((h as Record<string, unknown> | null)?.command))
+    })
+    if (velarGroups.length === 1 && isExact(velarGroups[0])) continue
+    const others = groups
+      .map((g) => {
+        const o = g as Record<string, unknown> | null
+        if (!o || !Array.isArray(o.hooks)) return g
+        const kept = (o.hooks as unknown[]).filter((h) => !isVelarPostHookCommand((h as Record<string, unknown> | null)?.command))
+        return kept.length === (o.hooks as unknown[]).length ? g : kept.length === 0 ? null : { ...o, hooks: kept }
+      })
+      .filter((g) => g !== null)
+    // No launch guard and no onFailure: this hook only records evidence, and
+    // a failure to start must not stop the user's work.
+    hooks[ev] = [...others, { matcher: VELAR_POST_HOOK_MATCHER, hooks: [{ ...postHandler }] }]
+    changed = true
+  }
+  return changed
 }
 
 function timestampForFilename(): string {
@@ -60,39 +168,47 @@ export function removeMatchingHooks(
   const hooks = settings.hooks
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return { settings, removed: false }
   const hooksObj = hooks as Record<string, unknown>
-  const preToolUse = hooksObj.PreToolUse
-  if (!Array.isArray(preToolUse)) return { settings, removed: false }
-
-  let removed = false
-  const nextPreToolUse = preToolUse
-    .map((group) => {
-      if (!group || typeof group !== 'object') return group
-      const groupObj = group as Record<string, unknown>
-      const hookList = groupObj.hooks
-      if (!Array.isArray(hookList)) return group
-      const filtered = hookList.filter((h) => {
-        const isMatched = isMatch(h)
-        if (isMatched) removed = true
-        return !isMatched
+  let removedAny = false
+  const nextHooks: Record<string, unknown> = { ...hooksObj }
+  // PreToolUse (both vendors) plus Claude Code's observation-only post hooks.
+  for (const ev of ['PreToolUse', ...VELAR_POST_HOOK_EVENTS]) {
+    const groups = hooksObj[ev]
+    if (!Array.isArray(groups)) continue
+    let removed = false
+    const next = groups
+      .map((group) => {
+        if (!group || typeof group !== 'object') return group
+        const groupObj = group as Record<string, unknown>
+        const hookList = groupObj.hooks
+        if (!Array.isArray(hookList)) return group
+        const filtered = hookList.filter((h) => {
+          const isMatched = isMatch(h)
+          if (isMatched) removed = true
+          return !isMatched
+        })
+        if (filtered.length === hookList.length) return group
+        return { ...groupObj, hooks: filtered }
       })
-      if (filtered.length === hookList.length) return group
-      return { ...groupObj, hooks: filtered }
-    })
-    .filter((group) => {
-      if (!group || typeof group !== 'object') return true
-      const hookList = (group as Record<string, unknown>).hooks
-      return !Array.isArray(hookList) || hookList.length > 0
-    })
-
-  if (!removed) return { settings, removed: false }
-
-  const nextHooks = { ...hooksObj, PreToolUse: nextPreToolUse }
+      .filter((group) => {
+        if (!group || typeof group !== 'object') return true
+        const hookList = (group as Record<string, unknown>).hooks
+        return !Array.isArray(hookList) || hookList.length > 0
+      })
+    if (removed) {
+      nextHooks[ev] = next
+      removedAny = true
+    }
+  }
+  if (!removedAny) return { settings, removed: false }
   return { settings: { ...settings, hooks: nextHooks }, removed: true }
 }
 
 /** Claude Code-specific wrapper around removeMatchingHooks — matches by the bare `command` string. Shared by runInit's cross-file migration and runUninstall. */
 export function removeVelarHooks(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: boolean } {
-  return removeMatchingHooks(settings, (h) => !!h && typeof h === 'object' && isVelarHookCommand((h as Record<string, unknown>).command))
+  return removeMatchingHooks(settings, (h) => {
+    const c = !!h && typeof h === 'object' ? (h as Record<string, unknown>).command : undefined
+    return isVelarHookCommand(c) || isVelarPostHookCommand(c)
+  })
 }
 
 export interface InitResult {
@@ -115,6 +231,14 @@ export interface InitResult {
   vendorEntryPath: string
   /** path to .velar/install-receipt.json */
   receiptPath: string
+  /** The shell the hook command is written for (Windows: Git Bash when found, else PowerShell). */
+  hookShell: HookShell
+  /** Set when the node running `velar init` lives under a version manager (nvm, fnm, volta, …): its path goes away when the version changes. */
+  versionManager: string | null
+  /** `claude --version` at init time; null when it could not be read. */
+  claudeCodeVersion: string | null
+  /** Which version-gated handler fields were written (claude-code-version.ts). */
+  hookFields: HookFieldSupport
 }
 
 /**
@@ -151,8 +275,20 @@ export interface InitResult {
  */
 export function runInit(
   cwd: string,
-  options: { vendorBaseDir?: string; vendorCliRoot?: string } = {},
+  options: {
+    vendorBaseDir?: string
+    vendorCliRoot?: string
+    platform?: NodeJS.Platform
+    gitBashPath?: string | null
+    /** The installed Claude Code version; omitted = run `claude --version`, null = unknown. */
+    claudeCodeVersion?: string | null
+  } = {},
 ): InitResult {
+  const platform = options.platform ?? process.platform
+  const claudeCodeVersion = options.claudeCodeVersion !== undefined ? options.claudeCodeVersion : detectClaudeCodeVersion()
+  const hookFields = supportedHookFields(claudeCodeVersion)
+  const hookShell = chooseHookShell(platform, options.gitBashPath !== undefined ? options.gitBashPath : platform === 'win32' ? findGitBash() : null)
+  const versionManager = detectVersionManagedNode(process.execPath)
   const claudeDir = path.join(cwd, '.claude')
   const settingsPath = path.join(claudeDir, 'settings.local.json')
   const legacySettingsPath = path.join(claudeDir, 'settings.json')
@@ -164,7 +300,10 @@ export function runInit(
   const vendorResult = vendorCli({ vendorBaseDir: options.vendorBaseDir, cliRoot: options.vendorCliRoot })
   const { entryPath: vendorEntryPath, entryFingerprint } = vendorResult
   const invocation = buildHookInvocation(vendorEntryPath)
-  const hookCommand = invocation.command
+  const hookCommand = buildGuardedHookCommand(invocation.executable, vendorEntryPath, 'pre-tool-use', hookShell)
+  const hookHandler = buildVelarPreToolUseHandler(hookCommand, hookShell, platform, hookFields)
+  const postHookCommand = buildPlainHookCommand(invocation.executable, vendorEntryPath, 'post-tool-use', hookShell)
+  const postHookHandler: Record<string, unknown> = { type: 'command', command: postHookCommand, ...shellField(hookShell, platform, hookFields) }
 
   // Migrate away a stale Velar entry from the pre-4a shared-settings.json
   // location, if one exists — never leave a duplicate hook installed in
@@ -219,9 +358,11 @@ export function runInit(
   if (existingGroupIndex !== -1 && !migratedFromSharedSettings) {
     const group = preToolUse[existingGroupIndex] as Record<string, unknown>
     const hookList = group.hooks as Array<Record<string, unknown>>
-    const alreadyExact = hookList.some((h) => h.command === hookCommand)
+    const alreadyExact = hookList.some((h) => isExactVelarHandler(h, hookHandler))
+    // The post hooks (ask evidence) may be missing on an install from before 2026-12-01.
+    const postHooksExact = !ensureVelarPostHooks({ ...hooks }, postHookCommand, postHookHandler)
 
-    if (alreadyExact) {
+    if (alreadyExact && postHooksExact) {
       const receiptPath = writeReceipt()
       return {
         settingsPath,
@@ -233,6 +374,10 @@ export function runInit(
         hookCommand,
         vendorEntryPath,
         receiptPath,
+        hookShell,
+        versionManager,
+        claudeCodeVersion,
+        hookFields,
       }
     }
 
@@ -246,10 +391,14 @@ export function runInit(
 
     const updatedGroup = {
       ...group,
-      hooks: hookList.map((h) => (isVelarHookCommand(h.command) ? { ...h, command: hookCommand } : h)),
+      hooks: hookList.map((h) => {
+        if (!isVelarHookCommand(h.command)) return h
+        return rewriteVelarHandler(h, hookHandler)
+      }),
     }
     preToolUse[existingGroupIndex] = updatedGroup
     hooks.PreToolUse = preToolUse
+    ensureVelarPostHooks(hooks, postHookCommand, postHookHandler)
     settings.hooks = hooks
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
     const receiptPath = writeReceipt(backupPath)
@@ -265,6 +414,10 @@ export function runInit(
       vendorEntryPath,
       backupPath,
       receiptPath,
+      hookShell,
+      versionManager,
+      claudeCodeVersion,
+      hookFields,
     }
   }
 
@@ -276,9 +429,10 @@ export function runInit(
 
   preToolUse.push({
     matcher: '.*',
-    hooks: [{ type: 'command', command: hookCommand }],
+    hooks: [hookHandler],
   })
   hooks.PreToolUse = preToolUse
+  ensureVelarPostHooks(hooks, postHookCommand, postHookHandler)
   settings.hooks = hooks
 
   fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
@@ -295,5 +449,9 @@ export function runInit(
     vendorEntryPath,
     backupPath,
     receiptPath,
+    hookShell,
+    versionManager,
+    claudeCodeVersion,
+    hookFields,
   }
 }

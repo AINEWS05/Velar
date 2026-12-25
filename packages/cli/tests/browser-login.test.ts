@@ -33,6 +33,17 @@ describe('openBrowser', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(1)
   })
 
+  it('never routes the URL through a shell and ignores non-http(s) URLs', () => {
+    openBrowser('https://usevelar.com/cli-login/abc?x=1&y=2')
+    const [file, args, opts] = mockSpawn.mock.calls[0]!
+    expect(String(file)).not.toMatch(/(^|[\/])cmd(\.exe)?$/i)
+    expect(args).toContain('https://usevelar.com/cli-login/abc?x=1&y=2')
+    expect(opts).not.toHaveProperty('shell')
+    mockSpawn.mockClear()
+    openBrowser('file:///C:/Windows/System32/calc.exe')
+    expect(mockSpawn).not.toHaveBeenCalled()
+  })
+
   it('never throws even if spawn itself throws', () => {
     mockSpawn.mockImplementationOnce(() => {
       throw new Error('no such platform opener')
@@ -42,7 +53,7 @@ describe('openBrowser', () => {
 })
 
 describe('pollForApproval', () => {
-  it('includes ?host=<hostname> on the polled URL when a hostname is given', async () => {
+  it('sends a given name as ?host= on the polled URL', async () => {
     let requestedUrl = ''
     vi.stubGlobal(
       'fetch',
@@ -51,11 +62,11 @@ describe('pollForApproval', () => {
         return { ok: true, json: async () => ({ success: true, status: 'approved', token: 'vlr_x', orgId: 'org_x' }) }
       }),
     )
-    await pollForApproval('https://usevelar.com', 'session123', { hostname: 'my-laptop' })
+    await pollForApproval('https://usevelar.com', 'session123', { deviceName: 'my-laptop' })
     expect(requestedUrl).toBe('https://usevelar.com/api/cli-auth/session123?host=my-laptop')
   })
 
-  it('URL-encodes a hostname with special characters', async () => {
+  it('URL-encodes a name with special characters', async () => {
     let requestedUrl = ''
     vi.stubGlobal(
       'fetch',
@@ -64,21 +75,8 @@ describe('pollForApproval', () => {
         return { ok: true, json: async () => ({ success: true, status: 'approved', token: 'vlr_x', orgId: 'org_x' }) }
       }),
     )
-    await pollForApproval('https://usevelar.com', 'session123', { hostname: "My Laptop's Name" })
+    await pollForApproval('https://usevelar.com', 'session123', { deviceName: "My Laptop's Name" })
     expect(requestedUrl).toContain('?host=My%20Laptop')
-  })
-
-  it('omits ?host= entirely when hostname is explicitly null', async () => {
-    let requestedUrl = ''
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        requestedUrl = url
-        return { ok: true, json: async () => ({ success: true, status: 'approved', token: 'vlr_x', orgId: 'org_x' }) }
-      }),
-    )
-    await pollForApproval('https://usevelar.com', 'session123', { hostname: null })
-    expect(requestedUrl).toBe('https://usevelar.com/api/cli-auth/session123')
   })
 
   it('resolves with the token/orgId once the server reports approved', async () => {
@@ -89,19 +87,19 @@ describe('pollForApproval', () => {
         json: async () => ({ success: true, status: 'approved', token: 'vlr_realtoken', orgId: 'org_1' }),
       })),
     )
-    const result = await pollForApproval('https://usevelar.com', 'session123', { hostname: null })
+    const result = await pollForApproval('https://usevelar.com', 'session123', {})
     expect(result).toEqual({ token: 'vlr_realtoken', orgId: 'org_1' })
   })
 
   it('resolves "denied" when the server reports denied', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, status: 'denied' }) })))
-    const result = await pollForApproval('https://usevelar.com', 'session123', { hostname: null })
+    const result = await pollForApproval('https://usevelar.com', 'session123', {})
     expect(result).toBe('denied')
   })
 
   it('resolves "expired" when the server reports expired', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, status: 'expired' }) })))
-    const result = await pollForApproval('https://usevelar.com', 'session123', { hostname: null })
+    const result = await pollForApproval('https://usevelar.com', 'session123', {})
     expect(result).toBe('expired')
   })
 
@@ -115,7 +113,7 @@ describe('pollForApproval', () => {
         return { ok: true, json: async () => ({ success: true, status: 'approved', token: 'vlr_x', orgId: 'org_x' }) }
       }),
     )
-    const result = await pollForApproval('https://usevelar.com', 'session123', { hostname: null, intervalMs: 1 })
+    const result = await pollForApproval('https://usevelar.com', 'session123', { intervalMs: 1 })
     expect(result).toEqual({ token: 'vlr_x', orgId: 'org_x' })
     expect(call).toBe(3)
   })
@@ -128,7 +126,6 @@ describe('pollForApproval', () => {
       }),
     )
     const result = await pollForApproval('https://usevelar.com', 'session123', {
-      hostname: null,
       intervalMs: 1,
       timeoutMs: 10,
     })
@@ -138,14 +135,13 @@ describe('pollForApproval', () => {
   it('resolves "timeout" when the deadline passes with no approval', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, status: 'pending' }) })))
     const result = await pollForApproval('https://usevelar.com', 'session123', {
-      hostname: null,
       intervalMs: 1,
       timeoutMs: 10,
     })
     expect(result).toBe('timeout')
   })
 
-  it('defaults to the real os.hostname() when the option is omitted entirely', async () => {
+  it('sends nothing about this computer unless a name is given', async () => {
     let requestedUrl = ''
     vi.stubGlobal(
       'fetch',
@@ -155,8 +151,6 @@ describe('pollForApproval', () => {
       }),
     )
     await pollForApproval('https://usevelar.com', 'session123')
-    // Whatever this machine's real hostname is, SOME ?host= param should be present
-    // (unless os.hostname() itself is empty, which never happens in practice).
-    expect(requestedUrl).toContain('?host=')
+    expect(requestedUrl).toBe('https://usevelar.com/api/cli-auth/session123')
   })
 })

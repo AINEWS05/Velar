@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ActionEnvelope } from '@velar-dev/shared'
+import type { ActionEnvelope } from '@usevelar/shared'
 
 /**
  * Offline queue for events that couldn't reach apps/api. The local

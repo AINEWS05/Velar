@@ -12,7 +12,7 @@ export function ownCliVersion(): string {
     const pkgPath = path.join(dir, 'package.json')
     if (fs.existsSync(pkgPath)) {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-      if (pkg.name === '@velar-dev/cli' && typeof pkg.version === 'string') {
+      if (pkg.name === '@usevelar/cli' && typeof pkg.version === 'string') {
         return pkg.version
       }
     }

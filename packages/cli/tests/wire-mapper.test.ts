@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { commandDigest } from '../src/ask-evidence'
 import {
   computeProjectPseudonym,
   computeCanonicalizedParameterDigest,
@@ -7,7 +12,7 @@ import {
   deriveRiskFactors,
   buildActionEnvelope,
 } from '../src/wire-mapper'
-import { actionEnvelopeSchema } from '@velar-dev/shared'
+import { actionEnvelopeSchema } from '@usevelar/shared'
 
 describe('computeProjectPseudonym', () => {
   it('is stable for the same tenantId + projectName', () => {
@@ -27,29 +32,77 @@ describe('computeProjectPseudonym', () => {
   })
 })
 
-describe('computeCanonicalizedParameterDigest', () => {
+const baseParamsFor = (velarDir: string) => ({
+  tenantId: 'org_1',
+  velarDir,
+  projectName: 'acme-corp',
+  agentName: 'claude-code',
+  operation: { operationType: 'bash' as const, command: 'rm -rf /tmp' },
+  matchedRuleId: 'rm-recursive-risky-target',
+  riskLevel: 'critical' as const,
+  decision: 'blocked' as const,
+  approvalMethod: 'terminal' as const,
+  requestedAt: Date.now(),
+  durationMs: 1,
+  resultStatus: 'decided' as const,
+})
+
+describe('computeCanonicalizedParameterDigest — keyed HMAC (0.5.0)', () => {
+  let dir: string
+  let velarDir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-digest-'))
+    velarDir = path.join(dir, '.velar')
+  })
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
   it('returns null when the operation has neither path nor command', () => {
-    expect(computeCanonicalizedParameterDigest({ operationType: 'bash' })).toBeNull()
+    expect(computeCanonicalizedParameterDigest({ operationType: 'bash' }, velarDir)).toBeNull()
   })
 
-  it('hashes a path, never returning the raw value', () => {
-    const digest = computeCanonicalizedParameterDigest({ operationType: 'file_read', path: '/Users/dev/secret/.env.production' })
-    expect(digest).not.toBeNull()
+  it('hashes a path, never returning the raw value; 64 hex (the old unsalted format was 32)', () => {
+    const digest = computeCanonicalizedParameterDigest({ operationType: 'file_read', path: '/Users/dev/secret/.env.production' }, velarDir)
     expect(digest).not.toContain('.env.production')
     expect(digest).not.toContain('/Users/dev')
-    expect(digest).toMatch(/^[0-9a-f]{32}$/)
+    expect(digest).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('is stable for the same input and case/whitespace-insensitive', () => {
-    const a = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'rm -rf /tmp' })
-    const b = computeCanonicalizedParameterDigest({ operationType: 'bash', command: '  RM -RF /tmp  ' })
-    expect(a).toBe(b)
+  it('is NOT the unsalted SHA-256 a dictionary could reverse', () => {
+    const cmd = 'rm -rf /tmp'
+    const unsalted = createHash('sha256').update(cmd).digest('hex')
+    const unsaltedOld = createHash('sha256').update(cmd.toLowerCase()).digest('hex').slice(0, 32)
+    const d = computeCanonicalizedParameterDigest({ operationType: 'bash', command: cmd }, velarDir)
+    expect(d).not.toBe(unsalted)
+    expect(d?.startsWith(unsaltedOld)).toBe(false)
+  })
+
+  it('is stable within a project (whitespace-trimmed) and differs across projects (different key)', () => {
+    const a = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'rm -rf /tmp' }, velarDir)
+    expect(computeCanonicalizedParameterDigest({ operationType: 'bash', command: '  rm -rf /tmp  ' }, velarDir)).toBe(a)
+    expect(computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'rm -rf /tmp' }, path.join(dir, 'other', '.velar'))).not.toBe(a)
   })
 
   it('differs for a different command', () => {
-    const a = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'git status' })
-    const b = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'git push' })
+    const a = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'git status' }, velarDir)
+    const b = computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'git push' }, velarDir)
     expect(a).not.toBe(b)
+  })
+
+  it('equals the ask evidence digest of the same command (an ask can be linked to its event)', () => {
+    expect(computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'eval "$X"' }, velarDir)).toBe(commandDigest(velarDir, 'eval "$X"'))
+  })
+
+  it('the key stays local: it is a 64-hex file in .velar and never appears in the envelope', () => {
+    const env = buildActionEnvelope({ ...baseParamsFor(velarDir) })
+    const key = fs.readFileSync(path.join(velarDir, 'fingerprint-salt'), 'utf8').trim()
+    expect(key).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(env)).not.toContain(key)
+  })
+
+  it('an unusable key gives null — never an unkeyed fallback', () => {
+    fs.mkdirSync(velarDir, { recursive: true })
+    fs.mkdirSync(path.join(velarDir, 'fingerprint-salt'))
+    expect(computeCanonicalizedParameterDigest({ operationType: 'bash', command: 'ls' }, velarDir)).toBeNull()
   })
 })
 
@@ -96,6 +149,7 @@ describe('deriveRiskFactors', () => {
 describe('buildActionEnvelope', () => {
   const baseParams = {
     tenantId: 'org_1',
+    velarDir: fs.mkdtempSync(path.join(os.tmpdir(), 'velar-env-')) + '/.velar',
     projectName: 'acme-corp',
     agentName: 'claude-code',
     operation: { operationType: 'file_read' as const, path: '/Users/dev/acme/.env.production' },
@@ -124,6 +178,10 @@ describe('buildActionEnvelope', () => {
   it('maps riskLevel critical + approvalMethod slack to decisionSource slack_approval', () => {
     const envelope = buildActionEnvelope({ ...baseParams, approvalMethod: 'slack', decision: 'approved' })
     expect(envelope.decisionSource).toBe('slack_approval')
+  })
+
+  it('a critical operation stopped without asking anyone is the rule engine’s decision', () => {
+    expect(buildActionEnvelope({ ...baseParams, riskLevel: 'critical', approvalMethod: 'none', decision: 'blocked' }).decisionSource).toBe('local_rule_engine')
   })
 
   it('maps a non-critical decision to decisionSource local_rule_engine regardless of approvalMethod', () => {

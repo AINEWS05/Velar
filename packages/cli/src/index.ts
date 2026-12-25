@@ -1,76 +1,111 @@
 #!/usr/bin/env node
-import { initCommand } from './commands/init'
-import { doctorCommand } from './commands/doctor'
-import { testCommand } from './commands/test'
-import { uninstallCommand } from './commands/uninstall'
-import { hookPreToolUseCommand } from './commands/hook-pre-tool-use'
-import { hookCodexPreToolUseCommand } from './commands/hook-codex-pre-tool-use'
-import { codexInitCommand } from './commands/codex-init'
-import { runClaudeCommand } from './commands/run-claude'
-import { loginCommand } from './commands/login'
-import { statuslineRenderCommand, statuslineInstallCommand } from './commands/statusline'
+import { parseFlag } from './argv'
+import { stubZodLocales } from './zod-locales-stub'
+import { installHookFailClosed } from './hook-fail-closed'
+import { emitCodexDeny } from './codex-deny'
 
+/*
+ * Commands are loaded only when they run (2026-12-03). A hook process judges
+ * one tool call, and loading every command (init, login, verify, …) up front
+ * cost each hook call well over 100ms. A failed load rejects main(), which
+ * describeCrash() turns into exit 2 for hook invocations (fail closed).
+ */
 const USAGE = [
   'Usage:',
+  '  velar init                     Install the Velar PreToolUse hook and self-test (no browser, no network, no questions)',
+  '                                    --lang ja|en      language of the reasons for stopped operations (all agents)',
+  '                                    --token/--org-id  save a token for the dashboard as well (CI/scripted use)',
   '  velar login                    Connect this machine to your Velar account (opens a browser; no copy-paste)',
+  '                                    --device-name <text>  label it in the dashboard (the name of this computer is not sent)',
   '                                    --token/--org-id  skip the browser (CI/scripted use)',
   '                                    --manual          paste the token in via interactive prompts',
-  '  velar init                     Install the Velar PreToolUse hook, connect your account, and self-test',
-  '                                    (accepts the same --token/--org-id/--manual flags as `velar login`)',
+  '  velar init --target cursor     Install Velar into Cursor hooks.json (--scope project|user, default project)',
   '  velar doctor                   Verify the installed hook is correctly configured and executable',
   '  velar test                     Prove the hook actually allows safe ops and blocks dangerous ones',
   '  velar uninstall                Remove everything `velar init` added to this project',
+  '  velar uninstall --target cursor --scope user   Remove Velar from ~/.cursor/hooks.json',
+  '  velar verify --target cursor   Prove the installed Cursor hooks deny what they should (--scope, --live)',
+  '  velar verify --target claude-code|codex   Run the GuardFall evasion corpus + safe commands through the installed hook',
+  '  velar debug cursor on|show|off Temporarily record the SHAPE (key names/types only) of Cursor hook inputs',
   '  velar run claude [...]         Launch Claude Code with Velar enabled',
   '  velar codex-init               Install the Velar PreToolUse hook in .codex/hooks.json (Preview — see docs)',
+  '  velar codex-init --emit-policy [--profile safe|dev]  Write Codex rules generated from Velar rules and show the proposed config.toml (writes no Codex config)',
   '  velar statusline install       Show a live "🛡 Velar monitoring" segment in Claude Code\'s status line',
   '                                    --force  overwrite an existing non-Velar statusLine',
   '  velar hook pre-tool-use        (internal) Invoked by Claude Code as a PreToolUse hook',
+  '  velar hook post-tool-use       (internal) Invoked by Claude Code after a Bash/PowerShell call (records whether an ask ran)',
   '  velar hook codex-pre-tool-use  (internal) Invoked by Codex CLI as a PreToolUse hook',
+  '  velar hook cursor <event>      (internal) Invoked by Cursor hooks.json',
 ].join('\n')
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd, sub, ...rest] = argv
 
   if (cmd === 'login') {
-    return loginCommand(argv.slice(1))
+    return (await import('./commands/login')).loginCommand(argv.slice(1))
+  }
+  if (cmd === 'init' && parseFlag(argv, 'target') === 'cursor') {
+    return (await import('./commands/cursor-init')).cursorInitCommand(argv.slice(1), { cwd: process.cwd() })
+  }
+  if ((cmd === 'init' || cmd === 'uninstall') && parseFlag(argv, 'target') !== undefined && !['cursor', 'claude-code'].includes(parseFlag(argv, 'target')!)) {
+    console.error(`✖ Unknown --target "${parseFlag(argv, 'target')}". Supported: claude-code (default), cursor. Codex: \`velar codex-init\`.`)
+    return 1
   }
   if (cmd === 'init') {
-    return initCommand(process.cwd(), argv.slice(1))
+    return (await import('./commands/init')).initCommand(process.cwd(), argv.slice(1))
   }
   if (cmd === 'doctor') {
-    return doctorCommand()
+    return (await import('./commands/doctor')).doctorCommand()
   }
   if (cmd === 'test') {
-    return testCommand()
+    return (await import('./commands/test')).testCommand()
+  }
+  if (cmd === 'uninstall' && parseFlag(argv, 'target') === 'cursor') {
+    return (await import('./commands/cursor-init')).cursorUninstallCommand(argv.slice(1), { cwd: process.cwd() })
+  }
+  if (cmd === 'debug' && argv[1] === 'cursor') {
+    return (await import('./commands/debug-cursor')).debugCursorCommand(argv.slice(2))
+  }
+  if (cmd === 'verify') {
+    return (await import('./commands/verify')).verifyCommand(argv.slice(1))
   }
   if (cmd === 'uninstall') {
-    return uninstallCommand()
+    return (await import('./commands/uninstall')).uninstallCommand()
+  }
+  if (cmd === 'codex-init' && argv.includes('--emit-policy')) {
+    return (await import('./commands/codex-emit-policy')).codexEmitPolicyCommand(process.cwd(), parseFlag(argv, 'out'), parseFlag(argv, 'profile'))
   }
   if (cmd === 'codex-init') {
-    return codexInitCommand()
+    return (await import('./commands/codex-init')).codexInitCommand(process.cwd(), argv.slice(1))
   }
   if (cmd === 'statusline' && sub === 'install') {
-    return statuslineInstallCommand(process.cwd(), rest)
+    return (await import('./commands/statusline')).statuslineInstallCommand(process.cwd(), rest)
   }
   if (cmd === 'statusline') {
-    return statuslineRenderCommand()
+    return (await import('./commands/statusline')).statuslineRenderCommand()
   }
   if (cmd === 'run' && sub === 'claude') {
-    return runClaudeCommand(rest)
+    return (await import('./commands/run-claude')).runClaudeCommand(rest)
   }
   if (cmd === 'hook' && sub === 'pre-tool-use') {
-    return hookPreToolUseCommand()
+    return (await import('./commands/hook-pre-tool-use')).hookPreToolUseCommand()
+  }
+  if (cmd === 'hook' && sub === 'post-tool-use') {
+    return (await import('./commands/hook-post-tool-use')).hookPostToolUseCommand()
   }
   if (cmd === 'hook' && sub === 'codex-pre-tool-use') {
-    return hookCodexPreToolUseCommand()
+    return (await import('./commands/hook-codex-pre-tool-use')).hookCodexPreToolUseCommand()
+  }
+  if (cmd === 'hook' && sub === 'cursor') {
+    return (await import('./commands/hook-cursor')).hookCursorCommand(rest[0])
   }
 
   console.error(USAGE)
   return 1
 }
 
-function isHookInvocation(argv: string[]): boolean {
-  return argv[0] === 'hook' && (argv[1] === 'pre-tool-use' || argv[1] === 'codex-pre-tool-use')
+export function isHookInvocation(argv: string[]): boolean {
+  return argv[0] === 'hook' && (argv[1] === 'pre-tool-use' || argv[1] === 'codex-pre-tool-use' || argv[1] === 'cursor')
 }
 
 export interface CrashOutcome {
@@ -105,13 +140,22 @@ export function describeCrash(argv: string[], err: unknown): CrashOutcome {
 
 if (require.main === module) {
   const argv = process.argv.slice(2)
+  // Gating hooks start as a deny (exit 2) and only an explicit decision from
+  // main() can lower it — see hook-fail-closed.ts (SECURITY_HARDENING #16).
+  // Codex takes the deny as JSON on stdout + exit 0 (codex-deny.ts), on every path including a crash.
+  const guard = isHookInvocation(argv)
+    ? installHookFailClosed(process, undefined, argv[1] === 'codex-pre-tool-use' ? { emitDeny: (reason) => emitCodexDeny(reason) } : {})
+    : null
+  stubZodLocales()
   main(argv)
     .then((code) => {
-      process.exitCode = code
+      if (guard) guard.settle(code)
+      else process.exitCode = code
     })
     .catch((err) => {
       const outcome = describeCrash(argv, err)
       process.stderr.write(outcome.stderr)
-      process.exitCode = outcome.exitCode
+      if (guard) guard.settle(outcome.exitCode)
+      else process.exitCode = outcome.exitCode
     })
 }

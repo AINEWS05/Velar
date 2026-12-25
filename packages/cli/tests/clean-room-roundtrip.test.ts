@@ -19,7 +19,7 @@ const CLI_ENTRY = path.resolve(__dirname, '../dist/index.js')
 
 beforeAll(() => {
   if (!fs.existsSync(CLI_ENTRY)) {
-    throw new Error(`${CLI_ENTRY} does not exist — run \`pnpm --filter @velar-dev/cli build\` before this test.`)
+    throw new Error(`${CLI_ENTRY} does not exist — run \`pnpm --filter @usevelar/cli build\` before this test.`)
   }
 })
 

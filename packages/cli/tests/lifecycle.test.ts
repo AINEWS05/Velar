@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { recordLifecycleMilestone, buildLifecycleEvent, sendLifecycleEvent } from '../src/lifecycle'
-import { lifecycleEventSchema } from '@velar-dev/shared'
+import { recordLifecycleMilestone, buildLifecycleEvent, flushLifecycleQueue, sendLifecycleEvent } from '../src/lifecycle'
+import { lifecycleEventSchema } from '@usevelar/shared'
 
 let tmpDir: string
 
@@ -94,6 +94,87 @@ describe('recordLifecycleMilestone — "first_*" types fire at most once, perman
     await recordLifecycleMilestone(tmpDir, 'first_real_decision', { tenantId: 'org_1', projectName: 'acme' })
     const state = JSON.parse(fs.readFileSync(path.join(tmpDir, 'lifecycle-state.json'), 'utf8'))
     expect(state.firedTypes).toContain('first_real_decision')
+  })
+})
+
+const queued = () => {
+  const file = path.join(tmpDir, 'queue', 'lifecycle-pending.jsonl')
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)) : []
+}
+const answering = (...answers: Array<[number, unknown?]>) =>
+  vi.fn().mockImplementation(async () => {
+    const [status, body] = answers.length > 1 ? answers.shift()! : answers[0]
+    return new Response(body === undefined ? '<html>' : JSON.stringify(body), { status })
+  }) as unknown as typeof fetch
+
+describe('steps before an account is connected (init, then login)', () => {
+  it('are kept, and queued by the first call after that, with the time they happened', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') })
+    try {
+      for (const type of ['test_pass', 'init_success', 'init_success'] as const) await recordLifecycleMilestone(tmpDir, type, { projectName: 'acme' })
+      expect(queued()).toEqual([])
+      vi.setSystemTime(new Date('2026-12-25T01:00:00Z'))
+      await recordLifecycleMilestone(tmpDir, 'first_real_decision', { tenantId: 'org_1', projectName: 'acme' })
+      await recordLifecycleMilestone(tmpDir, 'first_real_decision', { tenantId: 'org_1', projectName: 'acme' })
+      expect(queued().map((e) => [e.eventType, e.occurredAt.slice(11, 13), e.tenantId])).toEqual([
+        ['test_pass', '00', 'org_1'],
+        ['init_success', '00', 'org_1'],
+        ['first_real_decision', '01', 'org_1'],
+      ])
+      for (const e of queued()) expect(lifecycleEventSchema.safeParse(e).success).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('also when the first real decision came before the account', async () => {
+    await recordLifecycleMilestone(tmpDir, 'init_success', { projectName: 'acme' })
+    await recordLifecycleMilestone(tmpDir, 'first_real_decision', { projectName: 'acme' })
+    await recordLifecycleMilestone(tmpDir, 'first_real_decision', { tenantId: 'org_1', projectName: 'acme' })
+    expect(queued().map((e) => e.eventType)).toEqual(['init_success'])
+  })
+})
+
+describe('flushLifecycleQueue', () => {
+  const fill = async (n: number) => {
+    for (let k = 0; k < n; k++) await recordLifecycleMilestone(tmpDir, 'init_success', { tenantId: 'org_1', projectName: 'acme' })
+  }
+
+  it.each([
+    [403, 'org_mismatch'],
+    [400, 'invalid_payload'],
+  ])('drops one the server will never take (%i %s), and sends the rest', async (status, error) => {
+    await fill(3)
+    const fetchImpl = answering([status, { error }], [202, { ok: true }])
+    await flushLifecycleQueue(tmpDir, CONFIG, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(queued()).toEqual([])
+  })
+
+  it.each<[number, unknown?]>([[401, { error: 'invalid_token' }], [429, { error: 'rate_limited' }], [500], [403], [403, 'denied by policy']])('keeps all of them after %i %o (a proxy is not the server)', async (status, body) => {
+    await fill(2)
+    const fetchImpl = answering([status, body])
+    await flushLifecycleQueue(tmpDir, CONFIG, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(queued()).toHaveLength(2)
+  })
+
+  it('keeps one that another hook adds while this one is sending', async () => {
+    await fill(1)
+    const fetchImpl = vi.fn().mockImplementation(async () => {
+      await recordLifecycleMilestone(tmpDir, 'first_real_critical_block', { tenantId: 'org_1', projectName: 'acme' })
+      return { ok: true, status: 200 }
+    }) as unknown as typeof fetch
+    await flushLifecycleQueue(tmpDir, CONFIG, fetchImpl)
+    expect(queued().map((e) => e.eventType)).toEqual(['first_real_critical_block'])
+  })
+
+  it('stops at the time limit', async () => {
+    await fill(2)
+    const fetchImpl = answering([200, {}])
+    await flushLifecycleQueue(tmpDir, CONFIG, fetchImpl, Date.now() - 1)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(queued()).toHaveLength(2)
   })
 })
 

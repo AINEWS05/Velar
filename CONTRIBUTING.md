@@ -1,0 +1,57 @@
+# Contributing
+
+[日本語は下にあります](#日本語)
+
+Thank you for looking at Velar.
+
+## The most useful thing: a command that was judged wrong
+
+A command that was stopped by mistake, or one that got through, helps more than anything else. [Open an issue](https://github.com/AINEWS05/Velar/issues/new/choose) with the command as text. Take out secrets, names and private addresses first. If you found a way around Velar on purpose, please use the private form in [SECURITY.md](./SECURITY.md).
+
+## How this repository works
+
+Velar is developed in a private repository. This one is a copy of the three published packages, updated with each release. We read pull requests here, but we make the change in the private repository, and it arrives here with the next release. For anything larger than a small fix, please open an issue first.
+
+By sending a change you agree that it is published under the [MIT License](./LICENSE).
+
+## Setting up
+
+You need Node.js 20 or later, [pnpm](https://pnpm.io/) and git.
+
+```bash
+pnpm install
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm --filter @usevelar/cli test:verify   # slower: runs the test list through the installed hooks
+```
+
+## Changing a rule
+
+- The rules are in `packages/rules/src/rules.ts`. They judge what bash or PowerShell will run (`shell-analysis.ts`, `powershell-analysis.ts`), not the raw text alone.
+- Add the command to a list first. The lists in `packages/rules/tests/cases/` hold one command per block, separated by `===`:
+  - `runs.txt`: ordinary commands that must go through
+  - `stopped.txt`: commands that must be stopped
+- A new way to do harm also goes into `packages/rules/src/guardfall-corpus.ts`. A form that cannot be caught goes into `KNOWN_LIMITS` there, with the reason.
+- When you make Velar stricter, add ordinary commands that look similar to `runs.txt`, so that they keep going through.
+
+**Never run the dangerous commands.** The tests pass them to the rules as text. Use invented secrets, a temporary home folder, and addresses such as `example.com`.
+
+## Style
+
+- Give each rule a reason that tells the agent how to do the work in a safe way. Do not describe how to get around the rule.
+- Write what was measured, with the version, the system and the date. Write "not measured" for the rest.
+
+---
+
+## 日本語
+
+Velar を見てくださって、ありがとうございます。
+
+**いちばん助かるのは、判定が間違っていたコマンドの報告です。** 誤って止められたもの、素通りしたものを、[Issue](https://github.com/AINEWS05/Velar/issues/new/choose) に文字で書いてください。秘密の値、名前、公開していないアドレスは、先に消してください。わざとすり抜ける方法を見つけた時は、[SECURITY.md](./SECURITY.md) の非公開のフォームを使ってください。
+
+**このリポジトリについて:** 開発は非公開のリポジトリで行い、ここには公開している3つのパッケージの写しを、版を出すたびに置いています。Pull Request は読みますが、変更は非公開のリポジトリで行い、次の版でここに入ります。小さな直し以外は、先に Issue で相談してください。送っていただいた変更は、MIT ライセンスで公開します。
+
+**ルールを直す時:** 先に `packages/rules/tests/cases/` の一覧(`runs.txt` は通すもの、`stopped.txt` は止めるもの)にコマンドを足します。厳しくする時は、似ている普段のコマンドを `runs.txt` に足して、通ることを確かめます。止められない形は `guardfall-corpus.ts` の `KNOWN_LIMITS` に、理由と一緒に書きます。
+
+**危険なコマンドは、絶対に実行しないでください。** テストは、文字列として判定に渡すだけです。

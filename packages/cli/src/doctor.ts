@@ -1,12 +1,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { runHookSelfTest, type HookSelfTestResult, type HookSelfTestTarget } from './hook-selftest'
-import { resolveHookTarget } from './hook-target'
+import { launchProtectionChecks, resolveHookTarget } from './hook-target'
+import { detectClaudeCodeVersion } from './claude-code-version'
 import { defaultConfigDir } from './config'
 import { readInstallReceipt } from './install-receipt'
 import { fetchLatestPublishedVersion, isOlderVersion, type VersionCheckFetchFn } from './version-check'
 import { isVelarStatuslineCommand } from './statusline'
-import { readLocalActivityStats } from './local-stats'
+import { readLocalActivityStats, formatWindow } from './local-stats'
+import { legacyPackageChecks } from './legacy-package'
+import { defaultVendorBaseDir } from './vendor'
+import { CLI_PACKAGE, UPGRADE_COMMAND } from './package-name'
+import { codexChecks } from './codex-doctor'
+import type { CodexHookTrust } from './codex-version'
 
 export interface DoctorCheck {
   id: string
@@ -39,12 +45,35 @@ export async function runDoctor(
     versionFetchImpl?: VersionCheckFetchFn
     /** Defaults to true — set false in tests that don't care about the version-currency check at all. */
     checkVersion?: boolean
+    /** The installed Claude Code version; omitted = run `claude --version`, null = unknown. */
+    claudeCodeVersion?: string | null
+    /** The installed Codex version and whether it trusts the hook; omitted = ask Codex, null = unknown. Only used when the project has Velar's Codex hook. */
+    codexVersion?: string | null
+    codexTrust?: CodexHookTrust | null
+    /** Overridable for tests: where vendored copies live (default: the user's vendor folder). */
+    vendorBaseDir?: string
   } = {},
 ): Promise<DoctorResult> {
   const selfTest = options.selfTest ?? runHookSelfTest
-  const { checks, target } = resolveHookTarget(cwd)
+  const codex = await codexChecks(cwd, { version: options.codexVersion, trust: options.codexTrust })
+  const { checks, target, command, handler } = resolveHookTarget(cwd)
+  // Only Codex is set up here (no Claude Code hook, and `velar init` was never run): that is not a fault.
+  const codexOnly = codex.length > 0 && !command && !fs.existsSync(path.join(cwd, '.velar', 'install-receipt.json'))
+  if (codexOnly) {
+    checks.length = 0
+    checks.push({ id: 'claude-code', level: 'pass', message: 'Claude Code is not set up in this project, only Codex. If you use Claude Code here too, run `velar init`.' })
+  }
+  // Old package name (@velar-dev/cli 0.4.7 or earlier) still wired in? (package-name.ts)
+  checks.push(...legacyPackageChecks(cwd, options.vendorBaseDir ?? defaultVendorBaseDir()))
+  checks.push(...codex)
+  if (command && handler) {
+    const version = options.claudeCodeVersion !== undefined ? options.claudeCodeVersion : detectClaudeCodeVersion()
+    checks.push(...launchProtectionChecks(handler, command, version))
+  }
 
-  if (!target) {
+  if (codexOnly) {
+    // Nothing of Claude Code to run.
+  } else if (!target) {
     if (checks.some((c) => c.level === 'fail')) return { ok: false, checks }
     checks.push({
       id: 'hook-executes',
@@ -98,7 +127,9 @@ export async function runDoctor(
     // missing file / unreadable / invalid JSON — treated the same as "not installed" below
   }
 
-  if (isVelarStatuslineCommand(statusLineCommand)) {
+  if (codexOnly) {
+    // The status line is Claude Code's.
+  } else if (isVelarStatuslineCommand(statusLineCommand)) {
     checks.push({
       id: 'statusline-installed',
       level: 'pass',
@@ -128,7 +159,8 @@ export async function runDoctor(
     message:
       stats.totalEvents === 0
         ? 'No local event history yet — this fills in once Velar evaluates at least one operation.'
-        : `Local activity: ${stats.blockedLast24h} blocked / ${stats.askedLast24h} asked for approval in the last 24h · ${stats.blockedLast7d} blocked / ${stats.askedLast7d} asked in the last 7 days.`,
+        : `Velar's decisions in the local log (what Velar decided, not proof the agent stopped): last 24h ${formatWindow(stats.last24h)} · last 7 days ${formatWindow(stats.last7d)}.` +
+          (stats.unreadableLines > 0 ? ` ${stats.unreadableLines} unreadable line(s) in events.jsonl skipped.` : ''),
   })
 
   const configDir = options.configDir ?? defaultConfigDir()
@@ -137,13 +169,13 @@ export async function runDoctor(
     checks.push({
       id: 'login-state',
       level: 'pass',
-      message: `Logged in (${configPath}). Slack approval and dashboard reporting are enabled.`,
+      message: `Logged in (${configPath}). Dashboard reporting is enabled.`,
     })
   } else {
     checks.push({
       id: 'login-state',
       level: 'warn',
-      message: `Not logged in (${configPath} not found). Local blocking still works; run \`velar login\` to enable Slack approval and dashboard reporting.`,
+      message: `Not logged in (${configPath} not found). Local blocking still works; run \`velar login\` to enable dashboard reporting.`,
     })
   }
 
@@ -166,7 +198,7 @@ export async function runDoctor(
         checks.push({
           id: 'version-currency',
           level: 'warn',
-          message: `Could not check npm for a newer @velar-dev/cli version (currently ${installedVersion}) — no network, or the registry was unreachable.`,
+          message: `Could not check npm for a newer ${CLI_PACKAGE} version (currently ${installedVersion}) — no network, or the registry was unreachable.`,
         })
       } else if (isOlderVersion(installedVersion, latest.version)) {
         if (latest.securityAdvisory) {
@@ -174,24 +206,24 @@ export async function runDoctor(
             id: 'version-currency',
             level: 'warn',
             message:
-              `🔒 SECURITY UPDATE AVAILABLE: this project is running @velar-dev/cli ${installedVersion}; ` +
+              `🔒 SECURITY UPDATE AVAILABLE: this project is running ${CLI_PACKAGE} ${installedVersion}; ` +
               `${latest.version} fixes a security-relevant issue and is available now. ` +
-              `${latest.securityAdvisory} Run \`npx @velar-dev/cli@latest init\` in this project to upgrade.`,
+              `${latest.securityAdvisory} Run \`${UPGRADE_COMMAND}\` in this project to upgrade.`,
           })
         } else {
           checks.push({
             id: 'version-currency',
             level: 'warn',
             message:
-              `A newer @velar-dev/cli version is available: ${installedVersion} -> ${latest.version}. ` +
-              'Run `npx @velar-dev/cli@latest init` in this project to upgrade.',
+              `A newer ${CLI_PACKAGE} version is available: ${installedVersion} -> ${latest.version}. ` +
+              `Run \`${UPGRADE_COMMAND}\` in this project to upgrade.`,
           })
         }
       } else {
         checks.push({
           id: 'version-currency',
           level: 'pass',
-          message: `Running the latest published @velar-dev/cli version (${installedVersion}).`,
+          message: `Running the latest published ${CLI_PACKAGE} version (${installedVersion}).`,
         })
       }
     }

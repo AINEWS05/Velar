@@ -18,7 +18,7 @@ import { z } from 'zod'
  *    target, letting the dashboard notice "the same target was hit again"
  *    without ever learning what that target actually was.
  *  - `targetClass`/`riskFactors` are coarse, rule-category-derived tags
- *    (see @velar-dev/rules' RuleCategory) — safe to send because they
+ *    (see @usevelar/rules' RuleCategory) — safe to send because they
  *    describe a CLASS of thing, never the specific instance.
  *  - `resultStatus`/`durationMs`/`errorClass` describe the outcome of
  *    VELAR'S OWN evaluation (did the hook finish deciding, or did it
@@ -41,8 +41,8 @@ export const actionEnvelopeDecisionSchema = z.enum(['allowed', 'blocked', 'appro
 
 /** How the decision was actually reached — a finer-grained replacement for the old approvalMethod. */
 export const actionEnvelopeDecisionSourceSchema = z.enum([
-  'local_rule_engine', // allow/warn — decided in-process, no human involved
-  'terminal_prompt',
+  'local_rule_engine', // decided in-process, no human involved
+  'terminal_prompt', // sent by CLIs that still prompted on the terminal (0.4.x and earlier)
   'slack_approval',
   'timeout_fail_closed',
   'temp_allow_grant',
@@ -50,7 +50,7 @@ export const actionEnvelopeDecisionSourceSchema = z.enum([
 
 /**
  * Coarse category of what the action targeted — derived from
- * @velar-dev/rules' RuleCategory of the matched rule (see
+ * @usevelar/rules' RuleCategory of the matched rule (see
  * classifyTargetClass() in the CLI). 'generic' covers allow-tier
  * operations that matched no specific category (the overwhelming majority
  * of traffic).
@@ -99,7 +99,7 @@ export const actionEnvelopeSchema = z
     riskLevel: actionEnvelopeRiskLevelSchema,
     /** Always exactly 1 element today — the rule engine is first-match-wins by design (see packages/rules/src/rules.ts). Plural because the schema shouldn't have to change if that's ever revisited. */
     matchedRuleIds: z.array(z.string().max(256)).min(1).max(16),
-    /** @velar-dev/rules' package version at evaluation time. */
+    /** @usevelar/rules' package version at evaluation time. */
     policyVersion: z.string().min(1).max(64),
     requestedAt: z.string(),
     /** Approval timeout deadline (ISO) when a Slack approval is in flight; null otherwise. */

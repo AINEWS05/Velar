@@ -1,0 +1,228 @@
+# Publish @usevelar/shared, @usevelar/rules and @usevelar/cli to npm when a
+# version tag (v0.5.0, v0.5.1-rc.1, …) is pushed. See docs/RELEASING.md.
+#
+# Trusted publishing (OIDC), no long-lived npm token anywhere: npm trusts this
+# exact repository + this file name (+ the `npm-publish` environment), which
+# the package owner registers on npmjs.com for each of the three packages.
+#
+# WHERE THIS RUNS: the PUBLIC mirror AINEWS05/Velar. npm generates provenance
+# only from a public repository, and requires package.json `repository.url`
+# to match the repository running the workflow exactly (npm docs, "Trusted
+# publishing for npm packages", read 2026-12-21). All three package.json files
+# point at github.com/AINEWS05/Velar. In this private monorepo the `check` job
+# stops before anything is published.
+#
+# SEPARATION OF PRIVILEGE (2026-12-23): any process in a job that holds
+# `id-token: write` can mint an OIDC token npm accepts for publishing. So the
+# `publish` job runs no third-party code from this repository's dependency
+# tree: no checkout, no install, no build, no tests, no pack. `check` (no
+# id-token) does all of that and uploads the three tarballs, the npm CLI
+# tarball and their SHA-256 list; `publish` downloads them, prints and checks
+# the hashes, installs npm from that local tarball (offline) and runs
+# `npm publish <tarball>` only.
+#
+# PINNED: every action by commit SHA (version in the comment), Node, pnpm and
+# npm by exact version, and the npm CLI tarball by its registry integrity.
+# To update one, see docs/RELEASING.md ("Updating the pinned versions").
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24.24.0'
+  PNPM_VERSION: '10.34.10'
+  NPM_VERSION: '12.2.3'
+  # `npm view npm@12.2.3 dist.integrity`, checked against the downloaded file 2026-12-23.
+  NPM_INTEGRITY: 'sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q=='
+
+jobs:
+  check:
+    name: Test, build, pack and hash (no publish rights)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      dist_tag: ${{ steps.meta.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false # never use a dependency cache in a release build
+
+      - name: Tag, names, versions and repository must all agree
+        id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          node - <<'EOF'
+          const fs = require('fs')
+          const tag = process.env.TAG
+          const version = tag.replace(/^v/, '')
+          const fail = (m) => { console.error(`::error::${m}`); process.exit(1) }
+          if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) fail(`Tag ${tag} is not v<semver>.`)
+          if (process.env.REPO_PRIVATE !== 'false') fail(`${process.env.REPO} is private. npm makes provenance only from a public repository: push the tag to the public mirror (docs/RELEASING.md).`)
+          const want = `github.com/${process.env.REPO}`.toLowerCase()
+          for (const p of ['shared', 'rules', 'cli']) {
+            const pkg = JSON.parse(fs.readFileSync(`packages/${p}/package.json`, 'utf8'))
+            if (pkg.name !== `@usevelar/${p}`) fail(`packages/${p}: name is ${pkg.name}, expected @usevelar/${p}.`)
+            if (pkg.version !== version) fail(`packages/${p}: version ${pkg.version} does not match tag ${tag}.`)
+            const url = String(pkg.repository?.url ?? '').replace(/^git\+/, '').replace(/\.git$/, '').replace(/^https?:\/\//, '').toLowerCase()
+            if (url !== want) fail(`packages/${p}: repository.url points at ${url}, but this workflow runs in ${want}. npm requires an exact match.`)
+          }
+          const distTag = version.includes('-') ? 'next' : 'latest'
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ndist_tag=${distTag}\n`)
+          console.log(`Publishing ${version} as "${distTag}".`)
+          EOF
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm --filter @usevelar/cli run test:verify
+
+      # pnpm builds each tarball (it rewrites workspace:* to real versions);
+      # plain npm publishes it later (npm sends the README correctly; see the
+      # 0.4.0 README incident in packages/PUBLISHING.md).
+      - name: Pack and inspect the three tarballs
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          for p in shared rules cli; do
+            (cd "packages/$p" && pnpm pack --pack-destination "$out")
+            t="$out/usevelar-$p-$VERSION.tgz"
+            test -f "$t" || { echo "::error::pnpm pack did not produce $t"; exit 1; }
+            # List first, then search: `tar | grep -q` under pipefail fails when grep stops reading early (SIGPIPE).
+            listing="$(tar -tzf "$t")"
+            grep -qx 'package/README.md' <<<"$listing" || { echo "::error::$t has no README.md"; exit 1; }
+            tar -xzOf "$t" package/package.json > "$RUNNER_TEMP/pkg.json"
+            if grep -q '"workspace:' "$RUNNER_TEMP/pkg.json"; then echo "::error::$t still has workspace: dependencies"; exit 1; fi
+            node -e "const j=require(process.argv[1]); if (j.name!=='@usevelar/'+process.argv[2]||j.version!==process.argv[3]) { console.error('::error::'+process.argv[2]+': tarball says '+j.name+'@'+j.version); process.exit(1) }" "$RUNNER_TEMP/pkg.json" "$p" "$VERSION"
+          done
+
+      # The npm CLI that `publish` will run, fetched here (not in the job that
+      # holds id-token) and checked against the integrity pinned above. Its
+      # dependencies are bundled in the tarball, so it installs offline.
+      - name: Fetch the pinned npm CLI tarball and check its integrity
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          curl -fsSL -o "$out/npm-$NPM_VERSION.tgz" "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary "$out/npm-$NPM_VERSION.tgz" | base64 -w0)"
+          [ "$got" = "$NPM_INTEGRITY" ] || { echo "::error::npm-$NPM_VERSION.tgz integrity $got does not match the pinned $NPM_INTEGRITY"; exit 1; }
+
+      - name: SHA-256 list
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          sha256sum -- *.tgz > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm (trusted publishing; no install, no build)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Register this environment name in each package's trusted publisher on
+    # npmjs.com, and give it required reviewers in GitHub (Settings →
+    # Environments) so a pushed tag still waits for a person.
+    environment: npm-publish
+    permissions:
+      id-token: write # OIDC: the only credential npm sees. Nothing else is granted.
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIST_TAG: ${{ needs.check.outputs.dist_tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tarballs
+          path: release
+
+      - name: What will be published (file and SHA-256), checked against the list from `check`
+        working-directory: release
+        run: |
+          set -euo pipefail
+          echo "Version $VERSION, dist-tag $DIST_TAG. Files and SHA-256 as hashed in the check job:"
+          cat SHA256SUMS
+          expected="$(printf '%s\n' "npm-$NPM_VERSION.tgz" "usevelar-cli-$VERSION.tgz" "usevelar-rules-$VERSION.tgz" "usevelar-shared-$VERSION.tgz")"
+          [ "$(awk '{print $2}' SHA256SUMS | sort)" = "$expected" ] || { echo "::error::SHA256SUMS does not list exactly the expected four files"; exit 1; }
+          [ "$(ls -1 -- *.tgz | sort)" = "$expected" ] || { echo "::error::the artifact does not hold exactly the expected four files"; exit 1; }
+          sha256sum --strict -c SHA256SUMS
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Install the pinned npm from the checked tarball (offline)
+        run: |
+          set -euo pipefail
+          npm install -g --offline --ignore-scripts --no-audit --no-fund "./release/npm-$NPM_VERSION.tgz"
+          [ "$(npm --version)" = "$NPM_VERSION" ] || { echo "::error::npm is $(npm --version), expected $NPM_VERSION"; exit 1; }
+          echo "npm $(npm --version), node $(node --version)"
+
+      # Order: shared, then rules (needs shared), then cli (needs both).
+      # A version already on npm is skipped, so a failed run can be re-run.
+      - name: Publish shared, rules, cli
+        run: |
+          set -euo pipefail
+          for p in shared rules cli; do
+            name="@usevelar/$p"
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "$name@$VERSION is already on npm; skipping."
+              continue
+            fi
+            # --provenance makes a run that cannot attest fail instead of publishing without it.
+            npm publish "./release/usevelar-$p-$VERSION.tgz" --access public --provenance --tag "$DIST_TAG"
+          done
+
+  registry:
+    name: Check what the registry now serves
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIST_TAG: ${{ needs.check.outputs.dist_tag }}
+    steps:
+      - name: Version, dist-tag and README on the registry
+        run: |
+          set -euo pipefail
+          for p in shared rules cli; do
+            for i in 1 2 3 4 5 6; do
+              doc="$(curl -fsS "https://registry.npmjs.org/@usevelar%2F$p" || true)"
+              ok="$(printf '%s' "$doc" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const j=JSON.parse(s);const v=process.env.VERSION;const dt=j['dist-tags']||{};const okTag=dt[process.env.DIST_TAG]===v;const okReadme=process.env.DIST_TAG!=='latest'||(typeof j.readme==='string'&&j.readme.length>100);console.log(okTag&&okReadme&&!!(j.versions&&j.versions[v])?'yes':'no')}catch(e){console.log('no')}})")"
+              if [ "$ok" = yes ]; then echo "@usevelar/$p@$VERSION: served, dist-tag $DIST_TAG, README present"; break; fi
+              if [ "$i" = 6 ]; then echo "::error::@usevelar/$p@$VERSION is not served correctly yet (dist-tag or README). Check by hand: docs/RELEASING.md"; exit 1; fi
+              sleep 20
+            done
+          done

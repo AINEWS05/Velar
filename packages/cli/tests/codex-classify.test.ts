@@ -8,7 +8,7 @@ describe('classifyCodexPayload — Bash', () => {
       tool_input: { command: 'echo hello' },
       cwd: '/repo',
     })
-    expect(operation).toEqual({ operationType: 'bash', command: 'echo hello' })
+    expect(operation).toEqual({ operationType: 'bash', command: 'echo hello', shellDialect: process.platform === 'win32' ? 'auto' : 'bash', cwd: '/repo' })
     expect(codexToolName).toBe('Bash')
   })
 

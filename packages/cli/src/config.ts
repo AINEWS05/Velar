@@ -11,7 +11,7 @@ export interface VelarConfig {
   /**
    * The risk level applied to ANY operation that fell through to
    * classify.ts's `'unclassified'` catch-all — an MCP tool call matching
-   * none of @velar-dev/rules' known mcp-* patterns (ruleId
+   * none of @usevelar/rules' known mcp-* patterns (ruleId
    * `mcp-unknown-tool-default`), or any other tool with no dedicated
    * classification branch at all (ruleId `unclassified-tool-default`), both
    * of which always evaluate to `'warn'` on their own. Applied as a single
@@ -54,6 +54,16 @@ export function saveConfig(config: VelarConfig, dir: string = defaultConfigDir()
     // Windows ACLs don't map 1:1 to POSIX mode bits — best effort only.
   }
   return filePath
+}
+
+/** What login does not know about and must not remove: how strict to be with unknown tools. */
+export function keptSettings(dir: string = defaultConfigDir()): Pick<VelarConfig, 'unclassifiedToolRisk' | 'mcpUnknownToolRisk'> {
+  try {
+    const { unclassifiedToolRisk, mcpUnknownToolRisk } = JSON.parse(fs.readFileSync(configFilePath(dir), 'utf8')) as VelarConfig
+    return { unclassifiedToolRisk, mcpUnknownToolRisk }
+  } catch {
+    return {}
+  }
 }
 
 export function loadConfig(dir: string = defaultConfigDir()): VelarConfig | null {

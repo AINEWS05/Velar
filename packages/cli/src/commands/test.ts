@@ -11,6 +11,8 @@ export interface TestCommandOptions {
   configDir?: string
   /** Overridable for tests — avoids a real network call when a milestone gets reported to an already-connected account. */
   fetchImpl?: FetchFn
+  /** Queue the milestone and connect to nothing (`velar init`). */
+  offline?: boolean
 }
 
 export async function testCommand(cwd: string = process.cwd(), options: TestCommandOptions = {}): Promise<number> {
@@ -49,7 +51,7 @@ export async function testCommand(cwd: string = process.cwd(), options: TestComm
       path.join(cwd, '.velar'),
       'test_pass',
       { tenantId: config?.orgId, projectName: path.basename(cwd) },
-      config
+      config && !options.offline
         ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token }, fetchImpl: options.fetchImpl }
         : {},
     )

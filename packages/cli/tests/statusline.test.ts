@@ -22,7 +22,7 @@ beforeEach(() => {
   fs.mkdirSync(path.join(vendorCliRoot, 'dist'), { recursive: true })
   fs.writeFileSync(
     path.join(vendorCliRoot, 'package.json'),
-    JSON.stringify({ name: '@velar-dev/cli', version: '0.0.0-test' }),
+    JSON.stringify({ name: '@usevelar/cli', version: '0.0.0-test' }),
   )
   fs.writeFileSync(path.join(vendorCliRoot, 'dist', 'index.js'), '// fake cli entry\n')
 

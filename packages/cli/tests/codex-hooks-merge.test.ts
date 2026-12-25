@@ -14,7 +14,7 @@ beforeEach(() => {
   vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-codex-cli-test-vendor-'))
   vendorCliRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-codex-cli-test-fake-cli-'))
   fs.mkdirSync(path.join(vendorCliRoot, 'dist'), { recursive: true })
-  fs.writeFileSync(path.join(vendorCliRoot, 'package.json'), JSON.stringify({ name: '@velar-dev/cli', version: '0.0.0-test' }))
+  fs.writeFileSync(path.join(vendorCliRoot, 'package.json'), JSON.stringify({ name: '@usevelar/cli', version: '0.0.0-test' }))
   fs.writeFileSync(path.join(vendorCliRoot, 'dist', 'index.js'), '// fake cli entry for codex-hooks-merge tests\n')
 })
 
@@ -29,7 +29,7 @@ function hooksPath() {
 }
 
 function init(dir: string = tmpDir) {
-  return runCodexInit(dir, { vendorBaseDir, vendorCliRoot })
+  return runCodexInit(dir, { vendorBaseDir, vendorCliRoot, codexVersion: '0.179.0' })
 }
 
 describe('runCodexInit — creating hooks.json', () => {
@@ -44,8 +44,11 @@ describe('runCodexInit — creating hooks.json', () => {
     expect(written.hooks.PreToolUse).toHaveLength(1)
     const handler = written.hooks.PreToolUse[0].hooks[0]
     expect(handler.command).toBe(result.hookCommand)
-    expect(handler.commandWindows).toBe(result.hookCommand)
-    expect(handler.command.endsWith('hook codex-pre-tool-use')).toBe(true)
+    // POSIX: launch guard that prints the JSON deny and exits 0 when Velar does not answer 0.
+    expect(handler.command).toMatch(/hook codex-pre-tool-use \|\| \{ c=\$\?; printf '%s\\n' '\{"hookSpecificOutput".*"permissionDecision":"deny".*\}'; echo ".*velar init.*" >&2; exit 0; \}$/)
+    // Windows: the plain call (which shell Codex uses there is not documented).
+    expect(handler.commandWindows.endsWith('hook codex-pre-tool-use')).toBe(true)
+    expect(handler.commandWindows).not.toContain('||')
   })
 
   it('writes a Codex-specific install receipt, separate from the Claude one', () => {

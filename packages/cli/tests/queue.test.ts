@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { appendToQueue, readQueue, removeFromQueue, QUEUE_MAX } from '../src/queue'
-import type { ActionEnvelope } from '@velar-dev/shared'
+import type { ActionEnvelope } from '@usevelar/shared'
 
 let tmpDir: string
 

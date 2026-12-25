@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { applySupportTableToReadme, renderSupportTableMarkdown } from '../src/docs/support-table'
-import { CAPABILITY_MANIFEST, isCurrentlySupported } from '@velar-dev/shared'
+import { CAPABILITY_MANIFEST, isCurrentlySupported } from '@usevelar/shared'
 
 const README_PATH = path.join(__dirname, '..', 'README.md')
 

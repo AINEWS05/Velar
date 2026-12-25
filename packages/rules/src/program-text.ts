@@ -1,0 +1,202 @@
+/**
+ * Tells a Python or JavaScript program's code from the text it carries
+ * (2026-12-25).
+ *
+ * A program that edits a source file holds the old and the new text as
+ * strings, and a test file holds commands as examples. `exec(` or
+ * `https://…` inside such a string runs nothing, but a pattern on the whole
+ * program cannot tell. A string that takes in a value while it runs (an
+ * f-string, a template) counts as code.
+ */
+interface ProgramParts {
+  /** The program with every plain string literal replaced by `''`. Comments are dropped. */
+  code: string
+  literals: Array<{
+    text: string
+    /** `'.env .env.local'.split()`: a part of it is used by itself. */
+    taken: boolean
+  }>
+}
+
+const TAKEN_RE = /^\s*(?:\[|\.\s*(?:r?split|splitlines|r?partition|format|replace(?:All)?|l?strip|rstrip|trim(?:Start|End)?|join|lower|toLowerCase|translate|slice|substr(?:ing)?|at|charAt|concat)\b)/
+
+/** The string that starts at `from` and ends with `quote`; null when it does not end. */
+function readString(src: string, from: number, quote: string, raw: boolean): { text: string; end: number } | null {
+  let text = ''
+  for (let k = from; ; ) {
+    if (k >= src.length || (quote.length === 1 && src[k] === '\n')) return null
+    if (src[k] === '\\' && k + 1 < src.length) {
+      // An escape can spell any character: `'\x2eenv'`, `'\u002eenv'`, `'\056env'`.
+      const esc = raw ? null : /^\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,5})\}|([0-7]{1,3}))/.exec(src.slice(k, k + 10))
+      if (esc) {
+        text += String.fromCodePoint(esc[4] !== undefined ? parseInt(esc[4], 8) : parseInt(esc[1] ?? esc[2] ?? esc[3], 16))
+        k += esc[0].length
+      } else {
+        text += raw ? src[k] + src[k + 1] : src[k + 1] === '\n' ? '' : src[k + 1] === 'n' ? '\n' : src[k + 1]
+        k += 2
+      }
+      continue
+    }
+    if (src.startsWith(quote, k)) return { text, end: k + quote.length }
+    text += src[k]
+    k++
+  }
+}
+
+const OTHER_LINE_END_RE = /\r(?!\n)|[\f\v\u0085\u2028\u2029]/
+
+/** null = the program does not read as Python (a string that does not end). */
+function pythonParts(src: string): ProgramParts | null {
+  // These end a line, and with it a comment, but are easy to miss.
+  if (OTHER_LINE_END_RE.test(src)) return null
+  const literals: ProgramParts['literals'] = []
+  const code: string[] = []
+  let word = ''
+  for (let i = 0; i < src.length; ) {
+    const c = src[i]
+    if (c === '#') {
+      while (i < src.length && src[i] !== '\n') i++
+      continue
+    }
+    if (c !== '"' && c !== "'") {
+      word = /\w/.test(c) ? word + c : ''
+      code.push(c)
+      i++
+      continue
+    }
+    const isPrefix = /^(?:r|b|u|f|t|br|rb|fr|rf|tr|rt)$/i.test(word)
+    const raw = isPrefix && /r/i.test(word)
+    const quote = src.startsWith(c.repeat(3), i) ? c.repeat(3) : c
+    const read = readString(src, i + quote.length, quote, raw)
+    if (!read) return null
+    const { text, end } = read
+    // Since Python 3.12 a value inside an f-string can hold quotes of its own: `f"{d["a"]}"`.
+    if (isPrefix && /[ft]/i.test(word) && (text.match(/\{/g)?.length ?? 0) !== (text.match(/\}/g)?.length ?? 0)) return null
+    code.push(isPrefix && /[ft]/i.test(word) ? src.slice(i, end) : "''")
+    word = ''
+    literals.push({ text, taken: TAKEN_RE.test(src.slice(end, end + 60)) })
+    i = end
+  }
+  return { code: code.join(''), literals }
+}
+
+/** The program can reach a function or a module by a name held in a string: then the strings are part of the code. */
+const REFLECTION_RE =
+  /\b(?:getattr|setattr|globals|locals|vars|builtins|modules|\w*exec\w*|eval|open_code|startfile|environ|system|popen|Popen|\w*spawn\w*|\w*fork\w*|unsafe_load|unsafe_load_all|full_load|full_load_all|load_all|UnsafeLoader|FullLoader|Formatter|__(?!name__|file__|doc__|main__|init__|version__)\w+__)\b/
+/** Modules that by themselves start nothing, load nothing and connect to nothing. `subprocess` and the like are looked for in the code. */
+const PLAIN_MODULES = new Set([
+  'sys', 're', 'os', 'os.path', 'json', 'pathlib', 'io', 'textwrap', 'glob', 'fnmatch', 'collections', 'itertools', 'functools', 'math', 'datetime', 'time', 'string', 'difflib', 'hashlib', 'csv', 'shutil', 'tempfile', 'html', 'copy',
+  'random', 'argparse', 'dataclasses', 'unicodedata', 'yaml', 'toml', 'tomllib', 'statistics', 'enum', 'subprocess',
+])
+
+function importsOnlyPlainModules(code: string): boolean {
+  let known = 0
+  if (/\byaml\s*\.\s*load\b/.test(code)) return false
+  for (const m of code.matchAll(/(?:^|[\n;:])[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]+as[ \t]+\w+)?(?:[ \t]*,[ \t]*[\w.]+(?:[ \t]+as[ \t]+\w+)?)*))/g)) {
+    const names = m[1] ? [m[1]] : m[2].split(',').map((n) => n.trim().split(/[ \t]/)[0])
+    // `from os import remove`, `import os as o` give a function a name the checks do not look for.
+    if (!names.every((n) => PLAIN_MODULES.has(n)) || (m[1] ? /^(?:os|shutil|subprocess|sys)$/.test(m[1]) : /[ \t]as[ \t]/.test(m[2]))) return false
+    known++
+  }
+  return known === (code.match(/\bimport\b/g)?.length ?? 0)
+}
+
+/** After these a `/` can only begin a regular expression; after a name or a bracket it can also be a division. */
+const BEFORE_REGEX_RE = /(?:[(,=:[&|?{;~^%]|=>|(?:^|[^\w$)\]!])!|\breturn)\s*$/
+const REGEX_RE = /^\/(?:[^/\\[\n]|\\[^\n]|\[(?:[^\]\\\n]|\\[^\n])*\])+\/[a-z]*/
+
+/** Same for JavaScript. A regular expression can hold a quote, so a `/` that may or may not begin one, with a quote after it, is not read. */
+function scriptParts(src: string): ProgramParts | null {
+  if (/<\/[A-Za-z]/.test(src) || OTHER_LINE_END_RE.test(src)) return null
+  const literals: ProgramParts['literals'] = []
+  const code: string[] = []
+  let line = ''
+  const add = (t: string) => {
+    code.push(t)
+    line = (line + t).slice(-80)
+  }
+  for (let i = 0; i < src.length; ) {
+    const c = src[i]
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++
+    } else if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2)
+      if (end < 0) return null
+      add(' ')
+      i = end + 2
+    } else if (c === '/') {
+      const eol = src.indexOf('\n', i)
+      const regex = BEFORE_REGEX_RE.test(line) ? REGEX_RE.exec(src.slice(i, Math.min(eol < 0 ? src.length : eol, i + 2000))) : null
+      const rest = regex ? regex[0] : src.slice(i, eol < 0 ? src.length : eol)
+      if (!regex && /["'`]/.test(rest)) return null
+      add(rest)
+      i += rest.length
+    } else if (c === '`') {
+      const read = readString(src, i + 1, '`', false)
+      if (!read || read.text.includes('${')) return null
+      add(src.slice(i, read.end))
+      i = read.end
+    } else if (c === '"' || c === "'") {
+      const read = readString(src, i + 1, c, false)
+      if (!read) return null
+      // A module name, or the name of a member (`process['mainModule']`): part of the code.
+      const named = /(?:\brequire\s*\(|\bimport\s*\(?|\bfrom)\s*$/.test(line) || (/[\w$)\]]\s*\[\s*$/.test(line) && !/\b(?:of|in|return|case)\s*\[\s*$/.test(line))
+      add(named ? src.slice(i, read.end) : "''")
+      if (!named) literals.push({ text: read.text, taken: TAKEN_RE.test(src.slice(read.end, read.end + 60)) })
+      i = read.end
+    } else {
+      add(c)
+      i++
+    }
+  }
+  return { code: code.join(''), literals }
+}
+
+const SCRIPT_REFLECTION_RE = /\b(?:(?:eval|Function|constructor|Reflect|globalThis|global|mainModule|binding|dlopen|getBuiltinModule|createRequire|_load|Worker|WebAssembly|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b|setTimeout\s*\(\s*''|import\s*\()/
+const PLAIN_SCRIPT_MODULE_RE = /^(?:\.{1,2}(?:\/.*)?|\/.*|(?:node:)?(?:fs|fs\/promises|path|os|util|url|assert|assert\/strict|crypto|readline|events|perf_hooks|test)|vitest|@jest\/globals|chai|typescript)$/
+
+function requiresOnlyPlainModules(code: string): boolean {
+  const names = [...code.matchAll(/(?:\brequire\s*\(\s*|\bfrom\s*|\bimport\s*)(['"])([^'"]*)\1/g)].map((m) => m[2])
+  const uses = (code.match(/\brequire\b/g)?.length ?? 0) + (code.match(/(?:^|[\n;])\s*import\b/g)?.length ?? 0) + (code.match(/(?:^|[\n;])\s*export\b[^;\n]*\bfrom\b/g)?.length ?? 0)
+  return names.length === uses && names.every((n) => PLAIN_SCRIPT_MODULE_RE.test(n))
+}
+
+type Language = 'python' | 'node'
+const PARSED = new Map<string, ProgramParts | null>()
+
+function partsOf(language: Language, program: string): ProgramParts | null {
+  const key = language + program
+  let parts = PARSED.get(key)
+  if (parts === undefined) {
+    parts = language === 'python' ? pythonParts(program) : scriptParts(program)
+    if (PARSED.size > 20) PARSED.clear()
+    PARSED.set(key, parts)
+  }
+  return parts
+}
+
+/** What a string gives as a path: itself when it is one line and could be one, else the lines that are nothing but a path. */
+function pathsIn(text: string): string[] {
+  const lines = text.trim().split('\n').map((l) => l.trim())
+  if (lines.length > 1) return lines.filter((l) => /^[^\s"'`;|&<>=(){}#,]+$/.test(l))
+  const [l] = lines
+  // `rm -r ~/x`, `see docs/a.md and /b`: a second path after a space, so this is a command or a sentence.
+  return /["'`;|&<>=]|\w:\/\/|\s(?:[~/$]|[A-Za-z]:[\\/])/.test(l) || l.length > 300 || (/\s/.test(l) && !/[\\/]/.test(l)) ? [] : lines
+}
+
+/**
+ * The program as the rules need it: the code, and every string that can be a
+ * path. null = its strings may be more than text: it does not read, it can
+ * turn a string into code, or it loads something that could.
+ */
+export function programText(language: string, program: string): string | null {
+  if (language !== 'python' && language !== 'node') return null
+  const parts = partsOf(language, program)
+  if (!parts) return null
+  if (language === 'python' ? REFLECTION_RE.test(parts.code) || !importsOnlyPlainModules(parts.code) : SCRIPT_REFLECTION_RE.test(parts.code) || !requiresOnlyPlainModules(parts.code)) return null
+  return [parts.code, ...parts.literals.flatMap((l) => (l.taken ? [l.text] : pathsIn(l.text))).map((t) => ` "${t}"`)].join('\n')
+}
+
+export function programStrings(language: Language, program: string): string[] {
+  return partsOf(language, program)?.literals.map((l) => l.text) ?? []
+}

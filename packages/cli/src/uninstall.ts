@@ -3,6 +3,7 @@ import path from 'node:path'
 import { removeVelarHooks } from './settings-merge'
 import { removeVelarCodexHooks } from './codex-hooks-merge'
 import { removeVelarStatusLine } from './statusline'
+import { runCursorUninstall, type CursorUninstallResult } from './cursor-hooks-merge'
 
 export interface UninstallResult {
   /** true if there was nothing to remove (idempotent no-op). */
@@ -20,6 +21,8 @@ export interface UninstallResult {
   removedEmptyClaudeDir: boolean
   /** true when .codex/ ended up completely empty afterward and was removed too (never removed if anything else is in it). */
   removedEmptyCodexDir: boolean
+  /** Project-scope Cursor hooks (.cursor/hooks.json) — see cursor-hooks-merge.ts. User-scope (~/.cursor) is only touched by `velar uninstall --target cursor --scope user`. */
+  cursor: CursorUninstallResult
   backupPaths: string[]
 }
 
@@ -50,14 +53,17 @@ function stripVelarFromSettingsFile(
   const { settings: cleaned, removed } = removeFn(parsed as Record<string, unknown>)
   if (!removed) return { removed: false, deletedFile: false }
 
-  // Clean up hooks.PreToolUse / hooks entirely if they're now empty, so we
-  // don't leave `{"hooks":{"PreToolUse":[]}}` litter behind.
+  // Clean up hooks.PreToolUse / PostToolUse / PostToolUseFailure / hooks
+  // entirely if they're now empty, so we don't leave
+  // `{"hooks":{"PreToolUse":[]}}` litter behind.
   let finalSettings = cleaned
   const hooks = finalSettings.hooks as Record<string, unknown> | undefined
   if (hooks) {
-    const preToolUse = hooks.PreToolUse
     const nextHooks = { ...hooks }
-    if (Array.isArray(preToolUse) && preToolUse.length === 0) delete nextHooks.PreToolUse
+    for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+      const list = hooks[ev]
+      if (Array.isArray(list) && list.length === 0) delete nextHooks[ev]
+    }
     if (Object.keys(nextHooks).length === 0) {
       const { hooks: _drop, ...rest } = finalSettings
       finalSettings = rest
@@ -93,7 +99,8 @@ function stripVelarFromSettingsFile(
  * Removes everything `velar init` added to a project: the Velar hook entry
  * from .claude/settings.local.json (and, if present, a stale entry left in
  * the legacy .claude/settings.json location), and the project-local
- * .velar/ directory (event log, install receipt, temp-allow state).
+ * .velar/ directory (event log, install receipt, and the
+ * temp-allow state an older version may have left).
  *
  * Deliberately does NOT touch ~/.velar/vendor/<version>/ — that's a
  * per-user cache shared across every project on this machine, not owned by
@@ -122,6 +129,10 @@ export function runUninstall(cwd: string): UninstallResult {
   // whether the other was ever added. If the hook pass already deleted the
   // file entirely, fs.existsSync below is false and this is a no-op.
   const statusLine = stripVelarFromSettingsFile(localSettingsPath, backupPaths, removeVelarStatusLine)
+  // Before .velar/ is deleted below: the Cursor receipt (and the pre-Velar
+  // hooks.json backup path it records) lives there.
+  const cursor = runCursorUninstall('project', { cwd })
+  if (cursor.refusedReason) throw new Error(cursor.refusedReason)
 
   let removedVelarDir = false
   if (fs.existsSync(velarDir)) {
@@ -152,7 +163,9 @@ export function runUninstall(cwd: string): UninstallResult {
     !statusLine.removed &&
     !removedVelarDir &&
     !removedEmptyClaudeDir &&
-    !removedEmptyCodexDir
+    !removedEmptyCodexDir &&
+    !cursor.removed &&
+    !cursor.removedCursorDir
 
   return {
     nothingToDo,
@@ -164,6 +177,7 @@ export function runUninstall(cwd: string): UninstallResult {
     removedVelarDir,
     removedEmptyClaudeDir,
     removedEmptyCodexDir,
+    cursor,
     backupPaths,
   }
 }
