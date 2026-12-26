@@ -1,0 +1,58 @@
+name: Add a command to stop / 止めてほしいコマンドを足す
+description: A command that Velar should stop, and does not stop yet. / まだ止まらない、止めてほしいコマンド
+title: "Add a command: "
+labels: ["missed"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One command is enough. You do not have to write the rule. **Please never run the command to check it.** To see what Velar says today (nothing is run): `npx @usevelar/cli explain "<command>"`
+        This page is public. Take out secrets, names, paths and addresses that others should not see. If the command hides what it does (encoded text, split names), use the [private form](https://github.com/AINEWS05/Velar/security/advisories/new).
+        1つのコマンドだけで十分です。ルールは書かなくてかまいません。**確かめるために、そのコマンドを実行しないでください。** 今の Velar の答えは、`npx @usevelar/cli explain "<コマンド>"` で見られます(何も実行しません)。
+        このページは誰でも読めます。秘密の値、名前、見せたくないパスやアドレスは消してください。何をするかを隠したコマンド(エンコードした文字、分けて書いた名前)は、[非公開のフォーム](https://github.com/AINEWS05/Velar/security/advisories/new)で送ってください。
+  - type: textarea
+    id: command
+    attributes:
+      label: The command / 止めてほしいコマンド
+      description: As text, with invented names. / 文字で。名前は作ったものに
+      placeholder: dropdb shop_production
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: harm
+    attributes:
+      label: What it does / 何が起きるか
+      description: What is deleted, sent or read, and can it be brought back? / 何が消える、送られる、読まれるのか。元に戻せるか
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official documentation / 公式の説明
+      description: A link, if you have one. / リンクがあれば
+      placeholder: https://
+    validations:
+      required: false
+  - type: textarea
+    id: ordinary
+    attributes:
+      label: Similar commands that must keep running / 似ているけれど、通してほしいコマンド
+      description: The ordinary use of the same tool, for example with a database on your own machine. / 同じ道具の普段の使い方。手元のデータベースに使う時など
+      render: shell
+    validations:
+      required: false
+  - type: input
+    id: credit
+    attributes:
+      label: Your name in the CHANGELOG / CHANGELOG に書く名前
+      description: Your GitHub name is used if this is empty. Write "no" if you do not want to be named. Please do not write an e-mail address. / 空なら GitHub の名前を使います。出したくない時は「なし」と書いてください。メールアドレスは書かないでください
+    validations:
+      required: false
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before sending / 送る前に
+      options:
+        - label: There are no real secrets in this report, and I did not run the command to check it. / 本物の秘密の値は入っていません。確かめるための実行もしていません。
+          required: true

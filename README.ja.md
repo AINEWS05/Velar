@@ -18,6 +18,8 @@
 
 Velar は、エージェントがコマンドを実行する前に、あなたのパソコンの中で中身を確かめるフックです。普段の作業は、質問せずに通します。コードを外へ送る、作業を失う、秘密の情報を読む。そういうコマンドは止めて、理由をエージェントに伝えます。
 
+何も聞かれない設定でも働きます。auto モードと、`--dangerously-skip-permissions` の時です。Claude Code 2.1.358 の Linux(WSL2)で測りました([動いたものと動かなかったもの](./docs/measured.ja.md#claude-code-が何も聞かない時))。サンドボックスではありません。コマンドの文字を読むだけで、実行した後にプログラムが何をするかは見えません。
+
 ```bash
 npx @usevelar/cli init   # プロジェクトの中で
 ```
@@ -79,6 +81,6 @@ Copilot CLI と Grok Build は、`init` が Claude Code の設定に書いたフ
 - [止めるもの](./docs/what-it-stops.ja.md)、[測ったこと](./docs/measured.ja.md)、[送るデータ](./docs/data.ja.md)、[できないこと](./docs/limits.ja.md)、[`@velar-dev` からの移り方](./docs/moving.ja.md)
 - [例](./examples): 偽のバックアップのページ、チームのリポジトリ、CI での確認
 - [試験の一覧の JSON](./conformance): ほかの道具でも使えます
-- [間違った判定を知らせる](https://github.com/AINEWS05/Velar/issues/new/choose)、[セキュリティの問題を知らせる](./SECURITY.md)、[コードを直す](./CONTRIBUTING.md)
+- [間違った判定を知らせる](https://github.com/AINEWS05/Velar/issues/new/choose)、[セキュリティの問題を知らせる](./SECURITY.md)、[1行で貢献する](./CONTRIBUTING.md#1行で貢献する)
 
 MIT ライセンス。[LICENSE](./LICENSE) を見てください。

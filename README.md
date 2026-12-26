@@ -18,6 +18,8 @@
 
 Velar is a hook that looks at each command of your coding agent, on your machine, before it runs. Ordinary work goes through without a question. A command that would send your code away, lose your work or read your secrets is stopped, and the agent is told why.
 
+It also works when nothing is asked: in auto mode and with `--dangerously-skip-permissions`. Measured with Claude Code 2.1.358 on Linux (WSL2): [what ran and what did not](./docs/measured.md#when-claude-code-asks-nothing). Velar is not a sandbox: it reads the text of a command, not what the program does afterwards.
+
 ```bash
 npx @usevelar/cli init   # in your project
 ```
@@ -79,6 +81,6 @@ Copilot CLI and Grok Build also read the hook that `init` puts into Claude Code'
 - [What it stops](./docs/what-it-stops.md), [what was measured](./docs/measured.md), [what is sent](./docs/data.md), [limits](./docs/limits.md), [moving from `@velar-dev`](./docs/moving.md)
 - [Examples](./examples): a fake backup page, a team's repository, a check in CI
 - [Test lists as JSON](./conformance), to try with any tool
-- [Report a wrong verdict](https://github.com/AINEWS05/Velar/issues/new/choose), [report a security problem](./SECURITY.md), [contribute](./CONTRIBUTING.md)
+- [Report a wrong verdict](https://github.com/AINEWS05/Velar/issues/new/choose), [report a security problem](./SECURITY.md), [contribute, with one line](./CONTRIBUTING.md#contribute-with-one-line)
 
 MIT. See [LICENSE](./LICENSE).

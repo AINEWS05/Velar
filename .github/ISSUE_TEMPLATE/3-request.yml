@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        This page is public. Take out secrets, names, paths and addresses that others should not see. For a command that was judged wrong, please use one of the other two forms.
-        このページは誰でも読めます。秘密の値、名前、見せたくないパスやアドレスは消してください。判定が間違っていたコマンドは、ほかの2つのフォームで知らせてください。
+        This page is public. Take out secrets, names, paths and addresses that others should not see. For a command that was judged wrong, or that should be stopped, please use one of the other forms.
+        このページは誰でも読めます。秘密の値、名前、見せたくないパスやアドレスは消してください。判定が間違っていたコマンドや、止めてほしいコマンドは、ほかのフォームで知らせてください。
   - type: textarea
     id: situation
     attributes:

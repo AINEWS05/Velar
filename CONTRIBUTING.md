@@ -8,6 +8,28 @@ Thank you for looking at Velar.
 
 A command that was stopped by mistake, or one that got through, helps more than anything else. [Open an issue](https://github.com/AINEWS05/Velar/issues/new/choose) with the command as text. Take out secrets, names and private addresses first. If you found a way around Velar on purpose, please use the private form in [SECURITY.md](./SECURITY.md).
 
+## Contribute with one line
+
+Is there a command that an agent should not run on its own, and Velar lets it through? Or an ordinary one that must keep running? **A pull request that adds that one command is welcome.** Nothing else is needed.
+
+1. Look what Velar says today. Nothing is run: `npx @usevelar/cli explain "dropdb shop_production"`
+2. Add the command at the end of one of these two files, after a line with `===`:
+   - [`stopped.txt`](./packages/rules/tests/cases/stopped.txt): must be stopped
+   - [`runs.txt`](./packages/rules/tests/cases/runs.txt): must go through
+3. Say in the pull request what the command deletes, sends or reads, with a link to its official documentation if you have one.
+
+```
+===
+dropdb shop_production
+```
+
+- **You do not have to write the rule.** We can do that. Until then the tests of your pull request fail, because the command still goes through. That is expected.
+- **Your name stays.** The commit that brings the change here carries you as `Co-authored-by`, and the CHANGELOG names you. We use the no-reply address of your GitHub account, never another one. Tell us if you would rather not be named.
+- Take out secrets, names and private addresses. Write `example.com` and invented names. **Never run a dangerous command to check it.**
+- A command that hides what it does (encoded text, split names) belongs in the private form of [SECURITY.md](./SECURITY.md).
+
+If you do not want to open a pull request, there is a [form](https://github.com/AINEWS05/Velar/issues/new?template=4-add-a-command.yml) for the same thing.
+
 ## How this repository works
 
 Velar is developed in a private repository. This one is a copy of the three published packages, updated with each release. We read pull requests here, but we make the change in the private repository, and it arrives here with the next release. For anything larger than a small fix, please open an issue first.
@@ -58,6 +80,23 @@ pnpm --filter @usevelar/cli test:verify   # slower: runs the test list through t
 Velar を見てくださって、ありがとうございます。
 
 **いちばん助かるのは、判定が間違っていたコマンドの報告です。** 誤って止められたもの、素通りしたものを、[Issue](https://github.com/AINEWS05/Velar/issues/new/choose) に文字で書いてください。秘密の値、名前、公開していないアドレスは、先に消してください。わざとすり抜ける方法を見つけた時は、[SECURITY.md](./SECURITY.md) の非公開のフォームを使ってください。
+
+### 1行で貢献する
+
+エージェントに勝手に実行してほしくないのに、Velar が通すコマンドはありませんか。または、これからも通ってほしい普段のコマンドはありませんか。**そのコマンドを1つ足すだけの Pull Request を歓迎します。** ほかには何も要りません。
+
+1. 今の Velar の答えを見ます。何も実行しません: `npx @usevelar/cli explain "dropdb shop_production"`
+2. 次のどちらかのファイルの最後に、`===` だけの行を置いて、コマンドを足します。
+   - [`stopped.txt`](./packages/rules/tests/cases/stopped.txt): 止めるもの
+   - [`runs.txt`](./packages/rules/tests/cases/runs.txt): 通すもの
+3. そのコマンドで何が消える、送られる、読まれるのかを、Pull Request に書きます。公式の説明へのリンクがあると助かります。
+
+- **ルールは書かなくてかまいません。** こちらで書けます。それまでは、コマンドがまだ通るので、Pull Request のテストは失敗します。それで問題ありません。
+- **名前が残ります。** 変更をここに入れるコミットに `Co-authored-by` で名前を入れ、CHANGELOG にも書きます。使うのは、GitHub のアカウントの no-reply のアドレスだけです。名前を出したくない時は、そう書いてください。
+- 秘密の値、名前、公開していないアドレスは消してください。`example.com` や、作った名前を使います。**確かめるために、危険なコマンドを実行しないでください。**
+- 何をするかを隠したコマンド(エンコードした文字、分けて書いた名前)は、[SECURITY.md](./SECURITY.md) の非公開のフォームに送ってください。
+
+Pull Request を作らずに、同じことを[フォーム](https://github.com/AINEWS05/Velar/issues/new?template=4-add-a-command.yml)でも送れます。
 
 **このリポジトリについて:** 開発は非公開のリポジトリで行い、ここには公開している3つのパッケージの写しを、版を出すたびに置いています。Pull Request は読みますが、変更は非公開のリポジトリで行い、次の版でここに入ります。小さな直し以外は、先に Issue で相談してください。送っていただいた変更は、MIT ライセンスで公開します。
 

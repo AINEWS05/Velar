@@ -2,6 +2,11 @@
 This repository is a copy. We read pull requests here, make the change in the
 private repository, and it arrives here with the next release (CONTRIBUTING.md).
 このリポジトリは写しです。変更は非公開のリポジトリで行い、次の版でここに入ります。
+
+Adding one command to stopped.txt or runs.txt? Then the command and what it does
+are enough. The tests may fail until we write the rule.
+stopped.txt か runs.txt に1つ足すだけなら、コマンドと、何が起きるかだけで十分です。
+こちらでルールを書くまで、テストは失敗することがあります。
 -->
 
 ## What changes, and why / 何を、なぜ変えるか
