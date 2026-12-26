@@ -1,6 +1,6 @@
 {
   "name": "@usevelar/cli",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code; Codex CLI (preview); Grok Build, formerly Cursor (planned).",
   "license": "MIT",
   "author": "Velar",

@@ -208,7 +208,7 @@ jobs:
     name: Check what the registry now serves
     needs: [check, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # longer than the 10 minutes the step waits
     permissions: {}
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -217,12 +217,15 @@ jobs:
       - name: Version, dist-tag and README on the registry
         run: |
           set -euo pipefail
+          # npm can take minutes to show a version it has accepted: 10 minutes for the three together.
+          end=$((SECONDS + 600))
           for p in shared rules cli; do
-            for i in 1 2 3 4 5 6; do
-              doc="$(curl -fsS "https://registry.npmjs.org/@usevelar%2F$p" || true)"
+            while :; do
+              doc="$(curl -fsS --max-time 20 "https://registry.npmjs.org/@usevelar%2F$p" || true)"
               ok="$(printf '%s' "$doc" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const j=JSON.parse(s);const v=process.env.VERSION;const dt=j['dist-tags']||{};const okTag=dt[process.env.DIST_TAG]===v;const okReadme=process.env.DIST_TAG!=='latest'||(typeof j.readme==='string'&&j.readme.length>100);console.log(okTag&&okReadme&&!!(j.versions&&j.versions[v])?'yes':'no')}catch(e){console.log('no')}})")"
               if [ "$ok" = yes ]; then echo "@usevelar/$p@$VERSION: served, dist-tag $DIST_TAG, README present"; break; fi
-              if [ "$i" = 6 ]; then echo "::error::@usevelar/$p@$VERSION is not served correctly yet (dist-tag or README). Check by hand: docs/RELEASING.md"; exit 1; fi
+              if [ "$SECONDS" -ge "$end" ]; then echo "::error::@usevelar/$p@$VERSION is not served correctly after 10 minutes (version, dist-tag or README). Check by hand: docs/RELEASING.md"; exit 1; fi
+              echo "@usevelar/$p@$VERSION: not served yet, trying again in 20 seconds"
               sleep 20
             done
           done

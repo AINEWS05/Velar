@@ -52,7 +52,7 @@ export async function testCommand(cwd: string = process.cwd(), options: TestComm
       'test_pass',
       { tenantId: config?.orgId, projectName: path.basename(cwd) },
       config && !options.offline
-        ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token }, fetchImpl: options.fetchImpl }
+        ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId }, fetchImpl: options.fetchImpl }
         : {},
     )
   }

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { evaluate } from '@usevelar/rules'
 import type { Decision } from '@usevelar/shared'
 import { classifyCodexPayload } from '../adapters/codex-classify'
+import { startJudging } from '../judged-log'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { reportEvent, REPORT_BUDGET_MS, type FetchFn } from '../reporter'
@@ -51,7 +52,9 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   // Unreadable input (hook-input.ts) is denied, never judged, and logged without any detail of it.
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
   const inputProblem = parsed.ok ? checkToolPayload('codex', parsed.payload) : parsed.problem
-  const classified = classifyCodexPayload(parsed.ok ? parsed.payload : {})
+  const payload = parsed.ok ? parsed.payload : {}
+  const judged = startJudging('codex', payload)
+  const classified = classifyCodexPayload(payload)
   const operation: NormalizedOperation = inputProblem ? { operationType: 'unclassified' } : classified.operation
   /** What the log records: for a multi-file patch, the file whose verdict was used. */
   let loggedOperation: NormalizedOperation = operation
@@ -63,7 +66,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   const isSelfTest = process.env.VELAR_HOOK_SELF_TEST === '1'
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } : null
+  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   async function finalize(params: { decision: Decision; ruleId: string; riskLevel: 'allow' | 'warn' | 'critical' }): Promise<void> {
     if (isSelfTest) return
@@ -103,6 +106,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   }
 
   if (inputProblem) {
+    judged('critical')
     const reason = hookInputUnreadableMessage()
     warn(`✖ ${reason} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})\n`)
     await finalize({ decision: 'blocked', ruleId: HOOK_INPUT_UNREADABLE_RULE_ID, riskLevel: 'critical' })
@@ -124,6 +128,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   }
   loggedOperation = decided.op
   const { ruleId, riskLevel } = decided
+  judged(riskLevel)
 
   if (riskLevel === 'allow') {
     await finalize({ decision: 'allowed', ruleId, riskLevel })

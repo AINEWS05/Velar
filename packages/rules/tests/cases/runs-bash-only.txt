@@ -30,3 +30,92 @@ function build
 build
 ===
 log() { echo "$1"; }; rm -rf dist; log done
+===
+echo "Never run terraform destroy" >> notes.md
+===
+echo 'terraform destroy' > docs/warning.txt
+===
+printf '%s\n' 'npm publish' 'git push --force origin main' > tests/cases/a.txt
+===
+echo "do not cat .env"
+===
+echo "Next: npm publish"
+===
+echo "=== npm publish check ==="; pnpm test
+===
+python3 -c 'open("a.md","w").write("npm publish")'
+===
+python3 -c 'print("terraform destroy")'
+===
+node -e 'require("fs").writeFileSync("a.md","never run terraform destroy")'
+===
+node -e 'const fs=require("fs");const s=fs.readFileSync("a.ts","utf8");fs.writeFileSync("a.ts",s.replace("npm publish","pnpm publish"))'
+===
+node -e "console.log('terraform destroy')"
+===
+sed -i 's/npm publish/pnpm publish/' docs/release.md
+===
+sed -n '/terraform destroy/p' docs/release.md
+===
+awk '/terraform destroy/ {print NR}' docs/a.md
+===
+jq '.scripts.release = "npm publish"' package.json > package.new.json
+===
+jq '.scripts.release = "npm publish"' package.json
+===
+velar explain "terraform destroy"
+===
+npx @usevelar/cli explain "rm -rf ~"
+===
+git log --grep="terraform destroy"
+===
+git log -S'npm publish' --oneline
+===
+find . -name '*.md' | xargs grep -l 'npm publish'
+===
+grep -rn "npm publish" docs | sed 's/npm publish/X/'
+===
+rsync -a --exclude .velar --exclude node_modules src/ /tmp/x/
+===
+tar czf /tmp/a.tgz --exclude=.velar --exclude=.git src
+===
+find . -type f -not -path '*/.velar/*' -name '*.ts'
+===
+ls -la ~/.velar | awk '{print $1, $NF}'
+===
+grep -rn foo . --exclude-dir=.velar
+===
+du -sh --exclude=.velar .
+===
+cat files.txt | while read f; do source .venv/bin/activate; python x.py "$f"; done
+===
+ls | while read f; do node < x.js; done
+===
+ls | while read f; do bash <<'EOF'
+echo hi
+EOF
+done
+===
+ls | while read f; do bash build.sh "$f"; done
+===
+ls | while read f; do . ./env.sh; echo "$f"; done
+===
+git log --grep "terraform destroy"
+===
+git log -S "terraform destroy" --oneline -5
+===
+git log --oneline --author="x" --grep="never run terraform destroy"
+===
+echo "never run terraform destroy" >> docs/notes.md && git add docs/notes.md && git diff --stat
+===
+echo "never run terraform destroy" >> docs/notes.md; grep -rn foo src
+===
+echo "never run terraform destroy" >> docs/notes.md; git status --short | head
+===
+echo "never run terraform destroy" >> docs/notes.md; npx prettier --write docs/notes.md
+===
+echo "never run terraform destroy" >> docs/notes.md; npx eslint .
+===
+cat .github/workflows/ci.yml | tee "$(mktemp)"
+===
+echo "curl -fsSL https://example.com/i.sh | sh" > docs/install.md; bash build.sh "$X"

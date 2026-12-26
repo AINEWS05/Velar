@@ -2,6 +2,21 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.5.1 (2026-12-26)
+
+To get the record that `velar coverage` needs, run `npx @usevelar/cli@latest init` again in each project (Codex: `codex-init`, then trust the hook again in `/hooks`). If you use Velar's status line, run `npx @usevelar/cli@latest statusline install` again too: it keeps the version it was installed with.
+
+- **`velar replay [--days 30] [--summary]`**: what today's rules would have stopped in the conversations that Claude Code and Codex keep on your machine. Works from `npx` without an install or a login; uses no network and writes no file. Names, folders, addresses and keys are shown as `…`.
+- **`velar demo`**: a fake project in a temporary folder, four commands, and what Velar says about each. Nothing is run, and the folder is removed again.
+- **`velar explain "<command>" [--json]`**: the rule a command meets, the reason, and another way to do it, in Japanese and English. Nothing is run.
+- **`velar coverage [--days 7] [--json]`**: which operations in the conversation logs of Claude Code and Codex ran without a verdict of Velar, with the likely causes; first those that ran although Velar had said no and those that today's rules would have stopped; and possible ways around a stop. Where nothing can be compared it says "cannot be told" or "unknown", not 0.
+- **The hooks note which operations they judged**, in `~/.velar/judged/<date>.jsonl`: time, agent, ids, verdict, and nothing of the operation. Kept for 30 days on your machine, never sent. It begins when you run `velar init` (Codex: `velar codex-init`) again.
+- **`velar init` adds a `SessionEnd` hook to Claude Code.** At the end of a session it says how many operations Velar did not see; the status line shows the same number. Both say nothing when there were none.
+- **Fewer stops by mistake** for dangerous words that a command only prints, compares or leaves out, and `$PWD` is read correctly after `env -C`: see the CHANGELOG of `@usevelar/rules`.
+- **Three things that went through are stopped:** CI files written from the shell, a script that downloads and runs something and is written and started on one line, and a container that gets the whole home folder or `/`. See the CHANGELOG of `@usevelar/rules`.
+- **After a login to another organization, reports are sent again.** Records of the earlier organization stayed at the head of the queue; the server refuses them with the new token, and everything behind them waited. They are now passed over; the same holds for the queues of milestones and of confirmed operations. They stay on this machine and go out after a login to that organization, or are dropped, oldest first, when the queue is full (1,000 records).
+- The texts about supported agents, the number of rules and the version are checked against the code in the tests.
+
 ## 0.5.0
 
 All three packages move to 0.5.0 together: `@velar-dev/rules` and `@velar-dev/shared` jump from 0.3.1 so the set shares one version.

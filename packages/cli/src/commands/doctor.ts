@@ -20,7 +20,7 @@ export async function doctorCommand(cwd: string = process.cwd()): Promise<number
       path.join(cwd, '.velar'),
       'doctor_pass',
       { tenantId: config?.orgId, projectName: path.basename(cwd) },
-      config ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } } : {},
+      config ? { reporterConfig: { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } } : {},
     )
   }
 

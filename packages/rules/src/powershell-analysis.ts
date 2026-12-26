@@ -1,4 +1,4 @@
-import type { ShellAnalysis, ShellCommand, DynamicFinding, InlineCode, AnalyzeOptions, NameCondition, WordOrigin } from './shell-analysis'
+import type { FileWrite, ShellAnalysis, ShellCommand, DynamicFinding, InlineCode, AnalyzeOptions, NameCondition, WordOrigin } from './shell-analysis'
 import { analyzeShellCommandWith, commandBasename, inlinePrograms, insideProject, joinDir, outputOriginOf, readsProgram, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR, WHOLE_WORD_ORIGINS } from './shell-analysis'
 import { dataWords, listingOf } from './listing'
 
@@ -765,7 +765,18 @@ interface Interp {
   commands: ShellCommand[]
   inlineCode: InlineCode[]
   redirectWrites: string[]
+  /** The same, each with the folder the line was in. */
+  fileWrites: FileWrite[]
   normalized: string[]
+}
+
+function recordWrites(toks: Tok[], ctx: Ctx, out: Interp): void {
+  for (const t of toks) {
+    if (t.kind !== 'redirect' || !t.value) continue
+    const to = normalizePsPath(t.value)
+    out.redirectWrites.push(to)
+    out.fileWrites.push({ path: to, dir: ctx.dir })
+  }
 }
 
 function decodeEncodedCommand(b64: string | null, ctx: Ctx): string | null {
@@ -929,7 +940,7 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
       if (programs.length > 0) {
         const tokens = args.filter((t) => t.kind !== 'redirect')
         if (programs.some(({ at }) => tokens[at]?.value === null)) ctx.dynamic.push({ kind: 'interpreter-string-dynamic' })
-        out.inlineCode.push({ interpreter: fam, code: programs.map(({ at, from }) => raw[at].slice(from)).join('\n') })
+        out.inlineCode.push({ interpreter: fam, code: programs.map(({ at, from }) => raw[at].slice(from)).join('\n'), by: out.commands[out.commands.length - 1] })
       } else if (pipelineIndex > 0 && readsProgram(name, raw)) ctx.dynamic.push({ kind: 'pipe-to-interpreter' })
     }
     return
@@ -993,7 +1004,9 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
       // A call to the API of GitHub or GitLab: what it asks for matters (a repository made public).
       const api = urls.some((u) => /\bapi\.github\.com\/|\/api\/(?:v[34]|graphql)\b/i.test(u))
       const asked = api ? [...values('method').flatMap((v) => (v ? ['-X', v] : [])), ...values('body').flatMap((v) => (v && !v.startsWith('@') ? ['-d', v] : []))] : []
-      const shown = [...(uploads ? [...urls.flatMap((f) => ['-T', normalizePsPath(f)]), ...destination] : urls), ...asked, ...[...infile, ...inBody].flatMap((f) => ['-T', f])]
+      // `-OutFile x`, `Start-BitsTransfer … -Destination x`: the file it writes.
+      const saved = [...values('outfile').filter((v): v is string => v !== null), ...(uploads ? [] : destination)].map(normalizePsPath)
+      const shown = [...(uploads ? [...urls.flatMap((f) => ['-T', normalizePsPath(f)]), ...destination] : urls), ...asked, ...[...infile, ...inBody].flatMap((f) => ['-T', f]), ...saved.flatMap((f) => ['-o', f])]
       const unknown = unknownArgs(args, /^(?:o$|outf|dest|time|e|w)/i)
       // `"http://localhost:3000/$(…)"`: the host is on the line even though the path is not.
       const partial = args.filter((t) => t.kind === 'word' && t.value === null).map((t) => /^["']?(https?:\/\/[^$"'`(]+)/i.exec(t.raw)?.[1]).filter((u): u is string => u !== undefined)
@@ -1182,9 +1195,9 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
       continue
     }
     if (/^\[/.test(raw)) {
-      interpretDotnet(raw, idx, ctx, out)
-      const t = tokenize(raw, ctx)
-      void t
+      // `[IO.File]::ReadAllText('a') > b`: what is read, and what is written.
+      interpretDotnet(raw.replace(/\)\s*\d?>{1,2}[^)]*$/, ')'), idx, ctx, out)
+      recordWrites(tokenize(raw, ctx), ctx, out)
       prev = []
       continue
     }
@@ -1193,11 +1206,14 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
     let head = toks[0]
     let args = toks.slice(1)
     let nameWord: string | null = null
+    // `'text' > file`, `(…) > file`: an expression writes too.
+    if (head.kind !== 'call' && !(head.kind === 'word' && head.value !== null && !/^[\d.$]/.test(head.raw) && !SQ.has(head.raw[0]) && !DQ.has(head.raw[0]))) recordWrites(args, ctx, out)
     if (head.kind === 'call') {
       const target = toks[1]
       args = toks.slice(2)
       if (!target) continue
       if (target.kind === 'block') {
+        recordWrites(args, ctx, out)
         prev = []
         continue
       }
@@ -1262,7 +1278,7 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
     else prev = []
     // Redirect targets (kept in the normalized text too, so `>> .gitignore` stays visible to text rules).
     const reds = args.filter((t) => t.kind === 'redirect')
-    for (const t of reds) if (t.value) out.redirectWrites.push(normalizePsPath(t.value))
+    recordWrites(reds, ctx, out)
     if (reds.length > 0 && out.normalized.length > 0) {
       const last = out.normalized.length - 1
       const shown = ' ' + reds.map((t) => t.raw).join(' ')
@@ -1292,7 +1308,7 @@ export function analyzePowerShellCommand(command: string, opts: AnalyzeOptions =
 }
 
 function analyzePs(command: string, depth: number, vars: Vars, opts: AnalyzeOptions, dir?: string | null): PowerShellAnalysis {
-  const empty: Interp = { commands: [], inlineCode: [], redirectWrites: [], normalized: [], withoutData: new Map(), data: [] }
+  const empty: Interp = { commands: [], inlineCode: [], redirectWrites: [], fileWrites: [], normalized: [], withoutData: new Map(), data: [] }
   if (command.length > MAX_LEN || depth > MAX_DEPTH) {
     return { commands: [], normalized: command, dynamic: [{ kind: 'unparseable' }], inlineCode: [], redirectWrites: [], parseError: false }
   }
@@ -1322,6 +1338,7 @@ function analyzePs(command: string, depth: number, vars: Vars, opts: AnalyzeOpti
     ctx.dynamic.push(...inner.dynamic)
     out.inlineCode.push(...inner.inlineCode)
     out.redirectWrites.push(...inner.redirectWrites)
+    out.fileWrites.push(...(inner.fileWrites ?? []))
     addText(inner)
     if (inner.parseError) ctx.parseError = true
   }
@@ -1331,11 +1348,13 @@ function analyzePs(command: string, depth: number, vars: Vars, opts: AnalyzeOpti
     ctx.dynamic.push(...inner.dynamic)
     out.inlineCode.push(...inner.inlineCode)
     out.redirectWrites.push(...inner.redirectWrites)
+    out.fileWrites.push(...(inner.fileWrites ?? []))
     addText(inner)
   }
   if (ctx.parseError) ctx.dynamic.push({ kind: 'unparseable' })
   const normalized = [out.normalized.join(' ; '), ...extra].filter(Boolean).join(' ; ')
   const result: PowerShellAnalysis = { commands: out.commands, normalized, dynamic: ctx.dynamic, inlineCode: out.inlineCode, redirectWrites: out.redirectWrites, parseError: ctx.parseError }
+  if (out.fileWrites.length > 0) result.fileWrites = out.fileWrites
   if (out.data.length > 0) result.data = out.data
   if (hasData) result.withoutData = [out.normalized.map((t, k) => out.withoutData.get(k) ?? t).join(' ; '), ...extraWithoutData].filter(Boolean).join(' ; ')
   return result

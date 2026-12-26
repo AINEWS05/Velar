@@ -3,6 +3,7 @@ import { resolveStatuslineText, installStatusLine } from '../statusline'
 
 interface StatuslineStdinPayload {
   cwd?: string
+  transcript_path?: string
   workspace?: { project_dir?: string; current_dir?: string }
 }
 
@@ -29,7 +30,7 @@ function readStdinPayload(): StatuslineStdinPayload | null {
 /** `velar statusline` — prints the live "🛡 Velar monitoring" segment for Claude Code's statusLine setting. Never fails: an unreadable/missing stdin payload just falls back to process.cwd(). */
 export function statuslineRenderCommand(fallbackCwd: string = process.cwd(), payload: StatuslineStdinPayload | null = readStdinPayload()): number {
   const cwd = payload?.workspace?.project_dir ?? payload?.cwd ?? fallbackCwd
-  const text = resolveStatuslineText(cwd)
+  const text = resolveStatuslineText(cwd, payload?.transcript_path)
   if (text) console.log(text)
   return 0
 }

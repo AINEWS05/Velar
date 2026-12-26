@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { evaluate } from '../src/index'
+import { fastestMs } from './speed'
 
 /**
  * A folder added to PATH that holds a program named like a system command
@@ -195,8 +196,6 @@ it('a very long line is judged in time', () => {
     "perl -e '" + '\n'.repeat(40000) + "'",
     "perl -e '" + '; '.repeat(20000) + "'",
   ]) {
-    const start = performance.now()
-    judge(command)
-    expect(performance.now() - start, command.slice(0, 40)).toBeLessThan(2000)
+    expect(fastestMs(2000, (mark) => judge(mark + command)), command.slice(0, 40)).toBeLessThan(2000)
   }
 })

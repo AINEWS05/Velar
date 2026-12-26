@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { NormalizedOperation } from '@usevelar/shared'
 import { gitInvocation, positionals } from './coverage-rules'
-import { REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
+import { dirOfWord, REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
 
 /**
  * `git reset --hard` and `git branch -D` destroy work only when there is
@@ -133,7 +133,10 @@ function placeOf(c: ShellCommand, op: NormalizedOperation): Place | null {
   for (let i = 1; i < c.argv.length; i++) {
     const w = c.argv[i]
     if (w === '-C') {
-      const next = resolveFolder(c.argv[++i] ?? '', dir)
+      const to = c.argv[++i] ?? ''
+      // `$PWD` is the shell's folder, whatever `env -C` and an earlier `-C` say.
+      const from: string | null = /^\$PWD(?:[\\/]|$)/.test(to) ? folderOf({ dir: dirOfWord(c, to) }, op.cwd) : dir
+      const next: string | null = from === null ? null : resolveFolder(to, from)
       if (next === null) return null
       dir = next
     } else if (w === '-c') {

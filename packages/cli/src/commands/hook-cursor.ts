@@ -169,7 +169,7 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   if (!isSelfTest) recordCursorShape(velarDir, event ?? String(eventArg ?? ''), payload, now(), { ...stdinMeta, parsed })
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } : null
+  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   const language = () => chooseLanguage({ env }).language
 

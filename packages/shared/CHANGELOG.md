@@ -2,6 +2,10 @@
 
 All notable changes to `@usevelar/shared` (published as `@velar-dev/shared` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.5.1 (2026-12-26)
+
+Version aligned with `@usevelar/cli` 0.5.1. No change in behaviour.
+
 ## 0.5.0
 
 Version aligned with `@usevelar/cli` 0.5.0 (jumps from 0.3.1).

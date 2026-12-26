@@ -3,63 +3,98 @@ import { evaluate } from '../src/index'
 import type { NormalizedOperation } from '@usevelar/shared'
 
 /**
- * Latency budget (re-set 2026-12-21, measured on the rules of #22).
+ * How much work a judgement is (2026-12-26).
  *
- * What we measure: 1000 judgements, after one untimed warm-up pass (JIT,
- * first-use regex compilation). 15 timed passes; the test uses the FASTEST
- * one. Machine noise only ever adds time, so the fastest pass is the closest
- * to the real cost. A real slowdown in the rules makes every pass slower,
- * the fastest one included, so it still fails.
+ * Until 0.5.1 this was a time: 1000 judgements in 15ms. That measures the
+ * machine as much as the rules. A slow CI runner took 16.8ms and failed, with
+ * the same commit passing on another one; and here, next to 12 busy processes,
+ * the same code went from 5.7 to 13.9ms.
  *
- * Measured (ms per 1000 judgements, fastest / median / slowest of 15 passes):
- *   local WSL2, 12 cores, alone:           4.1-6.3 / 4.6-7.2 / 6.5-10.9
- *   local, whole `pnpm -r test` at once:   5.3-5.5 / 6.0-6.4 / 9.9-13.6
- *   GitHub ubuntu-latest CI (`unit`, 2 runs, both loads):
- *                                          4.1-4.9 / 4.9-8.9 / 21.3-46.2
- * The old check (median of 5 passes < 50ms) failed once in CI at 240ms:
- * the cli tests spawn many node processes in parallel with these, and on
- * a 4-vCPU runner whole passes stall. That was noise, not the rules.
+ * Now it is a ratio: the time of the judgements divided by the time of a fixed
+ * piece of work (REFERENCE), which does what the rules do all day — regular
+ * expressions, cutting text into words, small maps — and never changes. The two
+ * take turns, in slices of about a millisecond, so both meet the same machine.
+ * A slow or busy machine makes both slower and leaves the ratio where it was;
+ * slower rules raise it on every machine.
  *
- * 2026-12-25: with 71 rules it had grown to 8.3 locally, and to 15.2-16.5 on
- * a slow CI runner, where the test failed. The rules were made faster (6.3-6.9
- * locally, fastest of 45 passes) and the budget stayed. Next to the other test
- * files the same passes took up to 1.6x as long, so this file runs before
- * them: see vitest.config.ts.
+ * Of each, the fastest slice counts: other programs only ever add time. If a
+ * measurement misses its budget it is repeated (3 tries in all). Slower rules
+ * miss it every time.
  *
- * Budget: fastest pass < 15ms, the same locally and in CI. If a measurement misses, it is retried (3 tries in all);
- * only three misses in a row fail. A 5x slowdown (about 23ms, measured with
- * 5000 judgements) fails on every try. A 25ms budget would not catch it.
+ * Measured on 2026-12-26 (WSL2, 12 cores, Node.js 24.24.0), simple / everyday /
+ * with a rule:
+ *   alone                              1.05-1.11 / 2.08-2.27 / 1.46-1.56
+ *   next to 14 busy processes          1.04-1.07 / 1.94-2.19
+ *   on one core shared with 2 others   1.06-1.12 / 2.15-2.22
+ *   next to a build that fills the     1.18-1.33 / 2.49-3.06 / 1.78-2.61
+ *   memory, all times 1.7 times as long
+ * The ratio is not free of the machine, but it moves far less than the time.
+ * The budgets are about 2.1 times the ratio alone. The 15ms were 2.3 times the
+ * usual time, so this is no wider. CI prints its own numbers in the log.
+ *
+ * Do not change REFERENCE to make this pass: the budgets are only right for it.
  */
-const LATENCY_BUDGET_MS = 15
-const LATENCY_TRIES = 3
+const SLICE = 200
+const SLICES = 100
+const TRIES = 3
 
-function fastestMs(ops: NormalizedOperation[]): { fastest: number; passes: number[] } {
-  for (const op of ops) evaluate(op)
-  const passes: number[] = []
-  for (let r = 0; r < 15; r++) {
-    const start = performance.now()
-    for (const op of ops) evaluate(op)
-    passes.push(performance.now() - start)
+const TEXTS = Array.from({ length: SLICE }, (_, i) => `docker compose up -d && cat src/file${i}.ts | grep TODO${i} > out/${i}.txt; echo "done ${i}"`)
+const SEARCHES = Array.from({ length: 40 }, (_, i) => new RegExp(`\\b(?:word${i}|name${i}\\s+-[a-z]*f)\\b[^|;&\\n]*\\s(?:--all|/x${i})`, 'i'))
+let kept = 0
+function REFERENCE(): void {
+  for (const t of TEXTS) {
+    for (const re of SEARCHES) if (re.test(t)) kept++
+    const seen = new Map<string, number>()
+    for (const w of t.split(/\s+/)) seen.set(w, (seen.get(w) ?? 0) + w.replace(/[^\w.]/g, '').length)
+    kept += seen.size
   }
-  passes.sort((a, b) => a - b)
-  return { fastest: passes[0], passes }
 }
 
-/** The fastest pass of the first try that meets the budget, or of the last try; with every pass, for the failure message. */
-function measureWithRetries(ops: NormalizedOperation[], budget = LATENCY_BUDGET_MS, tries = LATENCY_TRIES): { fastest: number; detail: string } {
+function time(work: () => void): number {
+  const start = performance.now()
+  work()
+  return performance.now() - start
+}
+
+interface Measured {
+  /** Fastest slice of judgements / fastest slice of the fixed work. */
+  ratio: number
+  detail: string
+}
+
+/** `repeat`: every operation is judged so many times, as if the rules were that much slower. */
+function measure(ops: NormalizedOperation[], repeat = 1): Measured {
+  const judgements = () => {
+    for (const op of ops) for (let n = 0; n < repeat; n++) evaluate(op)
+  }
+  // Untimed: the first runs compile the code and the regular expressions.
+  for (let k = 0; k < 10; k++) {
+    REFERENCE()
+    judgements()
+  }
+  let rules = Infinity
+  let fixed = Infinity
+  for (let k = 0; k < SLICES; k++) {
+    fixed = Math.min(fixed, time(REFERENCE))
+    rules = Math.min(rules, time(judgements))
+  }
+  return { ratio: rules / fixed, detail: `${(rules / fixed).toFixed(2)} (${rules.toFixed(2)}ms / ${fixed.toFixed(2)}ms)` }
+}
+
+/** The first try within the budget, or the last one; with every try, for the failure message. */
+function measureWithRetries(ops: NormalizedOperation[], budget: number): Measured {
   const seen: string[] = []
-  let last = Infinity
-  for (let t = 0; t < tries; t++) {
-    const { fastest, passes } = fastestMs(ops)
-    last = fastest
-    seen.push(passes.map((x) => x.toFixed(1)).join(','))
-    if (fastest < budget) break
+  let last: Measured = { ratio: Infinity, detail: '' }
+  for (let t = 0; t < TRIES; t++) {
+    last = measure(ops)
+    seen.push(last.detail)
+    if (last.ratio < budget) break
   }
-  return { fastest: last, detail: `passes (ms, sorted) per try: ${seen.join(' | ')}` }
+  return { ratio: last.ratio, detail: `judgements / fixed work, per try: ${seen.join(' | ')}` }
 }
 
-const ECHO_OPS: NormalizedOperation[] = Array.from({ length: 1000 }, (_, i) => ({ operationType: 'bash', command: `echo hello-${i}` }))
-const MIXED_OPS: NormalizedOperation[] = Array.from({ length: 1000 }, (_, i) => [
+const ECHO_OPS: NormalizedOperation[] = Array.from({ length: SLICE }, (_, i) => ({ operationType: 'bash', command: `echo hello-${i}` }))
+const MIXED_OPS: NormalizedOperation[] = Array.from({ length: SLICE }, (_, i) => [
   { operationType: 'bash', command: `git status && npm test -- --grep t${i}` },
   { operationType: 'bash', command: `cat src/file${i}.ts | grep TODO | head -5` },
   { operationType: 'file_read', path: `src/a${i}.ts` },
@@ -67,19 +102,44 @@ const MIXED_OPS: NormalizedOperation[] = Array.from({ length: 1000 }, (_, i) => 
   { operationType: 'bash', command: `docker compose up -d && kubectl get pods -n ns${i}` },
 ][i % 5] as NormalizedOperation)
 
-describe('evaluate — local judgement latency', () => {
-  it(`1000 simple commands: fastest pass under ${LATENCY_BUDGET_MS}ms`, () => {
-    const { fastest, detail } = measureWithRetries(ECHO_OPS)
-    expect(fastest, detail).toBeLessThan(LATENCY_BUDGET_MS)
+/** From rules-phase3.test.ts, where 1000 of them had to take less than 50ms: operations that meet a rule. */
+const RULE_OPS: NormalizedOperation[] = Array.from({ length: SLICE }, (_, i) => [
+  { operationType: 'file_read', path: `/repo/src/file-${i}.ts` },
+  { operationType: 'bash', command: 'git status' },
+  { operationType: 'bash', command: 'terraform apply -auto-approve' },
+  { operationType: 'file_write', path: '/repo/.env.production' },
+  { operationType: 'bash', command: 'curl https://api.github.com' },
+][i % 5] as NormalizedOperation)
+
+const ECHO_BUDGET = 2.2
+const MIXED_BUDGET = 4.4
+const RULE_BUDGET = 3.2
+const show = (what: string, detail: string) => {
+  if (process.env.CI || process.env.VELAR_SHOW_SPEED) console.log(`speed, ${what}: ${detail}`)
+}
+
+describe('evaluate — how much work a local judgement is', () => {
+  it('simple commands stay within the budget', () => {
+    const { ratio, detail } = measureWithRetries(ECHO_OPS, ECHO_BUDGET)
+    show('simple', detail)
+    expect(ratio, detail).toBeLessThan(ECHO_BUDGET)
   })
-  it(`1000 mixed everyday operations (pipes, &&, reads, writes): fastest pass under ${LATENCY_BUDGET_MS}ms`, () => {
-    const { fastest, detail } = measureWithRetries(MIXED_OPS)
-    expect(fastest, detail).toBeLessThan(LATENCY_BUDGET_MS)
+  it('everyday operations (pipes, &&, reads, writes) stay within the budget', () => {
+    const { ratio, detail } = measureWithRetries(MIXED_OPS, MIXED_BUDGET)
+    show('everyday', detail)
+    expect(ratio, detail).toBeLessThan(MIXED_BUDGET)
   })
-  it('a real slowdown fails: 5x the work (5000 judgements) misses the same budget', () => {
-    // Stands in for rules that became 5x slower: same budget, five times the judgements per pass.
-    const fiveTimes = [...MIXED_OPS, ...MIXED_OPS, ...MIXED_OPS, ...MIXED_OPS, ...MIXED_OPS]
-    const { fastest } = measureWithRetries(fiveTimes, LATENCY_BUDGET_MS, 1)
-    expect(fastest).toBeGreaterThan(LATENCY_BUDGET_MS)
+  it('operations that meet a rule stay within the budget', () => {
+    const { ratio, detail } = measureWithRetries(RULE_OPS, RULE_BUDGET)
+    show('with a rule', detail)
+    expect(ratio, detail).toBeLessThan(RULE_BUDGET)
+  })
+  it('a real slowdown fails: rules four times as slow miss every budget', () => {
+    for (const [ops, budget] of [[ECHO_OPS, ECHO_BUDGET], [MIXED_OPS, MIXED_BUDGET], [RULE_OPS, RULE_BUDGET]] as const) {
+      const { ratio, detail } = measure(ops, 4)
+      show('four times as slow', detail)
+      expect(ratio, detail).toBeGreaterThan(budget)
+    }
+    expect(kept).toBeGreaterThan(0)
   })
 })

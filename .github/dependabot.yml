@@ -1,0 +1,21 @@
+# Suggests updates once a week. This repository is a copy of a private one (see
+# CONTRIBUTING.md): an update is made there and arrives here with the next
+# release, so these pull requests are a reminder and are not merged here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ['*']

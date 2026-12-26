@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ShellCommand, WordOrigin } from './shell-analysis'
-import { isOutputOrigin, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR } from './shell-analysis'
+import { dirOfWord, isOutputOrigin, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR } from './shell-analysis'
 import { cloudDeleteTargets, gitInvocation } from './coverage-rules'
 import { findRepoRoot } from './bulk-env'
 
@@ -136,8 +136,9 @@ export function rmOutsideProject(c: ShellCommand, cwd: string | undefined): bool
   if (!isRecursiveRm(c)) return false
   return positionalIndexes(c.argv, 1).some((k) => {
     if (isDynamic(origin(c, k))) return false // dynamicTarget() stops those
-    if (c.dir === null && isRelative(c.argv[k])) return false // likewise
-    return pointsOutsideProject(c.argv[k], c.dir ?? undefined, cwd)
+    const dir = dirOfWord(c, c.argv[k])
+    if (dir === null && isRelative(c.argv[k])) return false // likewise
+    return pointsOutsideProject(c.argv[k], dir ?? undefined, cwd)
   })
 }
 
@@ -160,7 +161,7 @@ function rmTarget(c: ShellCommand): boolean {
   if (!recursive) return false
   if (c.argsFromStdin || targets.some((k) => isDynamic(origin(c, k)))) return true
   // `cd "$X" && rm -rf dist`: which `dist` depends on $X.
-  return c.dir === null && targets.some((k) => isRelative(c.argv[k]))
+  return targets.some((k) => dirOfWord(c, c.argv[k]) === null && isRelative(c.argv[k]))
 }
 
 // ── permissions, dd, tar, deletes in clusters and clouds ────────────────────
@@ -366,6 +367,6 @@ function chosenProgram(c: ShellCommand): boolean {
 
 /** The command's target, destination or program is decided by a value that is not on the line. */
 export function dynamicTarget(c: ShellCommand): boolean {
-  if (!c.origins && !c.argsFromStdin && !c.stdinFromOutput && c.dir !== null) return false
+  if (!c.origins && !c.argsFromStdin && !c.stdinFromOutput && c.dir !== null && c.shellDir?.dir !== null) return false
   return rmTarget(c) || permissionTarget(c) || writeTarget(c) || remoteDeleteTarget(c) || gitPushTarget(c) || sendsOutput(c) || chosenProgram(c)
 }

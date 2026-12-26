@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { vendorCli } from './vendor'
 import { resolveHookTarget } from './hook-target'
+import { chooseLanguage } from './language'
+import { unseenInSession, unseenText } from './session-watch'
 
 /**
  * Every Velar statusLine command ends with this. Mirrors
@@ -120,9 +122,13 @@ export function installStatusLine(
 }
 
 /** The live text `velar statusline` should print for `cwd` right now — empty string when nothing worth showing (e.g. Velar isn't installed in this project at all, so staying silent beats nagging every unrelated workspace). */
-export function resolveStatuslineText(cwd: string): string {
+export function resolveStatuslineText(cwd: string, transcript?: unknown): string {
   const { target, checks } = resolveHookTarget(cwd)
-  if (target) return '🛡 Velar monitoring'
+  if (target) {
+    // Only when there is something to say: nothing for none, and nothing when it cannot be told.
+    const unseen = unseenInSession({ transcript, velarDir: path.join(cwd, '.velar') })
+    return `🛡 Velar monitoring${unseen ? ` · ${unseenText(unseen, chooseLanguage().language)}` : ''}`
+  }
 
   const registered = checks.find((c) => c.id === 'hook-registered')
   if (!registered || registered.level === 'fail') return ''

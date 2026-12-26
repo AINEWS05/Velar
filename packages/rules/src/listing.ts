@@ -57,8 +57,9 @@ const LOGIN_NAMES = ['id_rsa', 'id_ed25519', 'credentials', 'auth.json', 'hosts.
 const UNKNOWN_PART_RE = /\$|__VELAR_SUBST/
 const GLOB_RE = /[*?[]/
 
-/** Joins a path to the folder a `cd` earlier on the line moved to. */
+/** Joins a path (`x`, `./x`, `$PWD/x`) to the folder a `cd` earlier on the line moved to. */
 export function inFolder(p: string, dir: string | null | undefined): string {
+  if (typeof dir === 'string') p = p.replace(/^\$PWD[\\/]+/, '')
   return typeof dir === 'string' && !/^(?:[\\/~$]|[A-Za-z]:)/.test(p) ? dir.replace(/[\\/]+$/, '') + '/' + p.replace(/^(?:\.\/)+/, '') : p
 }
 

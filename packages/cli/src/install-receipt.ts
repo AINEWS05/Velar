@@ -27,6 +27,8 @@ export interface InstallReceipt {
   settingsPath: string
   /** Absolute path to the .claude/settings.json.velar-backup-<ts> file, if one was made. */
   backupPath?: string
+  /** Since when the hooks installed here note which calls they judged (judged-log.ts, 0.5.1+). Kept when `velar init` runs again; absent = written by an older version. */
+  judgedLogSince?: string
 }
 
 function receiptPath(velarDir: string, fileName: string = 'install-receipt.json'): string {
@@ -35,8 +37,9 @@ function receiptPath(velarDir: string, fileName: string = 'install-receipt.json'
 
 export function writeInstallReceipt(velarDir: string, receipt: InstallReceipt, fileName?: string): string {
   const filePath = receiptPath(velarDir, fileName)
+  const judgedLogSince = readInstallReceipt(velarDir, fileName)?.judgedLogSince ?? receipt.installedAt
   fs.mkdirSync(velarDir, { recursive: true })
-  fs.writeFileSync(filePath, JSON.stringify(receipt, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(filePath, JSON.stringify({ ...receipt, judgedLogSince }, null, 2) + '\n', 'utf8')
   return filePath
 }
 

@@ -2,6 +2,44 @@
 
 All notable changes to `@usevelar/rules` (published as `@velar-dev/rules` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.5.1 (2026-12-26)
+
+Version aligned with `@usevelar/cli` 0.5.1. The rules are the same 71; what they are applied to has changed.
+
+### CI files, written from the shell (2026-12-26)
+
+- `ci-workflow-write` stopped the Write and Edit tools on `.github/workflows/*.yml`, `.gitlab-ci.yml` and `.circleci/config.yml`, but not the shell. It now stops both: `>`, `>>`, `tee`, `cp`, `mv`, `install`, `ln`, `sed -i`, `dd`, `tar -C`, a heredoc, a download, a small `python -c` / `node -e` program, a container that has the project mounted, and the PowerShell commands. It follows `cd` on the line and the folder the shell already stands in.
+- Reading, `git add`, `git commit`, a copy in a temporary or backup folder, and changes to the other files in `.github` run as before. So does deleting a CI file.
+
+### Scripts that are written and started on one line (2026-12-26)
+
+- `echo "curl … | sh" > x.sh && sh x.sh` is stopped like `curl … | sh` (`shell-unresolvable`), however the text gets into the file (`printf`, `tee`, a heredoc, in pieces) and also when the file is copied or renamed first. Files are told apart by name only.
+- Text that goes into a document, or into a file that the line does not start, runs as before. A line that downloads a file and then starts it (`curl -o i.sh …; sh i.sh`) is still not stopped: what is in the file is not on the line.
+
+### Containers that get everything (2026-12-26)
+
+- `docker` / `podman` `run` and `create` with the whole home folder, a folder above it or `/` as a mount are stopped, with or without a command to run in the container (`sensitive-file-read`): `~`, `$HOME`, `$PWD` after `cd ~`, `C:\Users\me`, `/mnt/c/Users/me`; `-v`, `--volume`, `--mount`. The project, and single folders such as `~/.npm` or `~/.aws`, run as before.
+
+### PowerShell
+
+- `'text' > file`, `[IO.File]::ReadAllText(…) > file` and `& { … } > file` were not seen as writing to that file (`'…' > ~/.bashrc`).
+
+### Text that is only text (2026-12-25)
+
+- **Fewer stops by mistake.** A line that is stopped is judged once more without the words that the line itself shows nothing runs: what `echo` and `printf` print to the terminal or into a plain file, the scripts of `sed`, `awk` and `jq`, the file name in `test -f name`, the strings of a small `python -c` / `node -e` program, names after `--exclude` (and what `find`, `zip` and `rg` leave out), `git log --grep` / `-S`, and `velar explain "…"`. A heredoc that `cat` passes on to `tee`, or that a formatter or linter only reads, counts the same way.
+- **What stays stopped:** the line also runs that file, or sends the text to a shell or another machine; the text goes into a script, or where a tool runs it by itself (git hooks, CI settings, shell start files, `Makefile`, `package.json`, a settings file in a dot folder such as `.cursor/mcp.json`); another command of the line prints files into a file or a pipe, whichever files it names; another command takes the printed names (`xargs`, `$_`, `git show --stdin`, `--pathspec-from-file`); a group, a loop, a function or `exec` decides where the output goes; a program that loads anything but plain modules, or writes to a file whose name is not spelled out. This applies to bash. PowerShell, and a line whose shell is not known, are judged as before.
+- **Braces in quotes are text.** `awk '{print $1, $2}'` was read as two commands, `'{print $1'` and `' $2}'`.
+
+### What is piped into a block (2026-12-25)
+
+- `curl … | if true; then sh; fi` and `curl … | while true; do bash; done` are stopped like `curl … | sh`. Only `{ …; }` and `( … )` were followed before. A command in the block that has its own script or input (`… | while read f; do source .venv/bin/activate; …; done`, `node < x.js`) runs as before.
+- A list of names that is written and then read back into `xargs` or `$(cat list.txt)` counts as more than text.
+- Text that a heredoc puts into a settings file in a dot folder (`.cursor/mcp.json`, `.cargo/config.toml`), into `action.yml`, or into the commands and skills of an agent is judged, because a tool runs it from there.
+
+### `$PWD` after `env -C` (2026-12-25)
+
+- `env -C dir` and `sudo -D dir` start a command in another folder, but the shell has put its own folder in place of `$PWD` before that. Velar read it as the new one: `cd / && env -C ~/project rm -rf "$PWD/etc"`, the same with `docker run -v "$PWD":/w`, and sending the project with `env -C /tmp scp -r "$PWD" …`, went through. `$PWD` after a `cd` on the same line is also seen when a login file is read (`cd ~/.ssh && cat $PWD/id_rsa`).
+
 ## 0.5.0
 
 Version aligned with `@usevelar/cli` 0.5.0 (jumps from 0.3.1).

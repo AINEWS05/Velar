@@ -4,7 +4,7 @@ import { tarCall } from './bulk-env'
 import { gitInvocation, positionals } from './coverage-rules'
 import { folderOf, resolveFolder } from './git-state'
 import { pipelines } from './listing'
-import { REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
+import { dirOfWord, REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
 
 /**
  * Code that leaves in other ways than `git push` (2026-12-25): a repository
@@ -405,7 +405,7 @@ function namedOnLine(commands: ShellCommand[], redirectWrites: string[], cwd: st
 
 /** A folder with a repository in it, or directly below it. A project folder that cannot be looked at is taken for one. */
 function holdsRepository(source: string, c: ShellCommand, cwd: string | undefined): boolean {
-  const base = folderOf(c, cwd)
+  const base = folderOf({ dir: dirOfWord(c, source) }, cwd)
   const isHere = /^(?:\.|\$PWD|\$\{PWD\}|\$VELAR_REPO_ROOT)[\\/]*\.?$/.test(source)
   if (base === null || !fs.existsSync(base)) return isHere
   const dir = resolveFolder(source, base)

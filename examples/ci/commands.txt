@@ -1,0 +1,13 @@
+# One command per line, after what you expect of it: "runs" or "stopped".
+# They are judged as text and never run.
+
+runs     npm ci
+runs     npm test
+runs     git push origin HEAD
+runs     docker compose up -d
+runs     rm -rf node_modules dist
+
+stopped  git push --force origin main
+stopped  git remote add mirror https://git.example.com/project.git
+stopped  cat .env
+stopped  terraform destroy

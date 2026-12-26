@@ -98,7 +98,7 @@ describe('flushQueue', () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true })
 
     const result = await flushQueue(tmpDir, CONFIG, fetchImpl as unknown as typeof fetch)
-    expect(result).toEqual({ sent: 2, remaining: 0 })
+    expect(result).toEqual({ sent: 2, remaining: 0, stopped: false })
     expect(readQueue(tmpDir)).toEqual([])
   })
 
@@ -113,7 +113,27 @@ describe('flushQueue', () => {
       .mockResolvedValueOnce({ ok: false }) // e2 fails -> stop
 
     const result = await flushQueue(tmpDir, CONFIG, fetchImpl as unknown as typeof fetch)
-    expect(result).toEqual({ sent: 1, remaining: 2 })
+    expect(result).toEqual({ sent: 1, remaining: 2, stopped: true })
     expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['e2', 'e3'])
+  })
+
+  it('passes over what belongs to another organization, and sends it after a login to that one', async () => {
+    const other = (id: string) => ({ ...fakeEvent(id), tenantId: 'org_old' })
+    await reportEvent(tmpDir, null, other('old1'))
+    await reportEvent(tmpDir, null, fakeEvent('new1'))
+    await reportEvent(tmpDir, null, other('old2'))
+    await reportEvent(tmpDir, null, fakeEvent('new2'))
+    // The server's own answer to a record of another organization.
+    const server = (org: string) =>
+      vi.fn().mockImplementation(async (_url: string, init: { body: string }) =>
+        JSON.parse(init.body).tenantId === org ? { ok: true } : { ok: false, status: 403, json: async () => ({ error: 'org_mismatch' }) },
+      )
+
+    const now = server('org_1')
+    expect(await flushQueue(tmpDir, { ...CONFIG, orgId: 'org_1' }, now as unknown as typeof fetch)).toEqual({ sent: 2, remaining: 2, stopped: false })
+    expect(now).toHaveBeenCalledTimes(2)
+    expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['old1', 'old2'])
+
+    expect(await flushQueue(tmpDir, { ...CONFIG, orgId: 'org_old' }, server('org_old') as unknown as typeof fetch)).toEqual({ sent: 2, remaining: 0, stopped: false })
   })
 })

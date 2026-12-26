@@ -6,6 +6,8 @@ import { appendToQueue, readQueue, removeFromQueue } from './queue'
 export interface ReporterConfig {
   apiBaseUrl: string
   token: string
+  /** The organization the token is for. Records of another one are not sent with it. */
+  orgId?: string
 }
 
 export type FetchFn = typeof fetch
@@ -60,29 +62,34 @@ export async function reportEvent(
 ): Promise<void> {
   appendToQueue(velarDir, event, warn)
   if (!config) return
-  const { sent, remaining } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
+  const { sent, stopped } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
   // Not when the API just failed to answer.
-  if (sent > 0 || remaining === 0) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
+  if (sent > 0 || !stopped) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
 }
 
 /**
  * Sends queued events oldest-first, stopping at the first failure so a
  * downed API doesn't get hammered — the rest just stay queued for next time.
+ *
+ * Events of another organization (`velar login` changed it) are passed over:
+ * the server never takes them with this token, and they used to hold up every
+ * event after them (2026-12-25). They stay queued and go out after a login to
+ * that organization; the size limit of the queue drops the oldest first.
  */
 export async function flushQueue(
   velarDir: string,
   config: ReporterConfig,
   fetchImpl: FetchFn = fetch,
   deadlineMs?: number,
-): Promise<{ sent: number; remaining: number }> {
-  const queue = readQueue(velarDir)
+): Promise<{ sent: number; remaining: number; stopped: boolean }> {
   let sent = 0
-  for (const item of queue) {
-    if (deadlineMs !== undefined && Date.now() >= deadlineMs) break
-    const ok = await sendEvent(config, item, fetchImpl)
-    if (!ok) break
+  let stopped = false
+  for (const item of readQueue(velarDir)) {
+    if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
+    stopped = (deadlineMs !== undefined && Date.now() >= deadlineMs) || !(await sendEvent(config, item, fetchImpl))
+    if (stopped) break
     removeFromQueue(velarDir, item.actionId)
     sent += 1
   }
-  return { sent, remaining: readQueue(velarDir).length }
+  return { sent, remaining: readQueue(velarDir).length, stopped }
 }

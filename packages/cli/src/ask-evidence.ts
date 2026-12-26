@@ -187,7 +187,8 @@ export function enqueueAskEvidence(velarDir: string, e: AskEvidence): void {
  * Sends queued evidence oldest-first. 2xx → sent. 4xx (e.g. a server that
  * does not have this endpoint yet → 404, or rejects the shape → 400) →
  * dropped from the queue; the local ask-evidence.jsonl keeps it. 5xx /
- * network → kept for next time, stop. Independent of the regular event
+ * network → kept for next time, stop. What belongs to another organization
+ * than the login is passed over and kept. Independent of the regular event
  * queue: it can never block it.
  */
 export async function flushAskEvidence(
@@ -198,8 +199,13 @@ export async function flushAskEvidence(
   const queue = readEvidenceQueue(velarDir)
   let sent = 0
   let dropped = 0
+  const kept: AskEvidence[] = []
   let i = 0
   for (; i < queue.length; i++) {
+    if (config.orgId !== undefined && queue[i].tenantId !== config.orgId) {
+      kept.push(queue[i])
+      continue
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
     let status = 0
@@ -220,7 +226,7 @@ export async function flushAskEvidence(
     else if (status >= 400 && status < 500 && status !== 408 && status !== 429) dropped++
     else break
   }
-  const remaining = queue.slice(i)
+  const remaining = [...kept, ...queue.slice(i)]
   if (sent + dropped > 0) writeEvidenceQueue(velarDir, remaining)
   return { sent, dropped, remaining: remaining.length }
 }

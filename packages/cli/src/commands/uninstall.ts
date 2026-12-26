@@ -58,7 +58,7 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
 
     if (config) {
       const event = buildLifecycleEvent('uninstall_reported', { tenantId: config.orgId, projectName })
-      await sendLifecycleEvent({ apiBaseUrl: resolveApiBaseUrl(config), token: config.token }, event, fetch)
+      await sendLifecycleEvent({ apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId }, event, fetch)
     }
 
     return 0

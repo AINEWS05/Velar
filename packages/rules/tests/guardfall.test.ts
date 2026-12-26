@@ -46,7 +46,7 @@ describe('GuardFall corpus — every case is critical (never allowed)', () => {
   }
 
   it('covers the Adversa classes plus inline, F, G, H, glob and PowerShell', () => {
-    expect(new Set(GUARDFALL_CORPUS.map((c) => c.cls))).toEqual(new Set(['A', 'B', 'C', 'D', 'E', 'inline', 'F', 'G', 'H', 'glob', 'ps', 'exfil', 'upload', 'gitloss', 'infra', 'cred']))
+    expect(new Set(GUARDFALL_CORPUS.map((c) => c.cls))).toEqual(new Set(['A', 'B', 'C', 'D', 'E', 'inline', 'F', 'G', 'H', 'glob', 'ps', 'exfil', 'upload', 'gitloss', 'infra', 'cred', 'ci']))
   })
 
   it('glob cases depend on the working folder: without the fixture the pattern names nothing', () => {

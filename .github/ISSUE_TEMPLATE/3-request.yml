@@ -1,0 +1,48 @@
+name: Request / 要望
+description: Something Velar should do, or do differently. / Velar にしてほしいこと、変えてほしいこと
+title: "Request: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Take out secrets, names, paths and addresses that others should not see. For a command that was judged wrong, please use one of the other two forms.
+        このページは誰でも読めます。秘密の値、名前、見せたくないパスやアドレスは消してください。判定が間違っていたコマンドは、ほかの2つのフォームで知らせてください。
+  - type: textarea
+    id: situation
+    attributes:
+      label: What were you doing / 何をしている時か
+      description: The situation, before the solution. / やり方より先に、困っている場面を
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: What should happen / どうなってほしいか
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What you do today / 今はどうしているか
+    validations:
+      required: false
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent / エージェント
+      options:
+        - Claude Code
+        - Codex CLI
+        - Grok Build (formerly Cursor)
+        - Other / その他
+        - Does not matter / 関係ない
+    validations:
+      required: true
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before sending / 送る前に
+      options:
+        - label: There are no real secrets in this request. / 本物の秘密の値は入っていません。
+          required: true

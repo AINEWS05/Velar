@@ -22,6 +22,11 @@ const USAGE = [
   '  velar init --target cursor     Install Velar into Cursor hooks.json (--scope project|user, default project)',
   '  velar doctor                   Verify the installed hook is correctly configured and executable',
   '  velar test                     Prove the hook actually allows safe ops and blocks dangerous ones',
+  '  velar replay [--days 30]       Judge your past conversations with today\'s rules (Claude Code, Codex; nothing is sent or written)',
+  '                                    --summary         numbers only',
+  '  velar demo                     Show what is stopped and what is not, in a throw-away folder (nothing is run)',
+  '  velar coverage [--days 7]      Which past operations Velar did not see, and what came after a stop (Claude Code, Codex; --json)',
+  '  velar explain "<command>"      Which rule a command meets, why, and what to do instead (nothing is run; --json)',
   '  velar uninstall                Remove everything `velar init` added to this project',
   '  velar uninstall --target cursor --scope user   Remove Velar from ~/.cursor/hooks.json',
   '  velar verify --target cursor   Prove the installed Cursor hooks deny what they should (--scope, --live)',
@@ -34,6 +39,7 @@ const USAGE = [
   '                                    --force  overwrite an existing non-Velar statusLine',
   '  velar hook pre-tool-use        (internal) Invoked by Claude Code as a PreToolUse hook',
   '  velar hook post-tool-use       (internal) Invoked by Claude Code after a Bash/PowerShell call (records whether an ask ran)',
+  '  velar hook session-end         (internal) Invoked by Claude Code at the end of a session (says how many operations were not seen)',
   '  velar hook codex-pre-tool-use  (internal) Invoked by Codex CLI as a PreToolUse hook',
   '  velar hook cursor <event>      (internal) Invoked by Cursor hooks.json',
 ].join('\n')
@@ -59,6 +65,18 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'test') {
     return (await import('./commands/test')).testCommand()
+  }
+  if (cmd === 'replay') {
+    return (await import('./commands/replay')).replayCommand(argv.slice(1))
+  }
+  if (cmd === 'coverage') {
+    return (await import('./commands/coverage')).coverageCommand(argv.slice(1))
+  }
+  if (cmd === 'demo') {
+    return (await import('./commands/demo')).demoCommand()
+  }
+  if (cmd === 'explain') {
+    return (await import('./commands/explain')).explainCommand(argv.slice(1))
   }
   if (cmd === 'uninstall' && parseFlag(argv, 'target') === 'cursor') {
     return (await import('./commands/cursor-init')).cursorUninstallCommand(argv.slice(1), { cwd: process.cwd() })
@@ -92,6 +110,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'hook' && sub === 'post-tool-use') {
     return (await import('./commands/hook-post-tool-use')).hookPostToolUseCommand()
+  }
+  if (cmd === 'hook' && sub === 'session-end') {
+    return (await import('./commands/hook-session-end')).hookSessionEndCommand()
   }
   if (cmd === 'hook' && sub === 'codex-pre-tool-use') {
     return (await import('./commands/hook-codex-pre-tool-use')).hookCodexPreToolUseCommand()

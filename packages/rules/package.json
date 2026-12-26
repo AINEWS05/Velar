@@ -1,6 +1,6 @@
 {
   "name": "@usevelar/rules",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Local rule catalog for Velar: judges what an AI coding agent is about to run (Bash, PowerShell, git, files, MCP calls) before it runs. Does not inspect file contents.",
   "license": "MIT",
   "author": "Velar",

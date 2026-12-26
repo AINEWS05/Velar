@@ -53,14 +53,14 @@ function stripVelarFromSettingsFile(
   const { settings: cleaned, removed } = removeFn(parsed as Record<string, unknown>)
   if (!removed) return { removed: false, deletedFile: false }
 
-  // Clean up hooks.PreToolUse / PostToolUse / PostToolUseFailure / hooks
+  // Clean up hooks.PreToolUse / PostToolUse / PostToolUseFailure / SessionEnd / hooks
   // entirely if they're now empty, so we don't leave
   // `{"hooks":{"PreToolUse":[]}}` litter behind.
   let finalSettings = cleaned
   const hooks = finalSettings.hooks as Record<string, unknown> | undefined
   if (hooks) {
     const nextHooks = { ...hooks }
-    for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure']) {
+    for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SessionEnd']) {
       const list = hooks[ev]
       if (Array.isArray(list) && list.length === 0) delete nextHooks[ev]
     }

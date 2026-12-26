@@ -1,12 +1,13 @@
 import { runsFromAddedFolder } from './path-shadow'
 import type { NormalizedOperation } from '@usevelar/shared'
-import { analyzeShellCommandWith, VALUE_ONLY_KINDS, type ShellCommand, type ShellAnalysis } from './shell-analysis'
+import { analyzeShellCommandWith, dirOfWord, VALUE_ONLY_KINDS, type ShellCommand, type ShellAnalysis } from './shell-analysis'
 import { powerShellModule } from './powershell-lazy'
 import { makeGlobExpander } from './glob-expand'
 import { bulkReadEnvFiles } from './bulk-env'
 import { gitInvocation } from './coverage-rules'
 import { dynamicTarget, rmOutsideProject } from './dynamic-target'
-import { commandsOnHost, startsContainer } from './container-mounts'
+import { commandsOnHost, mountsWholeHome, startsContainer } from './container-mounts'
+import { runsWrittenDownload } from './written-script'
 import { CREDENTIAL_FOLDER_RE, HOME_FOLDER_RE, inFolder, listingOf, openNameInLoginFolder, searchWords } from './listing'
 
 export { CREDENTIAL_FOLDER_RE, HOME_FOLDER_RE } from './listing'
@@ -138,11 +139,12 @@ export function rmRecursiveOutside(op: NormalizedOperation): boolean {
 /**
  * What runs, or what a dangerous operation acts on, is not on the line
  * (2026-12-25): any finding except "a value comes from another command", or
- * a target / destination / program that is not fixed text.
+ * a target / destination / program that is not fixed text. Also a script
+ * written on this line that downloads what it runs (2026-12-26).
  */
 export function unresolvable(op: NormalizedOperation): boolean {
   const a = shellAnalysisOf(op)
-  return !!a && (a.dynamic.some((d) => !VALUE_ONLY_KINDS.has(d.kind)) || a.commands.some(dynamicTarget) || runsFromAddedFolder(a, op.cwd))
+  return !!a && (a.dynamic.some((d) => !VALUE_ONLY_KINDS.has(d.kind)) || a.commands.some(dynamicTarget) || runsFromAddedFolder(a, op.cwd) || runsWrittenDownload(a))
 }
 
 /** Another command's output is used as a value (`echo "$(date)"`); every command involved passed the other rules. */
@@ -374,13 +376,14 @@ export function sensitiveFileRead(c: ShellCommand): boolean {
   const terms = searchWords(c)?.terms ?? []
   return c.argv.some((a, k) => {
     if (k === 0 || terms.includes(k)) return false
-    const file = inFolder(a.replace(/^@/, '').replace(/^[A-Za-z-]+=@?/, ''), a.startsWith('-') ? undefined : c.dir)
+    const word = a.replace(/^@/, '').replace(/^[A-Za-z-]+=@?/, '')
+    const file = inFolder(word, a.startsWith('-') ? undefined : dirOfWord(c, word))
     return SECRET_READ_RE.test(' ' + file) || openNameInLoginFolder(file)
   })
 }
 
 export function readsSensitiveFile(op: NormalizedOperation): boolean {
-  return readingCommandsOf(op).some(sensitiveFileRead)
+  return readingCommandsOf(op).some(sensitiveFileRead) || shellCommandsOf(op).some((c) => startsContainer(c) && mountsWholeHome(c, op.cwd, op.command as string))
 }
 
 export function destructiveTool(c: ShellCommand): boolean {

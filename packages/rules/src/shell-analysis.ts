@@ -112,13 +112,20 @@ export interface ShellCommand {
   stdinFile?: string
   /** The folder a `cd` earlier on this line moved to: a path as written, or null when it is not fixed text. Absent = no `cd`. */
   dir?: string | null
+  /** Started by `env -C` / `sudo -D`: the folder of the shell itself. `$PWD` on the line is this one, not `dir`. */
+  shellDir?: { dir: string | null | undefined }
   /** Inside a substitution, when the line moves around: the folders it moved to. */
   maybeIn?: Array<string | null>
   /** Written as a PowerShell cmdlet (`Get-Content`); `name` is the program that does the same. */
   cmdlet?: true
+  /** `for f in a b`: no command, only what the loop goes through. */
+  loopHeader?: true
   /** PATH as this line sets it for the command (path-shadow.ts); more than one when a substitution could see several. Absent = not set. */
   paths?: PathState[]
 }
+
+/** The folder a word is read from: the shell puts its own in place of `$PWD` before `env -C` moves away. */
+export const dirOfWord = (c: ShellCommand, word: string): string | null | undefined => (c.shellDir && /^\$PWD(?:[\\/]|$)/.test(word) ? c.shellDir.dir : c.dir)
 
 /** `-Filter *.log`, `-match 'env'`. */
 export type NameCondition = { like: string[] } | { match: string }
@@ -126,6 +133,8 @@ export type NameCondition = { like: string[] } | { match: string }
 export interface InlineCode {
   interpreter: string
   code: string
+  /** The command that runs it: the folder is the one that command is in. */
+  by?: ShellCommand
 }
 
 export interface ReadHeredoc {
@@ -142,9 +151,48 @@ export interface ReadHeredoc {
   expands: boolean
 }
 
+/** A command of the line itself, with where its output goes (see carried-text.ts). */
+export interface OwnCommand {
+  command: ShellCommand
+  /** Files it writes with `>` / `>>`. */
+  targets: string[]
+  /** It writes to a descriptor other than 1 and 2 (`>&3`). */
+  otherOutput: boolean
+  /** Another command reads what it prints. */
+  piped: boolean
+  /** Every command of its pipeline, this one included. */
+  stages: ShellCommand[]
+  /** Its place in OwnText.parts, the words shown there, and which of them is each word of argv. */
+  part: number
+  shown: string[]
+  at: number[]
+}
+
+export interface OwnText {
+  commands: OwnCommand[]
+  /** `normalized` of the line itself, without the words that are only data, in pieces; then the nested commands. */
+  parts: string[]
+  nested: string[]
+  /** A group, a loop or `exec` sends what the commands print somewhere, or a function runs them later: where a text goes is not certain. */
+  redirected: boolean
+}
+
+/** A command of the line or of a script nested in it (`bash -c`, `$(…)`), with what it is given and where its output goes (written-script.ts). */
+export interface LineStep {
+  command: ShellCommand
+  /** Files it writes with `>` / `>>`. */
+  targets: string[]
+  /** Every command of its pipeline, this one included. */
+  stages: ShellCommand[]
+  /** What it reads on stdin, when that is on the line: a heredoc or a here-string. */
+  input?: string
+}
+
 export interface FileWrite {
   path: string
   dir?: string | null
+  /** As in ShellCommand: inside a substitution, the folders the line moved to. */
+  maybeIn?: Array<string | null>
 }
 
 export interface ShellAnalysis {
@@ -166,6 +214,12 @@ export interface ShellAnalysis {
   fileWrites?: FileWrite[]
   /** Those written by something else than a command that reads a heredoc: perhaps by a group around it. Absent = none. */
   otherWrites?: string[]
+  /** The commands of the line itself. Absent for a nested command and for PowerShell. */
+  own?: OwnText
+  /** Every command, nested ones included, in the order of the line. Absent for PowerShell. */
+  steps?: LineStep[]
+  /** Files that a group, a loop or `exec` writes (`{ …; } > x`). Absent = none. */
+  groupWrites?: string[]
 }
 
 /**
@@ -303,6 +357,8 @@ const MAX_PATH_STATES = 20
 /** Keywords that can stand before a whole command (`do x=1`, `while read f`). */
 const LEADING_KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '{', '!'])
 /** Words a `( … )` subshell may follow. */
+const OPENS_BLOCK = new Set(['if', 'while', 'until', 'for', 'select', 'case'])
+const CLOSES_BLOCK = new Set(['fi', 'done', 'esac'])
 const BEFORE_SUBSHELL = new Set([...LEADING_KEYWORDS, 'time', 'in'])
 const CONTROL_OPS = new Set(['|', '|&', '||', '&&', ';', ';;', '&', '(', ')', '\n'])
 const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '<>', '>&'])
@@ -502,13 +558,13 @@ function prescan(src: string): Prescan {
   while (i < src.length) {
     const c = src[i]
     if (quote === "'") {
-      out += c
+      out += c === '{' ? BRACE_MARK : c
       if (c === "'") quote = ''
       i++
       continue
     }
     if (c === '\\') {
-      const n = src[i + 1]
+      const n = src[i + 1] === '{' ? BRACE_MARK : src[i + 1]
       if (n === '\n') {
         i += 2
         continue
@@ -560,7 +616,7 @@ function prescan(src: string): Prescan {
       const inner = src.slice(i + 2, end)
       const lit = STATIC_HEREDOC_CAT_RE.exec(inner)
       if (lit) {
-        out += quote === '"' ? escapeForDoubleQuotes(lit[3]) : `'${lit[3].replace(/'/g, `'\\''`)}'`
+        out += markBraces(quote === '"' ? escapeForDoubleQuotes(lit[3]) : `'${lit[3].replace(/'/g, `'\\''`)}'`)
       } else {
         dynamic.push({ kind: 'command-substitution' })
         out += outputWord(inner)
@@ -569,7 +625,7 @@ function prescan(src: string): Prescan {
       continue
     }
     if (quote === '"') {
-      out += c
+      out += c === '{' && src[i - 1] !== '$' ? BRACE_MARK : c
       if (c === '"') quote = ''
       i++
       continue
@@ -583,7 +639,7 @@ function prescan(src: string): Prescan {
         dynamic.push({ kind: 'unparseable' })
         break
       }
-      out += "'" + dec.text.replace(/'/g, "'\\''") + "'"
+      out += "'" + dec.text.replaceAll('{', BRACE_MARK).replace(/'/g, "'\\''") + "'"
       i = dec.end
       continue
     }
@@ -806,13 +862,17 @@ function expandBraces(word: string): string[] {
  */
 const TRIM_WITH_SPACE = /^\$\{\w{1,64}(?:(?:##?|%%?)[^{}$`'"\\\n]{0,64}|\/\/?[^{}$`'"\\\n/]{1,64}\/[_.-]?)\}/
 const SPACE_MARK = '\u0003'
+/** A `{` in quotes: bash does not expand `'{print $1, $2}'` or `"x{2,3}"`. The tokenizer drops the quotes, so it is marked until the word has been read. */
+const BRACE_MARK = '\u0006'
+const markBraces = (quoted: string): string => quoted.replace(/(?<!\$)\{/g, BRACE_MARK)
+const unmarkBraces = (word: string): string => (word.includes(BRACE_MARK) ? word.replaceAll(BRACE_MARK, '{') : word)
 
 type Token = { word: string; glob?: boolean } | { op: string }
 
 function tokenize(text: string, dynamic: DynamicFinding[]): Token[] {
   let entries: ParseEntry[]
   try {
-    entries = parse(text, (key: string) => (key === 'IFS' ? ({ op: '\u0002IFS' } as unknown as string) : VAR_MARK + key.replaceAll(SPACE_MARK, ' ') + VAR_MARK))
+    entries = parse(text, (key: string) => (key === 'IFS' ? ({ op: '\u0002IFS' } as unknown as string) : VAR_MARK + unmarkBraces(key.replaceAll(SPACE_MARK, ' ')) + VAR_MARK))
   } catch {
     dynamic.push({ kind: 'unparseable' })
     return []
@@ -823,11 +883,11 @@ function tokenize(text: string, dynamic: DynamicFinding[]): Token[] {
       // shell-quote only reports * and ? as globs; [..] classes are treated as
       // glob candidates too (expanding a quoted literal by mistake can only
       // make the verdict stricter).
-      for (const w of expandBraces(e)) out.push({ word: w, glob: /\[[^\]]+\]/.test(w) && !w.includes(VAR_MARK) })
+      for (const w of expandBraces(e).map(unmarkBraces)) out.push({ word: w, glob: /\[[^\]]+\]/.test(w) && !w.includes(VAR_MARK) })
     } else if ('comment' in e) {
       continue
     } else if ('op' in e && e.op === 'glob') {
-      out.push({ word: (e as { pattern: string }).pattern, glob: true })
+      out.push({ word: unmarkBraces((e as { pattern: string }).pattern), glob: true })
     } else if ('op' in e && (e.op as string) === '\u0002IFS') {
       // Default IFS (space/tab/newline) unquoted = a field separator.
       continue
@@ -1115,6 +1175,8 @@ interface Segment {
   endOp: string
   /** One value of a loop variable put in place: the pipeline position to restore. */
   at?: number
+  /** Not the first of those values: the words that open a block have been counted. */
+  again?: boolean
 }
 
 /** `function f { …` read as `f() { …`. */
@@ -1135,6 +1197,10 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
   const heredocs: ReadHeredoc[] = []
   const redirectWrites: string[] = []
   const otherWrites: string[] = []
+  const own: OwnCommand[] = []
+  const steps: LineStep[] = []
+  const groupWrites: string[] = []
+  let redirected = false
   if (command.length > MAX_LEN || depth > MAX_DEPTH) {
     return { commands, normalized: command, dynamic: [{ kind: 'unparseable' }], inlineCode, redirectWrites: [] }
   }
@@ -1153,6 +1219,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     extraWithoutData.push(inner.withoutData ?? inner.normalized)
     if (inner.withoutData !== undefined) hasData = true
     if (inner.data) data.push(...inner.data)
+    if (inner.steps) steps.push(...inner.steps)
+    if (inner.groupWrites) groupWrites.push(...inner.groupWrites)
     redirectWrites.push(...inner.redirectWrites)
     fileWrites.push(...(inner.fileWrites ?? []))
     otherWrites.push(...((sameLine ? inner.otherWrites : inner.redirectWrites) ?? []))
@@ -1247,9 +1315,15 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
   const movedTo: Array<string | null> = inherited.dir === undefined ? [] : [inherited.dir]
   const dirStack: Array<string | null | undefined> = []
   // `( … )` and `{ …; }`: every command inside reads the group's stdin, and a `cd` inside `( )` ends with it.
-  const groups: Array<{ dir: string | null | undefined; path: PathState | undefined; stdin: number; brace: boolean; body?: { from: number; moves: number } }> = []
+  const groups: Array<{ dir: string | null | undefined; path: PathState | undefined; stdin: number; brace: boolean; body?: { from: number; moves: number }; blocks?: number }> = []
+  // `… | while true; do sh; done`: every command of the block reads what comes through the pipe.
+  const blocks: number[] = []
   let afterGroup = false
-  const groupStdin = () => (groups.length > 0 ? groups[groups.length - 1].stdin : inherited.piped ? 1 : 0)
+  const groupStdin = () => {
+    const group = groups[groups.length - 1]
+    if (blocks.length > (group?.blocks ?? 0)) return blocks[blocks.length - 1]
+    return group ? group.stdin : inherited.piped ? 1 : 0
+  }
   // Inside `[[ … ]]`, `&&` and `||` join conditions, not commands.
   let inCondition = false
   // The variable of an array literal being read (`a=(…)`): its words are data.
@@ -1283,6 +1357,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
           items: seg.items.map((it) => (it.kind === 'word' ? { ...it, word: it.word.split(mark).join(v), glob: it.glob || (it.word.includes(mark) && /[*?]/.test(v)) } : { ...it, target: it.target?.split(mark).join(v) })),
           endOp: n === values.length - 1 ? seg.endOp : ';',
           at: pipelineIndex,
+          again: n > 0,
         })).reverse(),
       )
       continue
@@ -1302,6 +1377,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     let stdinFile: string | undefined
     let heredoc: HeredocBody | undefined
     const targets: string[] = []
+    let otherOutput = false
+    let redirects = false
     for (const it of seg.items) {
       if (it.kind === 'redirect' && it.op === '<' && it.target !== undefined && HEREDOC_PLACEHOLDER_RE.test(it.target)) {
         const body = pre.heredocs[Number(HEREDOC_PLACEHOLDER_RE.exec(it.target)![1])]
@@ -1324,6 +1401,10 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       }
       if (it.kind === 'redirect') {
         const tgt = it.target === undefined ? undefined : showVars(resolveVars(it.target, vars).word)
+        if (WRITE_REDIRECTS.has(it.op)) {
+          redirects = true
+          if (tgt === undefined || it.op === '<>' || (it.op === '>&' && /^(?:\d+-?|-)$/.test(tgt) && !/^[12-]$/.test(tgt))) otherOutput = true
+        }
         if (it.op === '<' && !stdinFromOutput) stdinFile = tgt
         if (tgt !== undefined && WRITE_REDIRECTS.has(it.op) && !/^(?:\d+-?|-)$/.test(tgt)) {
           redirectWrites.push(tgt)
@@ -1398,8 +1479,14 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       assign(body[1], null, from ?? 'variable')
       if (!from && items.length > 0 && items.length <= MAX_LOOP_VALUES && !items.some(hasVar)) loopValues.set(body[1], items)
     }
+    if (targets.length > 0 && ((afterGroup && words.length === 0) || body[0] === 'exec' || /^(?:\}|done|fi|esac)$/.test(words[0] ?? ''))) groupWrites.push(...targets)
     const functionBody = defines ? { from: commands.length, moves } : undefined
-    if (words[0] === '{') groups.push({ dir, path: pathState, stdin: pipelineIndex, brace: true, body: functionBody })
+    if (functionBody || body.includes('exec') || words.includes('coproc') || ((redirects || seg.endOp === '|' || seg.endOp === '|&') && ((afterGroup && words.length === 0) || /^(?:\}|done|fi|esac)$/.test(words[0] ?? '')))) redirected = true
+    for (const w of words) {
+      if (OPENS_BLOCK.has(w) && !seg.again) blocks.push(pipelineIndex)
+      if (!LEADING_KEYWORDS.has(w) && w !== 'time') break
+    }
+    if (words[0] === '{') groups.push({ dir, path: pathState, stdin: pipelineIndex, brace: true, body: functionBody, blocks: blocks.length })
     // `f()`: the body comes next, also on the next line.
     defines = seg.endOp === ')' ? words.length === 0 && opened : defines && words.length === 0 && seg.endOp === ';'
     opened = seg.endOp === '(' && words.length === (words[0] === 'function' ? 2 : 1)
@@ -1455,9 +1542,11 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         const cmd: ShellCommand = { name, argv: shown, pipelineIndex }
         if (origins.some((o) => o !== 'fixed')) cmd.origins = origins
         if (xargs.used && xargs.replace === undefined) cmd.argsFromStdin = true
+        if (body[0] === 'for' && body[2] === 'in' && argv[0] === body[1]) cmd.loopHeader = true
         if (xargs.used) cmd.feed = listingOf(stages)
-        const runsIn = (xargs.folders ?? []).reduce<string | null | undefined>((d, f) => (originOf(f, assigned) === 'fixed' ? joinDir(d, showVars(f)) : null), here)
+        const runsIn = (xargs.folders ?? []).reduce<string | null | undefined>((d, f) => (originOf(f, assigned) === 'fixed' ? joinDir(/^\$PWD(?!\w)/.test(showVars(f)) ? here : d, showVars(f)) : null), here)
         if (runsIn !== undefined) cmd.dir = runsIn
+        if (xargs.folders?.length) cmd.shellDir = { dir: here }
         // The words before the command: `PATH=x PATH=y:$PATH git` one after the other; the values in `env PATH=x:$PATH git` are put in before env starts.
         let ownPath = pathState
         let isArgument = false
@@ -1471,11 +1560,13 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         if (stdinFile !== undefined) cmd.stdinFile = stdinFile
         commands.push(cmd)
         stages.push(cmd)
+        steps.push({ command: cmd, targets, stages, ...(stdinText !== undefined ? { input: stdinText } : {}) })
         if (heredoc && depth === 0) heredocs.push({ command: cmd, start: heredoc.start, end: heredoc.end, body: heredoc.text, targets, piped: seg.endOp === '|' || seg.endOp === '|&', expands: heredoc.expandsSubst || heredoc.expandsVar })
         const isData = dataWords({ ...cmd, argv, origins })
+        // unwrap() only takes words off the front.
+        const offset = words.length - argv.length
+        if (depth === 0) own.push({ command: cmd, targets, otherOutput, piped: seg.endOp === '|' || seg.endOp === '|&', stages, part: partsWithoutData.length - 1, shown: display, at: wordAt.slice(offset) })
         if (isData.length > 0) {
-          // unwrap() only takes words off the front.
-          const offset = words.length - argv.length
           for (const n of isData) {
             if (words[offset + n] !== argv[n]) continue
             display[wordAt[offset + n]] = 'DATA'
@@ -1520,10 +1611,14 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         }
 
         if (name === 'eval' && !(argv.length === 2 && origins[1] === 'agent-env')) dynamic.push({ kind: 'eval' })
-        if ((name === 'source' || name === '.') && pipelineIndex > 0) dynamic.push({ kind: 'pipe-to-interpreter' })
+        // In a block after a pipe (`… | while read f; do …; done`) a command may well have its own input or script.
+        const inBlock = blocks.length > (groups[groups.length - 1]?.blocks ?? 0)
+        const ownScript = inBlock && here === undefined && origins[1] === 'fixed' && !/^(?:-|\/(?:dev|proc)\/.*)$/.test(argv[1] ?? '-')
+        if ((name === 'source' || name === '.') && pipelineIndex > 0 && !ownScript) dynamic.push({ kind: 'pipe-to-interpreter' })
+        const ownInput = inBlock && (stdinText !== undefined || (stdinFile !== undefined && !/[$*?]|^\/(?:dev|proc)\//.test(stdinFile)))
 
         // Program read from stdin of a later pipeline stage (`… | sh`, `… | python3 -`).
-        if (pipelineIndex > 0 && (STDIN_INTERPRETERS.has(name) || /^python[0-9.]+$/.test(name))) {
+        if (pipelineIndex > 0 && !ownInput && (STDIN_INTERPRETERS.has(name) || /^python[0-9.]+$/.test(name))) {
           if (readsProgram(name, argv.slice(1))) {
             dynamic.push({ kind: 'pipe-to-interpreter' })
           }
@@ -1545,7 +1640,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
             merge(analyze(stdinText, depth + 1, opts, { dir: runsIn, path: ownPath }))
           } else if (readsStdin && (fam0 || STDIN_INTERPRETERS.has(name))) {
             if (stdinDynamic) dynamic.push({ kind: 'interpreter-string-dynamic' })
-            if (fam0) inlineCode.push({ interpreter: fam0, code: stdinText })
+            if (fam0) inlineCode.push({ interpreter: fam0, code: stdinText, by: cmd })
             else if (name === 'pwsh' || name === 'powershell') mergePowerShell(stdinText)
           }
         }
@@ -1589,12 +1684,14 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
             // `$PWD` is a path, not code.
             if (hasVar(assigned.has('PWD') ? code : code.split(VAR_MARK + 'PWD' + VAR_MARK).join('')) || SUBST_RE.test(code)) dynamic.push({ kind: 'interpreter-string-dynamic' })
           }
-          if (programs.length > 0) inlineCode.push({ interpreter: fam, code: programs.map(showVars).join('\n') })
+          if (programs.length > 0) inlineCode.push({ interpreter: fam, code: programs.map(showVars).join('\n'), by: cmd })
         }
       }
     }
+    if (CLOSES_BLOCK.has(words[0])) blocks.pop()
     if (words[0] === '}' && groups.length > 0 && groups[groups.length - 1].brace) {
-      const { body: own } = groups.pop()!
+      const { body: own, blocks: outer } = groups.pop()!
+      blocks.length = Math.min(blocks.length, outer ?? 0)
       if (own) later.push({ commands: commands.slice(own.from), moves: own.moves })
     }
     if (seg.endOp) {
@@ -1608,9 +1705,10 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       const last = words[words.length - 1]
       const array = last !== undefined && /^([A-Za-z_]\w*)\+?=$/.exec(last)
       if (array) arrayName = array[1]
-      else groups.push({ dir, path: pathState, stdin: body.every((w) => w === 'time') ? pipelineIndex : 0, brace: false, body: functionBody })
+      else groups.push({ dir, path: pathState, stdin: body.every((w) => w === 'time') ? pipelineIndex : groupStdin(), brace: false, body: functionBody, blocks: blocks.length })
     } else if (seg.endOp === ')' && !isPattern && body[0] !== 'case' && groups.length > 0 && !groups[groups.length - 1].brace) {
       const group = groups.pop()!
+      blocks.length = Math.min(blocks.length, group.blocks ?? 0)
       if (group.body) later.push({ commands: commands.slice(group.body.from), moves: group.body.moves })
       dir = group.dir
       pathState = group.path
@@ -1619,26 +1717,43 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     pipelineIndex = seg.endOp === '|' || seg.endOp === '|&' ? pipelineIndex + 1 : groupStdin()
   }
   // A trap or a function runs later, where the line is then.
-  for (const l of later) if (moves > l.moves) for (const c of l.commands) c.dir = null
+  for (const l of later) {
+    if (moves <= l.moves) continue
+    for (const c of l.commands) {
+      c.dir = null
+      if (c.shellDir) c.shellDir = { dir: null }
+    }
+  }
   // A substitution runs in the folder the line has moved to by then; its own order against `cd` is not tracked.
   if (cwdChanged) {
-    for (const c of commands.slice(0, nestedCount)) {
-      // Its own `cd sub` starts from there too.
+    // Its own `cd sub` starts from there too.
+    const seenFrom = (c: { dir?: string | null; maybeIn?: Array<string | null> }) => {
       const own = [c.dir === undefined ? '' : c.dir, ...(c.maybeIn ?? [])]
-      const from = movedTo.flatMap((d) => own.map((o) => (o === '' ? d : o === null ? null : inFolder(d, o))))
+      return movedTo.flatMap((d) => own.map((o) => (o === '' ? d : o === null ? null : inFolder(d, o))))
+    }
+    for (const c of commands.slice(0, nestedCount)) {
+      const from = seenFrom(c)
       const inner = c.dir
       if (typeof inner !== 'string' || movedTo.some((d) => inFolder(d, inner) !== inner)) c.dir = null
+      if (c.shellDir) c.shellDir = { dir: null }
       c.maybeIn = [...new Set([...from, ...(c.maybeIn ?? [])])].slice(0, MAX_PATH_STATES)
     }
-    for (const w of fileWrites.slice(0, nestedWrites)) if (w.dir === undefined) w.dir = null
+    for (const w of fileWrites.slice(0, nestedWrites)) {
+      w.maybeIn = [...new Set([...seenFrom(w), ...(w.maybeIn ?? [])])].slice(0, MAX_PATH_STATES)
+      if (w.dir === undefined) w.dir = null
+    }
   } else if (inherited.dir !== undefined) {
     // It never moved: the folder it was given.
     const from = (d: string | null | undefined) => (d === undefined ? inherited.dir : d === null ? null : inFolder(inherited.dir, d))
     for (const c of commands.slice(0, nestedCount)) {
       c.dir = from(c.dir)
+      if (c.shellDir) c.shellDir = { dir: from(c.shellDir.dir) }
       c.maybeIn = [inherited.dir, ...(c.maybeIn ?? []).map((d) => from(d) ?? null)]
     }
-    for (const w of fileWrites.slice(0, nestedWrites)) w.dir = from(w.dir)
+    for (const w of fileWrites.slice(0, nestedWrites)) {
+      w.dir = from(w.dir)
+      if (w.maybeIn) w.maybeIn = w.maybeIn.map((d) => from(d) ?? null)
+    }
   }
   // The same for PATH: it sees one of the values the line gave it.
   if (pathStates.length > 0) {
@@ -1656,6 +1771,9 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
   if (data.length > 0) result.data = data
   if (heredocs.length > 0) result.heredocs = heredocs
   if (otherWrites.length > 0) result.otherWrites = otherWrites
+  if (steps.length > 0) result.steps = steps
+  if (groupWrites.length > 0) result.groupWrites = groupWrites
+  if (own.length > 0) result.own = { commands: own, parts: partsWithoutData, nested: extraWithoutData, redirected }
   if (hasData) result.withoutData = [partsWithoutData.filter(Boolean).join(' ').trim(), ...extraWithoutData].filter(Boolean).join(' ; ')
   return result
 }

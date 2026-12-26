@@ -15,6 +15,8 @@ interface ProgramParts {
     text: string
     /** `'.env .env.local'.split()`: a part of it is used by itself. */
     taken: boolean
+    /** Where its `''` stands in `code`. Absent = the string itself is part of the code. */
+    at?: number
   }>
 }
 
@@ -51,6 +53,7 @@ function pythonParts(src: string): ProgramParts | null {
   if (OTHER_LINE_END_RE.test(src)) return null
   const literals: ProgramParts['literals'] = []
   const code: string[] = []
+  let length = 0
   let word = ''
   for (let i = 0; i < src.length; ) {
     const c = src[i]
@@ -61,6 +64,7 @@ function pythonParts(src: string): ProgramParts | null {
     if (c !== '"' && c !== "'") {
       word = /\w/.test(c) ? word + c : ''
       code.push(c)
+      length++
       i++
       continue
     }
@@ -72,9 +76,11 @@ function pythonParts(src: string): ProgramParts | null {
     const { text, end } = read
     // Since Python 3.12 a value inside an f-string can hold quotes of its own: `f"{d["a"]}"`.
     if (isPrefix && /[ft]/i.test(word) && (text.match(/\{/g)?.length ?? 0) !== (text.match(/\}/g)?.length ?? 0)) return null
-    code.push(isPrefix && /[ft]/i.test(word) ? src.slice(i, end) : "''")
+    const formatted = isPrefix && /[ft]/i.test(word)
+    code.push(formatted ? src.slice(i, end) : "''")
+    literals.push({ text, taken: TAKEN_RE.test(src.slice(end, end + 60)), ...(formatted ? {} : { at: length }) })
+    length += formatted ? end - i : 2
     word = ''
-    literals.push({ text, taken: TAKEN_RE.test(src.slice(end, end + 60)) })
     i = end
   }
   return { code: code.join(''), literals }
@@ -111,8 +117,10 @@ function scriptParts(src: string): ProgramParts | null {
   const literals: ProgramParts['literals'] = []
   const code: string[] = []
   let line = ''
+  let length = 0
   const add = (t: string) => {
     code.push(t)
+    length += t.length
     line = (line + t).slice(-80)
   }
   for (let i = 0; i < src.length; ) {
@@ -141,8 +149,8 @@ function scriptParts(src: string): ProgramParts | null {
       if (!read) return null
       // A module name, or the name of a member (`process['mainModule']`): part of the code.
       const named = /(?:\brequire\s*\(|\bimport\s*\(?|\bfrom)\s*$/.test(line) || (/[\w$)\]]\s*\[\s*$/.test(line) && !/\b(?:of|in|return|case)\s*\[\s*$/.test(line))
+      if (!named) literals.push({ text: read.text, taken: TAKEN_RE.test(src.slice(read.end, read.end + 60)), at: length })
       add(named ? src.slice(i, read.end) : "''")
-      if (!named) literals.push({ text: read.text, taken: TAKEN_RE.test(src.slice(read.end, read.end + 60)) })
       i = read.end
     } else {
       add(c)
@@ -199,4 +207,61 @@ export function programText(language: string, program: string): string | null {
 
 export function programStrings(language: Language, program: string): string[] {
   return partsOf(language, program)?.literals.map((l) => l.text) ?? []
+}
+
+/** Only modules that come with Node.js: a module of the project could run the text it is given. `node -e` also has them all as plain names. */
+const BUILT_IN_ONLY_RE = /^(?:node:)?(?:fs|fs\/promises|path|os|util|url|assert|assert\/strict|crypto|readline|events|perf_hooks)$/
+const OTHER_BUILT_IN_RE = /\b(?:child_process|vm|worker_threads|cluster|inspector|repl|net|http2?|https|dgram|tls|dns|module|wasi|sqlite|undici)\b|\bprocess\b(?!\s*\.\s*(?:argv|env|stdout|stderr|stdin|platform|arch|version|versions|cwd|exit|exitCode|hrtime|memoryUsage|uptime|pid)\b)/
+/** A function reached by a name that is put together (`fs[k](…)`). */
+const COMPUTED_CALL_RE = /\]\s*(?:\(|\.\s*(?:call|apply|bind)\b)|\bObject\s*\.\s*(?:values|entries)\b/
+
+/** The program itself loads nothing that could run a text it is given. */
+export function loadsOnlyBuiltIns(language: Language, program: string): boolean {
+  const code = partsOf(language, program)?.code
+  if (code === undefined) return false
+  if (language === 'python') return true // programText() has checked its imports
+  const names = [...code.matchAll(/(?:\brequire\s*\(\s*|\bfrom\s*|\bimport\s*)(['"])([^'"]*)\1/g)].map((m) => m[2])
+  return names.every((n) => BUILT_IN_ONLY_RE.test(n)) && !OTHER_BUILT_IN_RE.test(code) && !COMPUTED_CALL_RE.test(code)
+}
+
+const WRITES: Record<Language, RegExp> = {
+  python: /\bwrite\w*\b|\bdump\b|\bfile\s*=/,
+  node: /\b(?:write|append)\w*\b|\bcreateWriteStream\b/,
+}
+/** Other ways to write a file, or to give one a new name. With one of these the names on the line do not say enough. */
+const OTHER_WRITES: Record<Language, RegExp> = {
+  python: /\b(?:Path|pathlib|shutil|tempfile|fdopen|fileinput|io|renames?|link|symlink|mkfifo|dup2?)\b|\bos\s*\.\s*(?:open|write|replace)\b/,
+  node: /\b(?:createWriteStream|open\w*|write(?!File)\w*|rename\w*|copyFile\w*|cp|cpSync|symlink\w*|link\w*|promises)\b/,
+}
+const NAMED_WRITE: Record<Language, RegExp> = { python: /\bopen\b/g, node: /\b(?:write|append)File(?:Sync)?\b/g }
+
+/** What is printed goes somewhere else, or a file gets another name: `sys.stdout = open('x', 'w')`, `os.dup2`, a log file. */
+const TURNS_OUTPUT: Record<Language, RegExp> = {
+  python: /std(?:out|err)|\bdup2?\b|displayhook|\bf?chdir\b|\bchroot\b|\blogging\b|\b(?:shutil|tempfile|fdopen|fileinput|renames?|link|symlink\w*|hardlink\w*|mkfifo)\b|\bos\s*\.\s*(?:open|replace)\b/,
+  node: /\bstd(?:out|err)\b|\b(?:rename|copyFile|symlink|link|cp)(?:Sync)?\b|\bConsole\b|\b(?:File)?WriteStream\b|\bUtf8Stream\b/,
+}
+/** The plain uses of the two outputs. */
+const PLAIN_OUTPUT: Record<Language, RegExp> = {
+  python: /\bsys\s*\.\s*std(?:out|err)\s*\.\s*(?:write|writelines|flush|isatty|reconfigure|encoding)\b(?!\s*=[^=])|\bfile\s*=\s*sys\s*\.\s*std(?:out|err)\b(?!\s*\.)|\bdump\s*\([^()]{0,200},\s*sys\s*\.\s*std(?:out|err)\b(?!\s*\.)/g,
+  node: /\bprocess\s*\.\s*std(?:out|err)\s*\.\s*(?:write|isTTY|columns)\b(?!\s*=[^=])/g,
+}
+
+/** The files a program writes, when each is spelled out where it is written (`open('a.md', 'w')`). null = it may write others. */
+export function filesWritten(language: Language, program: string): string[] | null {
+  const parts = partsOf(language, program)
+  if (!parts) return null
+  const code = parts.code.replace(PLAIN_OUTPUT[language], (m) => ' '.repeat(m.length))
+  if (TURNS_OUTPUT[language].test(code)) return null
+  if (!WRITES[language].test(code)) return []
+  if (OTHER_WRITES[language].test(code)) return null
+  const files: string[] = []
+  for (const m of code.matchAll(NAMED_WRITE[language])) {
+    const bracket = /^\s*\(\s*/.exec(code.slice(m.index + m[0].length, m.index + m[0].length + 40))
+    const at = m.index + m[0].length + (bracket?.[0].length ?? 0)
+    const name = bracket ? parts.literals.find((l) => l.at === at)?.text : undefined
+    if (name === undefined || !/^\s*[,)]/.test(code.slice(at + 2, at + 40))) return null
+    files.push(name)
+  }
+  // Something is written, and not where a name stands: `print(x, file=f)`.
+  return files.length > 0 ? files : null
 }

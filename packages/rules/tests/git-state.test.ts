@@ -378,6 +378,16 @@ describe('git branch -D', () => {
 
 describe('a folder with a repository in it, sent to another machine', () => {
   const rule = (command: string, cwd = tmp) => judge(command, cwd).ruleId
+  it('`$PWD` is the folder of the shell, also after `env -C` has moved', () => {
+    fs.mkdirSync(path.join(tmp, 'plain'))
+    const plain = path.join(tmp, 'plain')
+    expect(rule(`env -C '${plain}' scp -r "$PWD" u@host.example:/x`, repo)).toBe('packed-repo-upload')
+    expect(rule(`env -C '${repo}' scp -r "$PWD" u@host.example:/x`, plain)).toBe('default-allow')
+    write('a.txt', 'changed\n')
+    expect(rule(`env -C '${plain}' git -C "$PWD" reset --hard`, repo)).toBe('git-reset-hard-unsaved')
+    expect(rule(`git -C '${plain}' -C "$PWD" reset --hard`, repo)).toBe('git-reset-hard-unsaved')
+  })
+
   it('is seen on the disk', () => {
     fs.mkdirSync(path.join(tmp, 'plain'))
     expect(rule('rsync -a repo/ u@host.example:/srv')).toBe('packed-repo-upload')

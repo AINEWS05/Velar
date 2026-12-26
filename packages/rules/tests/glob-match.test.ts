@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { evaluate } from '../src/index'
+import { fastestMs } from './speed'
 import { globMatcher, isSlowPattern } from '../src/glob-match'
 
 /** Wildcards and patterns taken from the command being judged (2026-12-25). */
@@ -30,19 +31,20 @@ describe('globMatcher', () => {
   })
 
   it('a pattern made to be slow is judged in time', () => {
-    const start = performance.now()
-    expect(globMatcher('*a'.repeat(40) + 'z', { slashSensitive: true }).test('a'.repeat(200))).toBe(false)
-    for (const command of [
-      "ls -a | grep -E '((((((.+)+)+)+)+)+)+z' | xargs echo",
-      `ls -a | grep '${'a*'.repeat(30)}z' | xargs echo`,
-      `find . -name '${'*?'.repeat(30)}z' | xargs echo`,
-      `git ls-files '${'*a'.repeat(30)}z' | xargs echo`,
-      `find . -regex '${'.*'.repeat(30)}z' | xargs echo`,
-    ]) {
-      evaluate({ operationType: 'bash', command })
-      evaluate({ operationType: 'bash', command, shellDialect: 'auto' })
-    }
-    expect(performance.now() - start).toBeLessThan(2000)
+    const ms = fastestMs(2000, (mark) => {
+      expect(globMatcher('*a'.repeat(40) + 'z', { slashSensitive: true }).test('a'.repeat(200))).toBe(false)
+      for (const command of [
+        "ls -a | grep -E '((((((.+)+)+)+)+)+)+z' | xargs echo",
+        `ls -a | grep '${'a*'.repeat(30)}z' | xargs echo`,
+        `find . -name '${'*?'.repeat(30)}z' | xargs echo`,
+        `git ls-files '${'*a'.repeat(30)}z' | xargs echo`,
+        `find . -regex '${'.*'.repeat(30)}z' | xargs echo`,
+      ]) {
+        evaluate({ operationType: 'bash', command: mark + command })
+        evaluate({ operationType: 'bash', command: mark + command, shellDialect: 'auto' })
+      }
+    })
+    expect(ms).toBeLessThan(2000)
   })
 
   it.each([

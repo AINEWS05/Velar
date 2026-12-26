@@ -69,7 +69,7 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
       cliVersion: ownCliVersion(),
     }
     for (const r of resolved) enqueueAskEvidence(velarDir, buildAskEvidence(r, meta))
-    await flushAskEvidence(velarDir, { apiBaseUrl: resolveApiBaseUrl(config), token: config.token }, options.fetchImpl ?? fetch)
+    await flushAskEvidence(velarDir, { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId }, options.fetchImpl ?? fetch)
   } catch {
     // Observation must never break the host: swallow.
   }

@@ -568,56 +568,7 @@ describe('package_ci_config — package.json / lockfile writes', () => {
   })
 })
 
-// ── Benchmark: local judgement stays within 50ms ───────────────────────────
-
-
-/**
- * Steady-state cost of evaluating `ops`: one untimed warm-up pass (module
- * JIT, first-use regex compilation), then the MEDIAN of 5 timed passes.
- * A single cold pass on a shared CI runner measured JIT warm-up and machine
- * noise, not the per-judgement cost the 50ms budget is about (2026-12-03:
- * 59ms on ubuntu CI vs ~31ms cold / ~3ms warm locally for the same loop).
- */
-function steadyMs(ops: NormalizedOperation[]): number {
-  for (const op of ops) evaluate(op)
-  const runs: number[] = []
-  for (let r = 0; r < 5; r++) {
-    const start = performance.now()
-    for (const op of ops) evaluate(op)
-    runs.push(performance.now() - start)
-  }
-  return runs.sort((a, b) => a - b)[2]
-}
-
-describe('performance — 50ms local judgement budget (Phase 3, 30-rule catalog)', () => {
-  it('evaluates the single worst case (matches nothing until default-allow) well within 50ms, averaged over many runs', () => {
-    const worstCase: NormalizedOperation = { operationType: 'bash', command: 'echo this-matches-absolutely-nothing-in-the-catalog' }
-    const ITERATIONS = 5000
-    const start = performance.now()
-    for (let i = 0; i < ITERATIONS; i++) evaluate(worstCase)
-    const elapsed = performance.now() - start
-    const perCall = elapsed / ITERATIONS
-    // Single-call budget is 50ms; assert comfortably under that per call,
-    // and also assert the whole batch completed in well under 50ms * ITERATIONS
-    // would be trivially true, so the meaningful assertion is per-call.
-    expect(perCall).toBeLessThan(50)
-    // In practice this should be far below 1ms — a stricter bound catches
-    // any accidental O(n^2) regex backtracking introduced by a future rule.
-    expect(perCall).toBeLessThan(1)
-  })
-
-  it('evaluates 1000 mixed operations (matching various rules) in well under 50ms total', () => {
-    const ops: NormalizedOperation[] = Array.from({ length: 1000 }, (_, i) => {
-      const kind = i % 5
-      if (kind === 0) return { operationType: 'file_read', path: `/repo/src/file-${i}.ts` }
-      if (kind === 1) return { operationType: 'bash', command: 'git status' }
-      if (kind === 2) return { operationType: 'bash', command: 'terraform apply -auto-approve' }
-      if (kind === 3) return { operationType: 'file_write', path: '/repo/.env.production' }
-      return { operationType: 'bash', command: 'curl https://api.github.com' }
-    })
-    expect(steadyMs(ops)).toBeLessThan(50)
-  })
-})
+// The speed of the rules is measured in latency.test.ts.
 
 // ── MCP tool-call detection (2026-08-01) ────────────────────────────────────
 

@@ -1,0 +1,11 @@
+{
+  "name": "team-example",
+  "private": true,
+  "scripts": {
+    "velar:init": "velar init",
+    "velar:test": "velar test"
+  },
+  "devDependencies": {
+    "@usevelar/cli": "^0.5.0"
+  }
+}

@@ -5,6 +5,7 @@ import { buildGuardedHookCommand, buildPlainHookCommand, chooseHookShell, detect
 import { writeInstallReceipt, type InstallReceipt } from './install-receipt'
 import { ownCliVersion } from './cli-version'
 import { detectClaudeCodeVersion, supportedHookFields } from './claude-code-version'
+import { VENDORED_CLI_ENTRY_RE } from './package-name'
 
 /**
  * The exact command Claude Code invoked for a PreToolUse hook before 0.2.0.
@@ -96,38 +97,53 @@ export function isVelarPostHookCommand(command: unknown): command is string {
 export const VELAR_POST_HOOK_EVENTS = ['PostToolUse', 'PostToolUseFailure'] as const
 export const VELAR_POST_HOOK_MATCHER = 'Bash|PowerShell'
 
+/** Says at the end of a session how many operations Velar did not see (commands/hook-session-end.ts, 0.5.1). */
+const VELAR_SESSION_END_COMMAND_RE = new RegExp(`(?:${VENDORED_CLI_ENTRY_RE.source}` + String.raw`|(?:^|[\s"\\/])velar(?:\.cmd|\.exe)?)"? hook session-end(?:; exit \$LASTEXITCODE)?$`)
+export const VELAR_SESSION_END_EVENT = 'SessionEnd'
+/** Seconds. Claude Code gives the hooks of this event 1.5 together unless one asks for more; a long log takes longer the first time. */
+const SESSION_END_TIMEOUT = 5
+export function isVelarSessionEndCommand(command: unknown): command is string {
+  return typeof command === 'string' && VELAR_SESSION_END_COMMAND_RE.test(command.trim())
+}
+
+/** Makes `hooks` contain exactly one Velar group for the end of a session. Other handlers are left alone. Returns true if anything changed. */
+export function ensureVelarSessionEndHook(hooks: Record<string, unknown>, handler: Record<string, unknown>): boolean {
+  return ensureObservingHook(hooks, VELAR_SESSION_END_EVENT, undefined, { ...handler, timeout: SESSION_END_TIMEOUT }, isVelarSessionEndCommand)
+}
+
 /**
  * Makes `hooks` contain exactly one Velar post-hook group per event, running
  * `postCommand`. Other handlers are left alone. Returns true if anything changed.
  */
 export function ensureVelarPostHooks(hooks: Record<string, unknown>, postCommand: string, postHandler: Record<string, unknown> = { type: 'command', command: postCommand }): boolean {
-  let changed = false
-  for (const ev of VELAR_POST_HOOK_EVENTS) {
-    const groups = Array.isArray(hooks[ev]) ? [...(hooks[ev] as unknown[])] : []
-    const isExact = (g: unknown) => {
-      const o = g as Record<string, unknown> | null
-      const list = o?.hooks
-      return !!o && o.matcher === VELAR_POST_HOOK_MATCHER && Array.isArray(list) && list.length === 1 && isExactVelarHandler(list[0], postHandler)
-    }
-    const velarGroups = groups.filter((g) => {
-      const list = (g as Record<string, unknown> | null)?.hooks
-      return Array.isArray(list) && list.some((h) => isVelarPostHookCommand((h as Record<string, unknown> | null)?.command))
-    })
-    if (velarGroups.length === 1 && isExact(velarGroups[0])) continue
-    const others = groups
-      .map((g) => {
-        const o = g as Record<string, unknown> | null
-        if (!o || !Array.isArray(o.hooks)) return g
-        const kept = (o.hooks as unknown[]).filter((h) => !isVelarPostHookCommand((h as Record<string, unknown> | null)?.command))
-        return kept.length === (o.hooks as unknown[]).length ? g : kept.length === 0 ? null : { ...o, hooks: kept }
-      })
-      .filter((g) => g !== null)
-    // No launch guard and no onFailure: this hook only records evidence, and
-    // a failure to start must not stop the user's work.
-    hooks[ev] = [...others, { matcher: VELAR_POST_HOOK_MATCHER, hooks: [{ ...postHandler }] }]
-    changed = true
+  return VELAR_POST_HOOK_EVENTS.map((ev) => ensureObservingHook(hooks, ev, VELAR_POST_HOOK_MATCHER, postHandler, isVelarPostHookCommand)).some(Boolean)
+}
+
+/** One group of Velar's for a hook that only looks on. `matcher` undefined: the event has none. */
+function ensureObservingHook(hooks: Record<string, unknown>, ev: string, matcher: string | undefined, handler: Record<string, unknown>, isOwn: (command: unknown) => boolean): boolean {
+  const groups = Array.isArray(hooks[ev]) ? [...(hooks[ev] as unknown[])] : []
+  const isExact = (g: unknown) => {
+    const o = g as Record<string, unknown> | null
+    const list = o?.hooks
+    return !!o && o.matcher === matcher && Array.isArray(list) && list.length === 1 && isExactVelarHandler(list[0], handler)
   }
-  return changed
+  const velarGroups = groups.filter((g) => {
+    const list = (g as Record<string, unknown> | null)?.hooks
+    return Array.isArray(list) && list.some((h) => isOwn((h as Record<string, unknown> | null)?.command))
+  })
+  if (velarGroups.length === 1 && isExact(velarGroups[0])) return false
+  const others = groups
+    .map((g) => {
+      const o = g as Record<string, unknown> | null
+      if (!o || !Array.isArray(o.hooks)) return g
+      const kept = (o.hooks as unknown[]).filter((h) => !isOwn((h as Record<string, unknown> | null)?.command))
+      return kept.length === (o.hooks as unknown[]).length ? g : kept.length === 0 ? null : { ...o, hooks: kept }
+    })
+    .filter((g) => g !== null)
+  // No launch guard and no onFailure: these hooks only record or report, and
+  // a failure to start must not stop the user's work.
+  hooks[ev] = [...others, { ...(matcher === undefined ? {} : { matcher }), hooks: [{ ...handler }] }]
+  return true
 }
 
 function timestampForFilename(): string {
@@ -170,8 +186,8 @@ export function removeMatchingHooks(
   const hooksObj = hooks as Record<string, unknown>
   let removedAny = false
   const nextHooks: Record<string, unknown> = { ...hooksObj }
-  // PreToolUse (both vendors) plus Claude Code's observation-only post hooks.
-  for (const ev of ['PreToolUse', ...VELAR_POST_HOOK_EVENTS]) {
+  // PreToolUse (both vendors) plus Claude Code's hooks that only look on.
+  for (const ev of ['PreToolUse', ...VELAR_POST_HOOK_EVENTS, VELAR_SESSION_END_EVENT]) {
     const groups = hooksObj[ev]
     if (!Array.isArray(groups)) continue
     let removed = false
@@ -207,7 +223,7 @@ export function removeMatchingHooks(
 export function removeVelarHooks(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: boolean } {
   return removeMatchingHooks(settings, (h) => {
     const c = !!h && typeof h === 'object' ? (h as Record<string, unknown>).command : undefined
-    return isVelarHookCommand(c) || isVelarPostHookCommand(c)
+    return isVelarHookCommand(c) || isVelarPostHookCommand(c) || isVelarSessionEndCommand(c)
   })
 }
 
@@ -304,6 +320,13 @@ export function runInit(
   const hookHandler = buildVelarPreToolUseHandler(hookCommand, hookShell, platform, hookFields)
   const postHookCommand = buildPlainHookCommand(invocation.executable, vendorEntryPath, 'post-tool-use', hookShell)
   const postHookHandler: Record<string, unknown> = { type: 'command', command: postHookCommand, ...shellField(hookShell, platform, hookFields) }
+  // PowerShell turns every exit code but 0 into 1, and only 2 shows what this hook says.
+  const endHookCommand = buildPlainHookCommand(invocation.executable, vendorEntryPath, 'session-end', hookShell) + (hookShell === 'powershell' ? '; exit $LASTEXITCODE' : '')
+  const endHookHandler: Record<string, unknown> = { ...postHookHandler, command: endHookCommand }
+  const ensureObserving = (h: Record<string, unknown>) => {
+    const post = ensureVelarPostHooks(h, postHookCommand, postHookHandler)
+    return ensureVelarSessionEndHook(h, endHookHandler) || post
+  }
 
   // Migrate away a stale Velar entry from the pre-4a shared-settings.json
   // location, if one exists — never leave a duplicate hook installed in
@@ -359,10 +382,10 @@ export function runInit(
     const group = preToolUse[existingGroupIndex] as Record<string, unknown>
     const hookList = group.hooks as Array<Record<string, unknown>>
     const alreadyExact = hookList.some((h) => isExactVelarHandler(h, hookHandler))
-    // The post hooks (ask evidence) may be missing on an install from before 2026-12-01.
-    const postHooksExact = !ensureVelarPostHooks({ ...hooks }, postHookCommand, postHookHandler)
+    // The post hooks (ask evidence) may be missing on an install from before 2026-12-01, the one for the end of a session before 0.5.1.
+    const observingExact = !ensureObserving({ ...hooks })
 
-    if (alreadyExact && postHooksExact) {
+    if (alreadyExact && observingExact) {
       const receiptPath = writeReceipt()
       return {
         settingsPath,
@@ -398,7 +421,7 @@ export function runInit(
     }
     preToolUse[existingGroupIndex] = updatedGroup
     hooks.PreToolUse = preToolUse
-    ensureVelarPostHooks(hooks, postHookCommand, postHookHandler)
+    ensureObserving(hooks)
     settings.hooks = hooks
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
     const receiptPath = writeReceipt(backupPath)
@@ -432,7 +455,7 @@ export function runInit(
     hooks: [hookHandler],
   })
   hooks.PreToolUse = preToolUse
-  ensureVelarPostHooks(hooks, postHookCommand, postHookHandler)
+  ensureObserving(hooks)
   settings.hooks = hooks
 
   fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { evaluate } from '@usevelar/rules'
 import type { ApprovalMethod, Decision } from '@usevelar/shared'
 import { classifyPayload } from '../classify'
+import { startJudging } from '../judged-log'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { denyMessage } from '../deny-message'
@@ -52,7 +53,8 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
 
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
   const inputProblem = parsed.ok ? checkToolPayload('claude-code', parsed.payload) : parsed.problem
-  const payload: unknown = parsed.ok ? parsed.payload : {}
+  const payload: Record<string, unknown> = parsed.ok ? parsed.payload : {}
+  const judged = startJudging('claude-code', payload)
   const classified = classifyPayload(payload)
   // Unreadable input: log no detail of it — only that it was unreadable.
   const operation: NormalizedOperation = inputProblem ? { operationType: 'unclassified' } : classified.operation
@@ -64,7 +66,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const isSelfTest = process.env.VELAR_HOOK_SELF_TEST === '1'
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token } : null
+  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   async function finalize(params: {
     decision: Decision
@@ -118,6 +120,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   }
 
   if (inputProblem) {
+    judged('critical')
     warn(`✖ ${hookInputUnreadableMessage()} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})\n`)
     await finalize({ decision: 'blocked', approvalMethod: 'none', ruleId: HOOK_INPUT_UNREADABLE_RULE_ID, riskLevel: 'critical' })
     return 2
@@ -141,6 +144,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   ) {
     riskLevel = 'critical'
   }
+  judged(riskLevel)
 
   if (riskLevel === 'allow') {
     await finalize({ decision: 'allowed', approvalMethod: 'none', ruleId, riskLevel })

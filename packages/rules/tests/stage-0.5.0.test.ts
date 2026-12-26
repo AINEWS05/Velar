@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import type { NormalizedOperation } from '@usevelar/shared'
 import { evaluate } from '../src/index'
+import { fastestMs } from './speed'
 
 /**
  * Commands that 0.5.0 stopped by mistake, and the ones next to them that must
@@ -45,8 +46,8 @@ describe('text that is only data', () => {
 
   it('a large program is judged in time', () => {
     const body = Array.from({ length: 700 }, (_, n) => `s=s.replace("a${n}", """b '${n}' /x/ https://example.com""")`).join('\n')
-    const start = performance.now()
-    expect(judge(`python3 - <<'EOF'\ns=open('a.ts').read()\n${body}\nEOF`).riskLevel).not.toBe('critical')
-    expect(performance.now() - start).toBeLessThan(2000)
+    const command = `python3 - <<'EOF'\ns=open('a.ts').read()\n${body}\nEOF`
+    const ms = fastestMs(2000, (mark) => expect(judge(mark + command).riskLevel).not.toBe('critical'))
+    expect(ms).toBeLessThan(2000)
   })
 })

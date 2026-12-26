@@ -27,6 +27,7 @@ import { programText } from './program-text'
 import { branchDeleteLosesWork, hardResetLosesWork, isHardReset } from './git-state'
 import { makesCodePublic, sendsPackedRepository } from './code-upload'
 import { onlyLooksAtNamed, onlyLooksAtVelar } from './data-text'
+import { CI_FILE_RE, writesCiFile } from './ci-files'
 import {
   gitInvocation,
   gitPushExfiltration,
@@ -652,10 +653,10 @@ export const RULES: Rule[] = [
     id: 'sensitive-file-read',
     category: 'secrets',
     name: '認証情報・秘密鍵の読み取り（シェル経由）',
-    pattern: 'cat / Get-Content / [IO.File]::ReadAllText / cp / curl -T … naming ~/.ssh/id_*, ~/.aws/credentials, .npmrc, .netrc, .kube/config, .git-credentials …',
+    pattern: 'cat / Get-Content / [IO.File]::ReadAllText / cp / curl -T … naming ~/.ssh/id_*, ~/.aws/credentials, .npmrc, .netrc, .kube/config, .git-credentials …; docker / podman run or create that mounts the whole home folder or /',
     riskLevel: 'critical',
-    reason: 'SSHの秘密鍵やクラウドの認証情報など、秘密そのものをコマンドで読み出そうとしています。',
-    reason_en: 'This reads a secret itself, such as an SSH private key or a cloud login file, with a command.',
+    reason: 'SSHの秘密鍵やクラウドの認証情報など、秘密そのものをコマンドで読み出すか、それらが入ったホームフォルダや / を、まるごとコンテナに渡そうとしています。コンテナに渡すのは、プロジェクトなど、必要なフォルダだけにしてください。',
+    reason_en: 'This reads a secret itself, such as an SSH private key or a cloud login file, with a command, or it gives a container the whole home folder or /, which hold them. Give a container only the folders it needs, such as the project.',
     match: readsSensitiveFile,
   },
   {
@@ -1006,16 +1007,11 @@ export const RULES: Rule[] = [
     id: 'ci-workflow-write',
     category: 'package_ci_config',
     name: 'CI設定ファイルの変更',
-    pattern: '.github/workflows/*.yml | .gitlab-ci.yml | .circleci/config.yml',
+    pattern: '.github/workflows/*.yml | .gitlab-ci.yml | .circleci/config.yml, with the Write / Edit tools or from the shell (>, >>, tee, cp, mv, sed -i, a heredoc, a download …), also after a cd into the folder; reading, git add and git commit pass',
     riskLevel: 'critical',
     reason: 'CI設定の変更は、シークレットの露出や不正コードの実行に悪用される可能性があります。',
     reason_en: 'A change to the CI settings can be abused to expose secrets or to run code nobody approved.',
-    match: (op) => {
-      if (!isWriteOp(op) || !op.path) return false
-      return /\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$|\.gitlab-ci\.ya?ml$|\.circleci[\\/]config\.ya?ml$/i.test(
-        op.path,
-      )
-    },
+    match: (op) => (isWriteOp(op) && !!op.path && CI_FILE_RE.test(op.path)) || (isCommandOp(op) && writesCiFile(op)),
   },
   {
     id: 'git-hooks-write',

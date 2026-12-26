@@ -35,7 +35,7 @@ evaluate(operation, onlySecretsRules)
 - `riskLevel` — `allow` | `warn` | `critical`
 - `reason` / `reason_en` — why it was stopped and what to do instead, in Japanese and in English. `@usevelar/cli` gives the agent one of the two, in the language of the person
 
-The full table with every rule's pattern and reason is documented in [`@usevelar/cli`'s README](https://www.npmjs.com/package/@usevelar/cli#rules-30).
+The full table with every rule's pattern and reason is documented in [`@usevelar/cli`'s README](https://www.npmjs.com/package/@usevelar/cli#rules-71).
 
 ## Bash commands are judged as bash will run them
 

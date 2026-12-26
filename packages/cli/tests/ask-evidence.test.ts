@@ -131,6 +131,14 @@ describe('ask evidence — own queue, never blocks the regular one', () => {
     expect(await flushAskEvidence(velarDir, { apiBaseUrl: 'https://api.test', token: 't' }, fetchWith(503))).toEqual({ sent: 0, dropped: 0, remaining: 2 })
   })
 
+  it('what belongs to another organization than the login is kept, not sent', async () => {
+    queued(2)
+    const seen: string[] = []
+    expect(await flushAskEvidence(velarDir, { apiBaseUrl: 'https://api.test', token: 't', orgId: 'another' }, fetchWith(403, seen))).toEqual({ sent: 0, dropped: 0, remaining: 2 })
+    expect(seen).toEqual([])
+    expect(await flushAskEvidence(velarDir, { apiBaseUrl: 'https://api.test', token: 't', orgId: META.tenantId }, fetchWith(202, seen))).toEqual({ sent: 2, dropped: 0, remaining: 0 })
+  })
+
   it('nothing is ever written to the regular event queue', async () => {
     queued(1)
     await flushAskEvidence(velarDir, { apiBaseUrl: 'https://api.test', token: 't' }, fetchWith(400))

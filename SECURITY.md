@@ -39,7 +39,7 @@ Velar is not a sandbox. It judges the text of a command before it runs. The form
 | Version | Fixes |
 |---|---|
 | `@usevelar/*` 0.5.x | Yes |
-| `@velar-dev/*` (0.4.7 and earlier) | No. [Move to `@usevelar/cli`](./README.md#moving-from-velar-devcli) |
+| `@velar-dev/*` (0.4.7 and earlier) | No. [Move to `@usevelar/cli`](./docs/moving.md) |
 
 ## Checking what you installed
 

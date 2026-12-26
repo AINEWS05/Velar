@@ -14,6 +14,14 @@ Velar is developed in a private repository. This one is a copy of the three publ
 
 By sending a change you agree that it is published under the [MIT License](./LICENSE).
 
+| | |
+|---|---|
+| [`packages/cli`](./packages/cli) | `@usevelar/cli`: the `velar` command and the hooks |
+| [`packages/rules`](./packages/rules) | `@usevelar/rules`: the rules, usable on their own |
+| [`packages/shared`](./packages/shared) | `@usevelar/shared`: types and the format of reports |
+| [`conformance`](./conformance) | The test lists as JSON, for any tool |
+| [`examples`](./examples), [`docs`](./docs) | Examples, and what the README leaves out |
+
 ## Setting up
 
 You need Node.js 20 or later, [pnpm](https://pnpm.io/) and git.
@@ -33,6 +41,7 @@ pnpm --filter @usevelar/cli test:verify   # slower: runs the test list through t
   - `runs.txt`: ordinary commands that must go through
   - `stopped.txt`: commands that must be stopped
 - A new way to do harm also goes into `packages/rules/src/guardfall-corpus.ts`. A form that cannot be caught goes into `KNOWN_LIMITS` there, with the reason.
+- `conformance/*.json` is made from these lists. After a change, run `pnpm build && node conformance/generate.mjs`.
 - When you make Velar stricter, add ordinary commands that look similar to `runs.txt`, so that they keep going through.
 
 **Never run the dangerous commands.** The tests pass them to the rules as text. Use invented secrets, a temporary home folder, and addresses such as `example.com`.
@@ -52,6 +61,6 @@ Velar を見てくださって、ありがとうございます。
 
 **このリポジトリについて:** 開発は非公開のリポジトリで行い、ここには公開している3つのパッケージの写しを、版を出すたびに置いています。Pull Request は読みますが、変更は非公開のリポジトリで行い、次の版でここに入ります。小さな直し以外は、先に Issue で相談してください。送っていただいた変更は、MIT ライセンスで公開します。
 
-**ルールを直す時:** 先に `packages/rules/tests/cases/` の一覧(`runs.txt` は通すもの、`stopped.txt` は止めるもの)にコマンドを足します。厳しくする時は、似ている普段のコマンドを `runs.txt` に足して、通ることを確かめます。止められない形は `guardfall-corpus.ts` の `KNOWN_LIMITS` に、理由と一緒に書きます。
+**ルールを直す時:** 先に `packages/rules/tests/cases/` の一覧(`runs.txt` は通すもの、`stopped.txt` は止めるもの)にコマンドを足します。厳しくする時は、似ている普段のコマンドを `runs.txt` に足して、通ることを確かめます。止められない形は `guardfall-corpus.ts` の `KNOWN_LIMITS` に、理由と一緒に書きます。一覧を変えたら、`pnpm build && node conformance/generate.mjs` で JSON も作り直します。
 
 **危険なコマンドは、絶対に実行しないでください。** テストは、文字列として判定に渡すだけです。

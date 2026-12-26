@@ -143,6 +143,8 @@ async function post(config: ReporterConfig, event: LifecycleEvent, fetchImpl: Fe
 export async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn, deadlineMs?: number): Promise<void> {
   const deadline = deadlineMs ?? Date.now() + SEND_BUDGET_MS
   for (const item of readLifecycleQueue(velarDir)) {
+    // Of another organization: it waits for a login to that one, like the events in reporter.ts.
+    if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
     if (Date.now() >= deadline || (await post(config, item, fetchImpl)) === 'failed') return
     // Read again: another hook may have added one in the meantime.
     writeLifecycleQueue(velarDir, readLifecycleQueue(velarDir).filter((e) => e.eventId !== item.eventId))

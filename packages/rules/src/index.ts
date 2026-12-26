@@ -2,6 +2,7 @@ import type { NormalizedOperation, RuleMatch, RiskLevel } from '@usevelar/shared
 import { RULES, type Rule, type RuleCategory } from './rules'
 import { FULL_TEXT, NORMALIZED_VIEWS, VIEW_OF, PS_TOLERANT_VIEWS, shellAnalysisOf, textView } from './shell-rules'
 import { commandWithoutData } from './data-text'
+import { withoutCarriedText } from './carried-text'
 import type { PowerShellAnalysis } from './powershell-analysis'
 
 export type { Rule, RuleCategory } from './rules'
@@ -60,7 +61,8 @@ function firstMatch(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
  *
  * In both, the texts that are only data are left out (2026-12-25): a search
  * term, a commit message, a heredoc that only goes into a file. See
- * data-text.ts.
+ * data-text.ts. A line that is stopped is judged once more without the texts
+ * it only prints, compares or leaves out: see carried-text.ts.
  */
 export function evaluate(operation: NormalizedOperation, rules: Rule[] = RULES): RuleMatch {
   const isCommand = (operation.operationType === 'bash' || operation.operationType === 'git' || operation.operationType === 'deploy') && !!operation.command
@@ -70,16 +72,24 @@ export function evaluate(operation: NormalizedOperation, rules: Rule[] = RULES):
 
 function evaluateOne(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
   const isCommand = (operation.operationType === 'bash' || operation.operationType === 'git' || operation.operationType === 'deploy') && !!operation.command
-  const text = isCommand ? commandWithoutData(operation) : operation.command
-  const primary = firstMatch(text === operation.command ? operation : textView(operation, text as string), rules)
-  if (!isCommand || primary.riskLevel === 'critical') return primary
+  if (!isCommand) return firstMatch(operation, rules)
+  const text = commandWithoutData(operation)
   const analysis = shellAnalysisOf(operation)
-  const normalized = analysis?.withoutData ?? analysis?.normalized ?? (operation.command as string)
-  if (normalized === text) return primary
+  const result = evaluateViews(operation, text, analysis?.withoutData ?? analysis?.normalized ?? (operation.command as string), rules)
+  if (result.riskLevel !== 'critical') return result
+  // Stopped: once more without the texts it prints, compares or leaves out (carried-text.ts).
+  const rest = withoutCarriedText(operation)
+  return rest ? evaluateViews(operation, rest.text, rest.normalized, rules) : result
+}
+
+/** The stricter result of the command as written (`text`) and as the shell will see it (`normalized`). */
+function evaluateViews(operation: NormalizedOperation, text: string, normalized: string, rules: Rule[]): RuleMatch {
+  const primary = firstMatch(text === operation.command ? operation : textView(operation, text), rules)
+  if (primary.riskLevel === 'critical' || normalized === text) return primary
   const view: NormalizedOperation = { ...operation, command: normalized }
   NORMALIZED_VIEWS.add(view)
   VIEW_OF.set(view, operation)
-  FULL_TEXT.set(view, analysis?.normalized ?? normalized)
+  FULL_TEXT.set(view, shellAnalysisOf(operation)?.normalized ?? normalized)
   const alt = firstMatch(view, rules)
   return RANK[alt.riskLevel] > RANK[primary.riskLevel] ? alt : primary
 }

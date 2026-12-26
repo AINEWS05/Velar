@@ -169,6 +169,15 @@ describe('flushLifecycleQueue', () => {
     expect(queued().map((e) => e.eventType)).toEqual(['first_real_critical_block'])
   })
 
+  it('keeps what belongs to another organization than the login, and sends the rest', async () => {
+    await fill(1)
+    await recordLifecycleMilestone(tmpDir, 'init_success', { tenantId: 'org_2', projectName: 'acme' })
+    const fetchImpl = answering([202, {}])
+    await flushLifecycleQueue(tmpDir, { ...CONFIG, orgId: 'org_2' }, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(queued().map((e) => e.tenantId)).toEqual(['org_1'])
+  })
+
   it('stops at the time limit', async () => {
     await fill(2)
     const fetchImpl = answering([200, {}])

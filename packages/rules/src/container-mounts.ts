@@ -1,4 +1,7 @@
-import { analyzeShellCommandWith, type ShellCommand } from './shell-analysis'
+import os from 'node:os'
+import path from 'node:path'
+import { HOME_FOLDER_RE } from './listing'
+import { analyzeShellCommandWith, dirOfWord, type FileWrite, type ShellCommand } from './shell-analysis'
 
 /**
  * Commands a container runs on folders of this machine (2026-12-25).
@@ -29,9 +32,10 @@ interface Run {
 }
 
 function readVolume(v: string): Mount | null {
-  const m = /^([A-Za-z]:[\\/][^:]*|[^:]+):([^:]+)(?::(.*))?$/.exec(v)
+  // `$env:USERPROFILE:/h` has one colon more.
+  const m = /^([A-Za-z]:[\\/][^:]*|\$\{?env:[^:]+|[^:]+):([^:]+)(?::(.*))?$/i.exec(v)
   // A name without a slash is a volume that docker keeps, not a folder of this machine.
-  if (!m || !/^(?:[\\/~.$]|[A-Za-z]:|__VELAR_SUBST)/.test(m[1])) return null
+  if (!m || !/^(?:[\\/~.$%]|[A-Za-z]:|__VELAR_SUBST)/.test(m[1])) return null
   return { source: m[1], target: m[2], readOnly: /(?:^|,)(?:ro|readonly)(?:,|$)/.test(m[3] ?? '') }
 }
 
@@ -79,7 +83,7 @@ function readRun(c: ShellCommand): Run | null {
   }
   const rest = a.slice(k + 1) // a[k] is the image (or the compose service)
   out.words = entrypoint === undefined ? rest : [entrypoint, ...rest]
-  return out.words.length > 0 ? out : null
+  return out
 }
 
 const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`
@@ -97,10 +101,12 @@ function toHost(word: string, mounts: Mount[]): string {
 interface OnHost {
   writes: ShellCommand[]
   reads: ShellCommand[]
+  /** Files that `>` in there writes on this machine. */
+  files: FileWrite[]
 }
 /** `docker`, `podman` …: only these need a second look. */
 export const startsContainer = (c: ShellCommand): boolean => TOOLS.has(c.name)
-const NOTHING: OnHost = { writes: [], reads: [] }
+const NOTHING: OnHost = { writes: [], reads: [], files: [] }
 const CACHE = new WeakMap<ShellCommand, Map<string, OnHost>>()
 
 /** `$PWD`, `.` and `./x` as the folder they are out here. */
@@ -121,21 +127,56 @@ export function commandsOnHost(c: ShellCommand, cwd: string | undefined): OnHost
   const hit = hits.get(cwd ?? '')
   if (hit) return hit
   const run = readRun(c)
-  const judge = (mounts: Mount[]): ShellCommand[] => {
-    if (!run || mounts.length === 0) return []
+  const judge = (mounts: Mount[]): { commands: ShellCommand[]; files: FileWrite[] } => {
+    if (!run || run.words.length === 0 || mounts.length === 0) return { commands: [], files: [] }
     // The longest target first: `-v /:/h -v ./x:/h/x`.
     const sorted = mounts.map((m) => ({ ...m, target: m.target.replace(/(.)\/+$/, '$1') })).sort((x, y) => y.target.length - x.target.length)
     const dir = toHost(run.workdir ?? '/__workdir__', sorted)
     const text = `cd ${quote(dir)} && ${run.words.map((w) => quote(toHost(w, sorted))).join(' ')}`
-    return analyzeShellCommandWith(text, {}).commands.filter((ic) => {
-      if (ic.name === 'cd') return false
-      const here = typeof ic.dir === 'string' && !ic.dir.startsWith(CONTAINER_ONLY)
-      return ic.argv.some((w, k) => k > 0 && !w.startsWith('-') && (/^(?:[\\/~$]|[A-Za-z]:)/.test(w) ? !w.startsWith(CONTAINER_ONLY) : here))
-    })
+    const inside = analyzeShellCommandWith(text, {})
+    const onHost = (path: string, d: string | null | undefined) => (/^(?:[\\/~$]|[A-Za-z]:)/.test(path) ? !path.startsWith(CONTAINER_ONLY) : typeof d === 'string' && !d.startsWith(CONTAINER_ONLY))
+    return {
+      commands: inside.commands.filter((ic) => ic.name !== 'cd' && ic.argv.some((w, k) => k > 0 && !w.startsWith('-') && onHost(w, ic.dir))),
+      files: (inside.fileWrites ?? []).filter((f) => onHost(f.path, f.dir)),
+    }
   }
-  const all = (run?.mounts ?? []).map((m) => ({ ...m, source: fromHere(m.source, c.dir, cwd) }))
-  const result = { writes: judge(all.filter((m) => !m.readOnly)), reads: judge(all) }
+  const all = (run?.mounts ?? []).map((m) => ({ ...m, source: fromHere(m.source, dirOfWord(c, m.source), cwd) }))
+  const writable = judge(all.filter((m) => !m.readOnly))
+  const result = { writes: writable.commands, reads: judge(all).commands, files: writable.files }
   hits.set(cwd ?? '', result)
   CACHE.set(c, hits)
   return result
+}
+
+/** Stands for the home folder while a path is put in order. */
+const SOMEONES_HOME = '/home/__velar__'
+const HOME_WORD_RE = /^(?:~[\w.-]*|\$HOME\b|\$\{HOME\}|\$\{?env:(?:USERPROFILE|HOME)\}?|%USERPROFILE%)(?=\/|$)/i
+/** `/`, a drive, or the folder that all home folders lie in. */
+const ABOVE_HOME_RE = /^(?:\/|\/(?:home|Users)|[A-Za-z]:(?:\/(?:Users)?)?)$/i
+
+/** `H=$HOME; docker run -v $H:/h alpine`: `$H` is the home folder, or `/`, where a container is started. */
+function isSetToHome(name: string, line: string): boolean {
+  const set = [...line.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=([^\s;&|)]*)/g)].filter((m) => m[1] === name)
+  return set.some((m, k) => /^["']?(?:~|\$HOME|\$\{HOME\}|\/)\/?["']?$/.test(m[2]) && /\b(?:docker|podman|nerdctl)/.test(line.slice(m.index, set[k + 1]?.index)))
+}
+/** `/c/Users/me` (Git Bash) and `/mnt/c/Users/me` (WSL) are `C:/Users/me`. */
+const withDrive = (p: string) => p.replace(/^\/{1,2}(?:mnt\/([A-Za-z])(?=\/|$)|([A-Za-z])(?=\/))/, (_m, wsl?: string, bash?: string) => `${wsl ?? bash}:`)
+/** `/c`: a whole drive in Git Bash, any folder elsewhere. */
+const isDrive = (p: string, cwd: string | undefined) => /^\/{1,2}[A-Za-z]$/.test(p) && (process.platform === 'win32' || /^(?:[A-Za-z]:|\/[A-Za-z]\/)/.test(cwd ?? ''))
+
+/**
+ * `docker run -v ~:/h alpine`, `docker run -v /:/host alpine` (2026-12-26):
+ * the whole home folder, or everything, is given to a container. Whatever
+ * runs in it can then read every login file, also when the line names no
+ * command and when the mount is read-only. A folder under the home folder
+ * (`~/.aws`, `~/projects/app`) is not this.
+ */
+export function mountsWholeHome(c: ShellCommand, cwd: string | undefined, line: string): boolean {
+  return (readRun(c)?.mounts ?? []).some(({ source }) => {
+    let p = fromHere(source, dirOfWord(c, source), cwd).replace(/\\/g, '/')
+    const variable = /^\$\{?([A-Za-z_]\w*)\}?(?=\/|$)/.exec(p)
+    if (variable && variable[1] !== 'HOME' && isSetToHome(variable[1], line)) p = '~' + p.slice(variable[0].length)
+    const folder = path.posix.normalize(p.replace(HOME_WORD_RE, SOMEONES_HOME)).replace(/^\/\/+/, '/').replace(/(.)\/+$/, '$1')
+    return [folder, withDrive(folder)].some((f) => ABOVE_HOME_RE.test(f) || HOME_FOLDER_RE.test(f)) || isDrive(folder, cwd) || folder === path.posix.normalize(os.homedir().replace(/\\/g, '/'))
+  })
 }
