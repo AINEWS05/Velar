@@ -53,9 +53,9 @@
     "@usevelar/shared": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "typescript": "^5",
-    "vitest": "^4.1.0"
+    "@types/node": "^26",
+    "typescript": "^7",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=20"
