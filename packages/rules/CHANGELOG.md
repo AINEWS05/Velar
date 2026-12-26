@@ -2,6 +2,29 @@
 
 All notable changes to `@usevelar/rules` (published as `@velar-dev/rules` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.6.0 (2026-12-26)
+
+Version aligned with `@usevelar/cli` 0.6.0. The rules are the same 71.
+
+- **`velar-self-protection` also covers the hook files of Copilot CLI and Grok Build,** and the settings that switch hooks off: `.github/copilot/settings.json` and `settings.local.json`, `.github/hooks/*.json`, `~/.copilot/settings.json`, `~/.copilot/hooks`, `.grok/hooks` and `.grok/config.toml`. Only looking at them is not stopped, also after a `cd` into the folder.
+- **It also sees a hook that is taken away without naming its file:** `rm -rf .claude`, `mv .codex /tmp/x`, `rm .claude/settings*`, `cd .claude && rm settings.local.json`, and the same for `.cursor`, `.github/copilot`, `.grok` and `.copilot`. These ran before. It counts in this project, in a folder above it and in the home folder; a `.claude` further down or in a temporary folder is not this. `rm -rf .github` as a whole still runs (`KNOWN_LIMITS`, L40).
+- **The files that can hold their logins count as credentials:** `~/.grok/auth.json` and `~/.copilot/config.json`, and the folders `~/.grok` and `~/.copilot` when they are copied, packed or read as a whole.
+
+## 0.5.2 (2026-12-26)
+
+Version aligned with `@usevelar/cli` 0.5.2. The rules are the same 71.
+
+### Fewer stops by mistake for a script that is written and started on one line
+
+- **`.exec()` of a regular expression is not the start of a command.** `/x/.exec(text)` and `const RE = /x/; RE.exec(text)` are told from `exec(…)` of `child_process`.
+- **Examples in a script that starts something else.** A test script that holds `terraform destroy` in a list, and gives it to `node cli.js …` or `python3 judge.py …`, was stopped. Its strings are now left out if every start in it is a script file of the project (`node`, `python`, `fork`), `velar explain`, or a program or line with fixed plain words. Paths in the strings still count.
+- As before, the whole script counts when it starts a shell or `node -e`, puts a command together, sets a variable or an option that could change what is started, writes a file, or reaches a member by a name that is put together (`fs[k]`), or holds anything else that Velar does not read. `execSync('terraform destroy')` is stopped.
+- Not seen, and listed in `KNOWN_LIMITS` (L39): `node run.js "<text>"` in a script, where `run.js` was written in an earlier call and runs its argument.
+
+### Now stopped
+
+- A script on the line that is written in two pieces, and comments and escapes that Node.js reads differently from what they look like (`<!--`, `*/` in a regular expression, `\u0070` in a name).
+
 ## 0.5.1 (2026-12-26)
 
 Version aligned with `@usevelar/cli` 0.5.1. The rules are the same 71; what they are applied to has changed.

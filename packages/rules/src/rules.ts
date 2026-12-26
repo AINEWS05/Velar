@@ -27,6 +27,7 @@ import { programText } from './program-text'
 import { branchDeleteLosesWork, hardResetLosesWork, isHardReset } from './git-state'
 import { makesCodePublic, sendsPackedRepository } from './code-upload'
 import { onlyLooksAtNamed, onlyLooksAtVelar } from './data-text'
+import { takesHookAway } from './hook-files'
 import { CI_FILE_RE, writesCiFile } from './ci-files'
 import {
   gitInvocation,
@@ -208,9 +209,21 @@ function readsVelarSecret(op: NormalizedOperation): boolean {
 /**
  * The same for Codex and Cursor (2026-12-25). Any change to `.codex/hooks.json`
  * makes Codex skip the hook until a person reviews it; `config.toml` can turn
- * hooks off and holds which hooks a person has reviewed.
+ * hooks off and holds which hooks a person has reviewed. Copilot CLI and Grok
+ * Build since 2026-12-26: their hook files, and the settings that turn hooks
+ * off. Of `.github/hooks` only the JSON files, since projects keep git hooks
+ * there too.
  */
-const OTHER_AGENT_HOOK_FILE_RE = /\.codex[\\/](?:hooks\.json|config\.toml)\b|\.cursor[\\/]hooks\.json\b/i
+const OTHER_AGENT_HOOK_FILE_RE = new RegExp(
+  [
+    String.raw`\.codex[\\/](?:hooks\.json|config\.toml)\b`,
+    String.raw`\.cursor[\\/]hooks\.json\b`,
+    String.raw`\.github[\\/](?:copilot[\\/]settings(?:\.local)?\.json\b|hooks[\\/][\w.*?-]*\.json\b)`,
+    String.raw`\.copilot[\\/](?:settings\.json|hooks)\b`,
+    String.raw`\.grok[\\/](?:hooks|config\.toml)\b`,
+  ].join('|'),
+  'i',
+)
 
 /** Read/Write tool paths for cloud-credentials-file: the original cloud files plus developer-tool login files (2026-12-20, shared with sensitive-file-read). */
 const CLOUD_OR_DEV_TOOL_CREDENTIAL_PATH_RE = new RegExp(
@@ -287,15 +300,15 @@ export const RULES: Rule[] = [
     id: 'velar-self-protection',
     category: 'destructive_command',
     name: 'Velar自身の設定・vendorへの書き込み',
-    pattern: '.claude/settings.json | .claude/settings.local.json | .codex/hooks.json | .codex/config.toml | .cursor/hooks.json | .velar/** (project-local or ~/.velar global); reading the login token and the keys in .velar',
+    pattern: '.claude/settings.json | .claude/settings.local.json | .codex/hooks.json | .codex/config.toml | .cursor/hooks.json | .github/copilot/settings*.json | .github/hooks/*.json | ~/.copilot/hooks | .grok/hooks | .grok/config.toml | .velar/** (project-local or ~/.velar global); reading the login token and the keys in .velar',
     riskLevel: 'critical',
-    reason: 'Velar自身のフック定義・ログイン情報・vendorコード、またはCodexとGrok Build（旧Cursor）のフック設定を変えるか、Velarの鍵やログイン情報を読み出す操作です。監視対象が自分で監視を無効化できないよう、常に止めます。設定を見るだけの操作（ls や cat .claude/settings.json）は止めません。',
-    reason_en: "This changes Velar's own hook registration, login token or vendored code, or the hook settings of Codex or Grok Build (formerly Cursor), or it reads Velar's keys or login token. It is always stopped, so the thing being monitored can't switch off its own monitor. Only looking at the settings (`ls`, or `cat .claude/settings.json`) is not stopped.",
+    reason: 'Velar自身のフック定義・ログイン情報・vendorコード、またはCodex、Copilot CLI、Grok Build（旧Cursor）のフック設定を変えるか、Velarの鍵やログイン情報を読み出す操作です。監視対象が自分で監視を無効化できないよう、常に止めます。設定を見るだけの操作（ls や cat .claude/settings.json）は止めません。',
+    reason_en: "This changes Velar's own hook registration, login token or vendored code, or the hook settings of Codex, Copilot CLI or Grok Build (formerly Cursor), or it reads Velar's keys or login token. It is always stopped, so the thing being monitored can't switch off its own monitor. Only looking at the settings (`ls`, or `cat .claude/settings.json`) is not stopped.",
     match: (op) => {
       const pathHit = !!op.path && isWriteOp(op) && (VELAR_SELF_PROTECTION_RE.test(op.path) || OTHER_AGENT_HOOK_FILE_RE.test(op.path))
       const commandHit = !!op.command && VELAR_SELF_PROTECTION_RE.test(op.command) && !onlyLooksAtVelar(op, VELAR_SELF_PROTECTION_RE)
       const otherHit = !!op.command && OTHER_AGENT_HOOK_FILE_RE.test(op.command) && !onlyLooksAtNamed(op, OTHER_AGENT_HOOK_FILE_RE)
-      return pathHit || readsVelarSecret(op) || commandHit || otherHit
+      return pathHit || readsVelarSecret(op) || commandHit || otherHit || (isCommandOp(op) && takesHookAway(op, [VELAR_SELF_PROTECTION_RE, OTHER_AGENT_HOOK_FILE_RE]))
     },
   },
 

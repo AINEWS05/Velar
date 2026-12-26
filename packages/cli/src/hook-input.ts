@@ -41,6 +41,7 @@ export type HookInputProblem =
   | 'tool-input-not-an-object'
   | 'required-field-missing'
   | 'patch-without-files'
+  | 'too-many-files'
 
 export type ParsedHookInput = { ok: true; payload: Record<string, unknown> } | { ok: false; problem: HookInputProblem }
 
@@ -91,7 +92,7 @@ export function checkToolPayload(host: 'claude-code' | 'codex', payload: Record<
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'tool-input-not-an-object'
   for (const f of fields) if (!nonEmptyString((input as Record<string, unknown>)[f])) return 'required-field-missing'
   // A Codex patch with no `*** Add/Update/Delete File:` / `*** Move to:` line names nothing Velar can judge (2026-12-20).
-  if (host === 'codex' && (payload.tool_name as string).toLowerCase() === 'apply_patch' && !/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): \S/m.test((input as Record<string, unknown>).command as string)) {
+  if (host === 'codex' && (payload.tool_name as string).toLowerCase() === 'apply_patch' && !/^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): \S/m.test((input as Record<string, unknown>).command as string)) {
     return 'patch-without-files'
   }
   return null

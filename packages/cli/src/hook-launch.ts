@@ -44,8 +44,11 @@ export function quoteForShell(value: string): string {
  *   & "<node>" "<cli>" hook pre-tool-use; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; …; exit 2
  * In PowerShell a command that cannot be found leaves $LASTEXITCODE unset,
  * which is not 0, so it also ends as 2.
+ * `denyJson`: also printed on stdout when the hook did not decide, for an
+ * agent that does not show stderr to the model (Copilot CLI). Holds no `'`.
  */
-export function buildGuardedHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell): string {
+export function buildGuardedHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell, denyJson?: string): string {
+  if (denyJson?.includes("'")) throw new Error('deny JSON must not contain a single quote')
   const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook ${subcommand}`
   if (form === 'powershell') {
     const [before, after] = hookLaunchFailureMessage('\u0000')
@@ -53,10 +56,11 @@ export function buildGuardedHookCommand(executable: string, entryPath: string, s
       .split('\u0000')
     return (
       `& ${call}; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; ` +
-      `if ($null -eq $c) { $c = 'none' }; if ($c -ne 2) { [Console]::Error.WriteLine('${before}' + $c + '${after}') }; exit 2`
+      `if ($null -eq $c) { $c = 'none' }; if ($c -ne 2) { ${denyJson === undefined ? '' : `[Console]::Out.WriteLine('${denyJson}'); `}[Console]::Error.WriteLine('${before}' + $c + '${after}') }; exit 2`
     )
   }
-  return `${call} || { c=$?; [ $c -eq 2 ] || echo "${hookLaunchFailureMessage('$c')}" >&2; exit 2; }`
+  const tell = `echo "${hookLaunchFailureMessage('$c')}" >&2`
+  return `${call} || { c=$?; [ $c -eq 2 ] || ${denyJson === undefined ? tell : `{ printf '%s\\n' '${denyJson}'; ${tell}; }`}; exit 2; }`
 }
 
 /**

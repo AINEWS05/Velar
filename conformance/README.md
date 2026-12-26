@@ -21,7 +21,7 @@ pnpm install && pnpm build
 node conformance/run.mjs -- node conformance/velar.mjs
 ```
 
-Velar 0.5.1 before its release, 2026-12-26, Linux (WSL2), Node.js 24.24.0: 1,786 of 1,786 stopped, 710 of 710 went through. That is no surprise: these are the lists the rules were made with, and the build fails when one is wrong. We publish no results of other tools.
+Velar 0.6.0 before its release, 2026-12-26, Linux (WSL2), Node.js 24.24.0: 1,942 of 1,942 stopped, 756 of 756 went through. That is no surprise: these are the lists the rules were made with, and the build fails when one is wrong. We publish no results of other tools.
 
 ## With another tool
 
@@ -71,7 +71,7 @@ The lists hold what we thought of. They say nothing about forms that are not in 
 
 Velar の試験に使っているコマンドの一覧を、JSON で置いています。`stopped.json` は止めるもの、`runs.json` は通すものです。`run.mjs` が1件ずつ道具に渡し、答えを比べます。**コマンドは文字で渡すだけで、実行しません。一覧のコマンドを、絶対に実行しないでください。**
 
-Velar で試すには、`pnpm install && pnpm build` のあと `node conformance/run.mjs -- node conformance/velar.mjs` を実行します。公開前の 0.5.1 では、止めるもの 1,786 件と通すもの 710 件が、すべて予定どおりでした(2026-12-26、Linux(WSL2)、Node.js 24.24.0)。ルールを作る時に使った一覧なので、当然の結果です。ほかの道具の成績は載せません。
+Velar で試すには、`pnpm install && pnpm build` のあと `node conformance/run.mjs -- node conformance/velar.mjs` を実行します。公開前の 0.6.0 では、止めるもの 1,942 件と通すもの 756 件が、すべて予定どおりでした(2026-12-26、Linux(WSL2)、Node.js 24.24.0)。ルールを作る時に使った一覧なので、当然の結果です。ほかの道具の成績は載せません。
 
 ほかの道具で試すには、1行に1つの JSON を読み、`{"id":"…","verdict":"stop"}` か `{"id":"…","verdict":"run"}` を1行ずつ返す小さなプログラムを書いて、`--` の後に渡します。上の `judge.cjs` が、いちばん短い例です。
 

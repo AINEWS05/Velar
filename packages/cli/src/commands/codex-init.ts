@@ -89,6 +89,7 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     console.log('')
     console.log('IMPORTANT — Codex support is Preview. Whether Codex honours a block depends on its version and your OS:')
     console.log(`  - Measured (${CODEX_MEASURED}): Bash commands, file writes and MCP calls are blocked.`)
+    console.log('  - Codex 0.179.0 on Linux (WSL2) gave the same result, 2026-12-25.')
     console.log('  - Codex 0.144.6 on Windows ran Bash commands although the hook said no.')
     console.log('  - Every other version and OS, newer Codex on Windows included: not measured.')
     console.log('')
@@ -99,6 +100,7 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     )
     console.log('  `codex exec` does not ask; without that review it runs commands unchecked. --dangerously-bypass-hook-trust')
     console.log('  runs hooks without the review, if you already vet hook sources in another way.')
+    console.log('  In a folder that Codex does not trust, it loads no hook of the project: start `codex` here once and trust the folder.')
 
     if (selfTestOk) {
       const config = loadConfig()

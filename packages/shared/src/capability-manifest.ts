@@ -15,9 +15,10 @@
  * whatever this field says.
  */
 
-import { CODEX_MEASURED } from './codex-measured'
+import { CODEX_MEASURED, COPILOT_MEASURED, GROK_MEASURED } from './codex-measured'
 
-export type AdapterId = 'claude-code' | 'codex' | 'cursor'
+/** `grok-build` is the terminal version; `cursor` is the Agents Window, which was called Cursor until 2026-11-30. */
+export type AdapterId = 'claude-code' | 'codex' | 'copilot' | 'grok-build' | 'cursor'
 export type ManifestActionType = 'file_read' | 'file_write' | 'bash' | 'git' | 'deploy' | 'mcp_tool_call' | 'unclassified'
 export type CapabilityLevel = 'block' | 'observe' | 'unsupported'
 /**
@@ -79,6 +80,8 @@ function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
  * codex: measured against real Codex CLIs, never inferred from docs (see
  * packages/cli/docs/design/codex-hook-verification.md).
  *
+ *   - 0.180.0 on Linux (WSL2), 2026-12-26: the same as 0.179.0, in
+ *     `codex exec`; the interactive TUI was not measured again.
  *   - 0.179.0 on Linux (WSL2), 2026-12-20 and 2026-12-25: Codex honours
  *     Velar's deny for Bash (git and deploy commands are Bash calls),
  *     apply_patch and MCP calls, in `codex exec` and the interactive TUI. With
@@ -93,7 +96,13 @@ function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
  * place that shows it must show that too.
  *
  * Codex runs a hook only after a person has reviewed it (`/hooks`), and again
- * after every change to it; `codex exec` skips an unreviewed hook silently.
+ * after every change to it; `codex exec` skips an unreviewed hook silently. In
+ * a folder that Codex does not trust it loads no hook of the project at all.
+ *
+ * copilot, grok-build: measured on 2026-12-26 with the real agents and Velar's
+ * hook, without a person at the keyboard (`copilot -p`, `grok -p`). A deploy
+ * command was not tried; it is a shell command like the `git push` that was
+ * stopped. The windows of both agents were not measured.
  */
 export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
@@ -161,17 +170,52 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
       file_read:
         'Codex にはファイルを読むだけの操作がなく、読み取りは Bash として届く。`cat .env` のような読み取りは Bash の列のとおり止まる。',
       file_write:
-        'apply_patch の拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
+        'apply_patch の拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
       bash:
-        '拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。',
+        '拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。信頼していないフォルダでは、codex exec はフックを読まずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。',
       mcp_tool_call:
         '拒否を守る（実測）。既知の危険な名前（delete / drop / purge / destroy / remove など）と、秘密情報・.env の参照・本番 DB の接続文字列らしき引数は止める。それ以外の未知のツールは警告だけ。',
       unclassified: '分類できない操作は警告だけ（記録する）。',
     },
   },
   {
+    id: 'copilot',
+    displayName: 'GitHub Copilot CLI',
+    status: 'Preview',
+    hostEnforcement: { file_read: 'block', file_write: 'block', bash: 'block', git: 'block', deploy: 'block', mcp_tool_call: 'observe', unclassified: 'observe' },
+    ruleRecognition: { file_read: 'structured', file_write: 'structured', bash: 'text', git: 'text', deploy: 'text', mcp_tool_call: 'text', unclassified: 'none' },
+    measuredOn: COPILOT_MEASURED,
+    notes: {
+      file_read: '拒否を守る（copilot -p で実測）。',
+      file_write:
+        '拒否を守る（copilot -p、GPT のモデルで実測。編集は patch の形で届く）。create / edit が path と file_text などを渡す形は、本物では未測定で、作った入力での試験だけ。',
+      bash:
+        '拒否を守る（copilot -p で実測）。フックが時間内（--target copilot で入れたフックは 60 秒、Claude Code 用のフックは既定の 30 秒）に答えないと、Copilot CLI は操作を実行する。Velar には変えられない。',
+      mcp_tool_call:
+        '拒否を守る（実測）。名前が危険なものと、秘密情報らしき引数は止める。それ以外の知らないツールは警告だけ。',
+      unclassified: '分類できない操作は警告だけ（記録する）。',
+    },
+  },
+  {
+    id: 'grok-build',
+    displayName: 'Grok Build (terminal)',
+    status: 'Preview',
+    hostEnforcement: { file_read: 'block', file_write: 'block', bash: 'block', git: 'block', deploy: 'block', mcp_tool_call: 'observe', unclassified: 'observe' },
+    ruleRecognition: { file_read: 'structured', file_write: 'structured', bash: 'text', git: 'text', deploy: 'text', mcp_tool_call: 'text', unclassified: 'none' },
+    measuredOn: GROK_MEASURED,
+    notes: {
+      file_read: '拒否を守る（grok -p で実測）。',
+      file_write: '拒否を守る（grok -p で実測）。',
+      bash:
+        '拒否を守る（grok -p で実測）。フックが失敗した時と時間切れの時も止まる（init --target grok が付ける failClosed で実測）。Claude Code の設定だけで使う時は、onFailure が付いていれば同じ、と文書にある（未測定）。',
+      mcp_tool_call:
+        '拒否を守る（実測）。名前が危険なものと、秘密情報らしき引数は止める。それ以外の知らないツールは警告だけ。',
+      unclassified: '分類できない操作は警告だけ（記録する）。',
+    },
+  },
+  {
     id: 'cursor',
-    displayName: 'Grok Build (formerly Cursor)',
+    displayName: 'Grok Build Agents Window (formerly Cursor)',
     status: 'Planned',
     hostEnforcement: allUnsupported(),
     ruleRecognition: allNone(),

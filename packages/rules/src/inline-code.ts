@@ -1,5 +1,5 @@
 import { perlOrRubyCalls } from './perl-text'
-import { programText } from './program-text'
+import { partsOf, programText, withoutRegexExec } from './program-text'
 import type { InlineCode } from './shell-analysis'
 import { SECRET_READ_RE, SENSITIVE_PATH_RE } from './shell-rules'
 
@@ -22,14 +22,19 @@ export type InlineRisk = 'sensitive-path' | 'network' | 'destructive' | 'spawns-
  * Python: only when `re` is imported as itself and never reassigned.
  * JavaScript: only when every require() names its module plainly and nothing
  * else could load one, so the object before `.exec` cannot be child_process.
+ * If programText() could read the program (`text`), a call is also left out
+ * where the object is seen to be a regular expression.
  */
-function withoutRegexCalls(code: InlineCode): string {
-  const c = code.code
+function withoutRegexCalls(code: InlineCode, whole: InlineCode, text: string | null): string {
+  let c = code.code
   if (code.interpreter === 'python') {
     const plainRe = /\bimport\s+(?:\w+\s*,\s*){0,20}re\b(?!\s*\.)/.test(c) && !/\bas\s+re\b|\bre\s*(?::?=(?!=)|,[^;\n]*=)/.test(c)
     return plainRe ? c.replace(/\bre\.compile\s*\(/g, 're (') : c
   }
   if (code.interpreter === 'node') {
+    const parts = text === null ? null : partsOf('node', whole.code)
+    // programText() gives the code and then the strings.
+    if (parts) c = withoutRegexExec(parts) + c.slice(parts.code.length)
     const requires = c.match(/\brequire\b/g)?.length ?? 0
     const plain = c.match(/\brequire\(\s*(['"])[\w@/.:-]+\1\s*\)/g)?.length ?? 0
     if (requires !== plain || /\bimport\b|child_process|\b(?:process|module|globalThis|global|constructor|Reflect)\b|\[/.test(c.replace(/\bprocess\.(?:argv|env|stdout|stdin|platform|version|cwd|exit)\b/g, ''))) return c
@@ -40,7 +45,8 @@ function withoutRegexCalls(code: InlineCode): string {
 
 export function inlineCodeRisks(whole: InlineCode): InlineRisk[] {
   // The text a program carries is not part of what it does.
-  const code = { ...whole, code: programText(whole.interpreter, whole.code) ?? whole.code }
+  const text = programText(whole.interpreter, whole.code)
+  const code = { ...whole, code: text ?? whole.code }
   const out: InlineRisk[] = []
   // 2026-12-20: also a login file / private key named inside the program (python3 -c "open('~/.codex/auth.json')").
   if (SENSITIVE_PATH_RE.test(' ' + code.code) || SECRET_READ_RE.test(' ' + code.code)) out.push('sensitive-path')
@@ -49,7 +55,7 @@ export function inlineCodeRisks(whole: InlineCode): InlineRisk[] {
   const bare = code.interpreter === 'perl' || code.interpreter === 'ruby' ? perlOrRubyCalls(code.code, code.interpreter) : undefined
   if (INLINE_DESTRUCTIVE_RE.test(code.code) || bare?.deletes) out.push('destructive')
   // Backticks run a command in Perl/Ruby; in JavaScript they are template strings.
-  const calls = withoutRegexCalls(code)
+  const calls = withoutRegexCalls(code, whole, text)
   if (INLINE_SPAWN_RE.test(calls) || (bare && (bare.spawns || /`[^`]*`/.test(code.code)))) out.push('spawns-process')
   if (INLINE_DYNAMIC_CODE_RE.test(calls) || bare?.evals) out.push('dynamic-code')
   return out

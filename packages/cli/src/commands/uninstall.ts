@@ -46,6 +46,8 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
             : "✔ Removed Velar's entries from .cursor/hooks.json.",
       )
     }
+    for (const file of result.agentFiles) console.log(`✔ Removed the Velar hook from ${file}.`)
+    for (const file of result.unreadableAgentFiles) console.warn(`⚠ ${file} is not plain JSON and was left alone. If it holds a Velar hook, take it out by hand.`)
     if (result.removedEmptyClaudeDir) {
       console.log('✔ Removed .claude/ (it was left completely empty).')
     }

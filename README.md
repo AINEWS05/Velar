@@ -50,8 +50,20 @@ From 0.5.1. None of them runs the commands it talks about, and nothing is sent.
 | Agent | State | |
 |---|---|---|
 | Claude Code | Supported | A stopped operation does not run |
-| Codex CLI | Preview | Measured with 0.179.0 on Linux (WSL2): stopped operations do not run. An older version on Windows ran them anyway. [Details](./docs/limits.md#agents) |
-| Grok Build (formerly Cursor) | Planned | |
+| Codex CLI | Preview | Measured with 0.180.0 on Linux (WSL2): stopped operations do not run. An older version on Windows ran them anyway |
+| GitHub Copilot CLI | Preview | Measured with 1.0.129 on Linux (WSL2): stopped operations do not run |
+| Grok Build, in the terminal | Preview | Measured with 1.0.116 on Linux (WSL2): stopped operations do not run |
+| Grok Build Agents Window (formerly Cursor) | Planned | Not measured |
+
+Other versions and systems are not measured. [Details](./docs/limits.md#agents)
+
+```bash
+npx @usevelar/cli codex-init              # Codex CLI
+npx @usevelar/cli init --target copilot   # Copilot CLI, if you do not use Claude Code
+npx @usevelar/cli init --target grok      # Grok Build, if you do not use Claude Code
+```
+
+Copilot CLI and Grok Build also read the hook that `init` puts into Claude Code's settings.
 
 ## What it does not do
 

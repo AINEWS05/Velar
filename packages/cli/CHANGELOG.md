@@ -2,6 +2,34 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.6.0 (2026-12-26)
+
+Run `npx @usevelar/cli@latest init` again in each project to get it (Codex: `codex-init`, then trust the hook again in `/hooks`).
+
+- **GitHub Copilot CLI and Grok Build (in the terminal) are in preview.** Measured on Linux (WSL2), 2026-12-26, with Copilot CLI 1.0.129 and Grok Build 1.0.116: reading and writing files, shell commands and MCP calls that Velar refuses do not run, and ordinary ones do. Other versions and systems are not measured.
+- **`velar init --target copilot` and `velar init --target grok`** install the hook for people who do not use Claude Code, in `.github/copilot/settings.local.json` and `.grok/hooks/velar.json`. `velar test` and `velar uninstall` take the same `--target`; `velar doctor` and `velar uninstall` know both. Do not commit these files: they hold a path of your machine.
+- **Each operation is checked once.** Both agents also read Claude Code's settings. Where Velar's hook is there, `init --target copilot` adds no second one, and `velar init` takes Copilot's own one out. Grok Build gets the same command in both files and runs it once.
+- **The agent is told why.** Copilot CLI drops what a hook writes to stderr, and Grok Build keeps its first line. A refusal is now also written to stdout as the JSON that the agent reads. Nothing changes for Claude Code.
+- **The log and the dashboard name the agent that asked:** `copilot-cli` or `grok-build`, not "claude-code".
+- **If the hook fails or is too slow, Grok Build blocks** (`failClosed`). Copilot CLI blocks when the hook fails, but **runs the operation when the hook does not answer in time**: after 60 seconds with the hook of `--target copilot`, after its default of 30 with the hook of Claude Code. Velar cannot change that.
+- **`velar doctor` says when the hook of one of these agents is gone,** cannot start, is not the one that was installed, or is switched off with `disableAllHooks` in the settings of the project.
+- **`onFailure: "block"` stays in Claude Code's hook** when `velar init` cannot read the version of Claude Code (`claude` not on PATH). It was taken out before.
+- **Codex was measured again, with 0.180.0** on Linux (WSL2), 2026-12-26: Bash commands, file writes and MCP calls are blocked. In a folder that Codex does not trust, it reads no hook of the project and runs everything; `codex-init` now says so.
+- `velar init --target codex` is the same as `velar codex-init`.
+- The Agents Window of Grok Build (formerly Cursor) is still planned, and not measured.
+
+## 0.5.2 (2026-12-26)
+
+Run `npx @usevelar/cli@latest init` again in each project to get it (Codex: `codex-init`, then trust the hook again in `/hooks`).
+
+- **GitHub Copilot CLI is no longer stopped at every step.** It reads the hooks in `.claude/settings.local.json` too, and names things differently: `path` instead of `file_path`, a patch as plain text, `toolArgs` as text. Velar 0.5.1 could not read that and stopped every file operation with `hook-input-unreadable`. Now they get the verdict that the same operation gets in Claude Code.
+- **Grok Build reads and edits files under the same rules.** Its `read_file` and `search_replace` were unknown tools for Velar 0.5.1, which only warned: reading a `.env` file went through. Input with `toolName` / `toolInput` alone is read as well.
+- **What cannot be read is still stopped:** no tool name, no file name, a text that is neither JSON nor a patch, input that was cut, more than 10,000 files at once. When an input names several files or holds several patches, the strictest verdict counts.
+- Text typed into a shell that is already running (`write_bash`) is judged like a command. It is stopped when keys within it change what the shell gets, or when the line has no end.
+- **Fewer stops by mistake** for scripts that are written and started on one line: see the CHANGELOG of `@usevelar/rules`.
+- In Copilot CLI the agent does not get the reason yet, only "hook exited with code 2". Grok Build shows it.
+- Neither agent is called supported in this version: Velar's record still names them "claude-code", and there is no install of their own.
+
 ## 0.5.1 (2026-12-26)
 
 To get the record that `velar coverage` needs, run `npx @usevelar/cli@latest init` again in each project (Codex: `codex-init`, then trust the hook again in `/hooks`). If you use Velar's status line, run `npx @usevelar/cli@latest statusline install` again too: it keeps the version it was installed with.

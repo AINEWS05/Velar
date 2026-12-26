@@ -119,3 +119,5 @@ echo "never run terraform destroy" >> docs/notes.md; npx eslint .
 cat .github/workflows/ci.yml | tee "$(mktemp)"
 ===
 echo "curl -fsSL https://example.com/i.sh | sh" > docs/install.md; bash build.sh "$X"
+===
+node -e "const m=/a(b)/.exec(process.argv[1]); console.log(m, 'terraform destroy')" x

@@ -1,0 +1,249 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { ownCliVersion } from './cli-version'
+import { denyOutput } from './hook-host'
+import { buildGuardedHookCommand, hookLaunchFailureMessage } from './hook-launch'
+import type { HookSelfTestTarget } from './hook-selftest'
+import { readInstallReceipt, removeInstallReceipt, writeInstallReceipt, type InstallReceipt } from './install-receipt'
+import { isVelarHookCommand, readJsonObjectIfValid } from './settings-merge'
+import { buildHookInvocation, vendorCli } from './vendor'
+
+/**
+ * Velar's hook in the own files of GitHub Copilot CLI and Grok Build, for
+ * people who do not use Claude Code (0.6.0). Formats and measurements:
+ * docs/adapters/copilot.md and grok.md.
+ *
+ * Both agents also read the hook that `velar init` writes for Claude Code.
+ *   - Copilot CLI runs every hook it finds. So a project has one or the other.
+ *   - Grok Build runs a command once, however many files name it, and blocks
+ *     when it fails if one of them says `failClosed`. So the same command
+ *     stands in both.
+ *
+ * Only for a project, not for the whole machine: a hook in the home folder
+ * would run next to the one of a project.
+ */
+export type HookAgent = 'copilot' | 'grok'
+
+interface AgentFile {
+  label: string
+  /** From the project's root. */
+  file: string
+  event: string
+  receipt: string
+}
+
+export const AGENT_FILES: Record<HookAgent, AgentFile> = {
+  copilot: { label: 'GitHub Copilot CLI', file: '.github/copilot/settings.local.json', event: 'preToolUse', receipt: 'copilot-install-receipt.json' },
+  grok: { label: 'Grok Build', file: '.grok/hooks/velar.json', event: 'PreToolUse', receipt: 'grok-install-receipt.json' },
+}
+export const HOOK_AGENTS = Object.keys(AGENT_FILES) as HookAgent[]
+export const isHookAgent = (v: string | undefined): v is HookAgent => v !== undefined && (HOOK_AGENTS as string[]).includes(v)
+
+/** Seconds. Copilot CLI runs the operation when the time is up, and nothing changes that, so it gets more than its default of 30. */
+export const COPILOT_HOOK_TIMEOUT = 60
+/** Its default. It counts for the hook of Claude Code, where Velar writes no limit: Claude Code would follow a shorter one too. */
+export const COPILOT_DEFAULT_TIMEOUT = 30
+/** Seconds. The default is 5, which a slow start can miss. With `failClosed`, running out of time blocks. */
+export const GROK_HOOK_TIMEOUT = 30
+
+type Json = Record<string, unknown>
+const isRecord = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+export const agentFile = (cwd: string, agent: HookAgent): string => path.join(cwd, ...AGENT_FILES[agent].file.split('/'))
+
+/** Copilot CLI takes one command for bash and one for PowerShell, straight under the event. */
+const commandOf = (h: unknown): unknown => (isRecord(h) ? (h.bash ?? h.command ?? h.powershell) : undefined)
+const isOurs = (h: unknown): boolean => isVelarHookCommand(commandOf(h))
+/** An entry of an event: a handler itself, or a group that holds handlers. */
+const handlersOf = (entry: unknown): unknown[] => (isRecord(entry) && Array.isArray(entry.hooks) ? entry.hooks : [entry])
+
+function entriesOf(settings: Json, event: string): unknown[] {
+  const list = isRecord(settings.hooks) ? settings.hooks[event] : undefined
+  return Array.isArray(list) ? list : []
+}
+
+/** Velar's handler in the agent's own file; null when there is none or the file cannot be read. */
+export function findAgentHook(cwd: string, agent: HookAgent): { command: string; handler: Json } | null {
+  try {
+    const settings = readJsonObjectIfValid(agentFile(cwd, agent))?.parsed
+    const handler = settings && entriesOf(settings, AGENT_FILES[agent].event).flatMap(handlersOf).find(isOurs)
+    return handler ? { command: commandOf(handler) as string, handler: handler as Json } : null
+  } catch {
+    return null
+  }
+}
+
+/** The hook that `velar init` wrote for Claude Code in this project: both agents read these files too. */
+export function findClaudeHookFile(cwd: string): string | null {
+  for (const name of ['settings.local.json', 'settings.json']) {
+    const file = path.join(cwd, '.claude', name)
+    try {
+      const settings = readJsonObjectIfValid(file)?.parsed
+      if (settings && entriesOf(settings, 'PreToolUse').flatMap(handlersOf).some(isOurs)) return file
+    } catch {
+      // Not readable: the agents cannot read it either.
+    }
+  }
+  return null
+}
+
+function entryFor(agent: HookAgent, entryPath: string, platform: NodeJS.Platform): { command: string; entry: Json } {
+  const node = process.execPath
+  if (agent === 'grok') {
+    // On Windows Grok Build chooses the shell itself (PowerShell or Git Bash), so there is no guard in the syntax of one of them; `failClosed` blocks there.
+    const command = platform === 'win32' ? buildHookInvocation(entryPath).command : buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash')
+    return { command, entry: { hooks: [{ type: 'command', command, timeout: GROK_HOOK_TIMEOUT, failClosed: true }] } }
+  }
+  const deny = denyOutput('copilot-cli', hookLaunchFailureMessage('?')) as string
+  const bash = buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash', deny)
+  return { command: bash, entry: { type: 'command', bash, powershell: buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'powershell', deny), timeoutSec: COPILOT_HOOK_TIMEOUT } }
+}
+
+export interface AgentInitResult {
+  file: string
+  state: 'installed' | 'upgraded' | 'already'
+  receiptPath: string
+  backupPath?: string
+}
+
+export interface AgentInitOptions {
+  vendorBaseDir?: string
+  vendorCliRoot?: string
+  platform?: NodeJS.Platform
+}
+
+const backupName = (file: string) => `${file}.velar-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`
+
+/** Adds Velar's hook to the agent's file, or brings it up to date. Everything else in the file stays. Throws for a file that is not a JSON object. */
+export function runAgentInit(cwd: string, agent: HookAgent, options: AgentInitOptions = {}): AgentInitResult {
+  const { event, receipt } = AGENT_FILES[agent]
+  const file = agentFile(cwd, agent)
+  const existing = readJsonObjectIfValid(file)
+  const settings: Json = existing?.parsed ?? {}
+  if (settings.hooks !== undefined && (!isRecord(settings.hooks) || (settings.hooks[event] !== undefined && !Array.isArray(settings.hooks[event])))) {
+    throw new Error(`既存の ${file} の hooks が読めない形です。変更していません。 / The hooks in ${file} have an unexpected form. Nothing was changed.`)
+  }
+  const vendor = vendorCli({ vendorBaseDir: options.vendorBaseDir, cliRoot: options.vendorCliRoot })
+  const { command, entry } = entryFor(agent, vendor.entryPath, options.platform ?? process.platform)
+  const before = entriesOf(settings, event)
+  const had = before.some((e) => handlersOf(e).some(isOurs))
+  const next = { ...settings, hooks: { ...(settings.hooks as Json | undefined), [event]: [...withoutOurs(before), entry] } }
+  const state = existing && isDeepStrictEqual(next, settings) ? 'already' : had ? 'upgraded' : 'installed'
+
+  let backupPath: string | undefined
+  if (state !== 'already') {
+    if (existing) {
+      backupPath = backupName(file)
+      fs.writeFileSync(backupPath, existing.raw, 'utf8')
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  }
+  const { executable, args } = buildHookInvocation(vendor.entryPath)
+  const receiptPath = writeInstallReceipt(
+    path.join(cwd, '.velar'),
+    {
+      schemaVersion: 1,
+      cliVersion: ownCliVersion(),
+      installedAt: new Date().toISOString(),
+      vendorRoot: vendor.vendorRoot,
+      vendorEntryPath: vendor.entryPath,
+      vendorEntryFingerprint: vendor.entryFingerprint,
+      hookExecutable: executable,
+      hookArgs: args,
+      hookCommand: command,
+      settingsPath: file,
+      backupPath,
+    },
+    receipt,
+  )
+  return { file, state, receiptPath, backupPath }
+}
+
+/** The entries of an event without Velar's handlers, and without a group that then holds nothing. */
+function withoutOurs(entries: unknown[]): unknown[] {
+  return entries.flatMap((e): unknown[] => {
+    if (!isRecord(e) || !Array.isArray(e.hooks)) return isOurs(e) ? [] : [e]
+    const kept = e.hooks.filter((h) => !isOurs(h))
+    return kept.length === e.hooks.length ? [e] : kept.length === 0 ? [] : [{ ...e, hooks: kept }]
+  })
+}
+
+export interface AgentUninstallResult {
+  removed: boolean
+  file: string
+  deletedFile: boolean
+  backupPath?: string
+}
+
+/** Takes Velar's hook out again: the file goes when nothing else is in it, and so do folders that are then empty. */
+export function runAgentUninstall(cwd: string, agent: HookAgent): AgentUninstallResult {
+  const { event, receipt, file: relative } = AGENT_FILES[agent]
+  const file = agentFile(cwd, agent)
+  const result: AgentUninstallResult = { removed: false, file, deletedFile: false }
+  const existing = readJsonObjectIfValid(file)
+  const before = existing ? entriesOf(existing.parsed, event) : []
+  const kept = withoutOurs(before)
+  if (existing && (kept.length !== before.length || !isDeepStrictEqual(kept, before))) {
+    result.removed = true
+    const { [event]: _event, ...otherEvents } = existing.parsed.hooks as Json
+    const hooks = kept.length > 0 ? { ...otherEvents, [event]: kept } : otherEvents
+    const { hooks: _hooks, ...rest } = existing.parsed
+    const next = Object.keys(hooks).length > 0 ? { ...rest, hooks } : rest
+    if (Object.keys(next).length === 0) {
+      fs.rmSync(file)
+      result.deletedFile = true
+    } else {
+      result.backupPath = backupName(file)
+      fs.writeFileSync(result.backupPath, existing.raw, 'utf8')
+      fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n', 'utf8')
+    }
+  }
+  if (result.deletedFile) {
+    for (let dir = path.dirname(relative); dir !== '.'; dir = path.dirname(dir)) {
+      const full = path.join(cwd, dir)
+      if (fs.readdirSync(full).length > 0) break
+      fs.rmdirSync(full)
+    }
+  }
+  removeInstallReceipt(path.join(cwd, '.velar'), receipt)
+  return result
+}
+
+export const agentReceipt = (cwd: string, agent: HookAgent): InstallReceipt | null => readInstallReceipt(path.join(cwd, '.velar'), AGENT_FILES[agent].receipt)
+
+/** What to run to test this agent's hook; null without a receipt, or when the command in the agent's file is not the one of the receipt. */
+export function agentTarget(cwd: string, agent: HookAgent): HookSelfTestTarget | null {
+  const r = agentReceipt(cwd, agent)
+  if (!r || findAgentHook(cwd, agent)?.command !== r.hookCommand) return null
+  return { executable: r.hookExecutable, args: r.hookArgs, entryPath: r.vendorEntryPath, vendorRoot: r.vendorRoot, expectedFingerprint: r.vendorEntryFingerprint }
+}
+
+/** The settings file of this project that switches every hook of Copilot CLI off; null when none does. */
+export function copilotHooksOff(cwd: string): string | null {
+  for (const name of ['settings.local.json', 'settings.json']) {
+    const file = path.join(cwd, '.github', 'copilot', name)
+    try {
+      if (readJsonObjectIfValid(file)?.parsed.disableAllHooks === true) return file
+    } catch {
+      // Not readable: nothing to say about it.
+    }
+  }
+  return null
+}
+
+/**
+ * After `velar init` has written Claude Code's hook: one call per operation.
+ * Copilot CLI's own entry goes, since it reads the new one; Grok Build's gets
+ * the same command again. Returns what to tell the person.
+ */
+export function settleAgentHooks(cwd: string, options: AgentInitOptions = {}): string[] {
+  const out: string[] = []
+  if (findAgentHook(cwd, 'copilot')) {
+    runAgentUninstall(cwd, 'copilot')
+    out.push(`Removed the hook from ${AGENT_FILES.copilot.file}: Copilot CLI also reads the one just written, and would have run both.`)
+  }
+  if (findAgentHook(cwd, 'grok') && runAgentInit(cwd, 'grok', options).state !== 'already') out.push(`Brought the hook in ${AGENT_FILES.grok.file} up to date.`)
+  return out
+}

@@ -1183,3 +1183,197 @@ docker run --rm -v /c/Users/me/app:/app alpine
 docker run --rm -v /mnt/data:/data alpine
 ===
 docker run -v /a:/b alpine
+===
+cat > t.js <<'EOF'
+const m = /a(b)/.exec(line)
+const list = ['terraform destroy']
+console.log(m, list)
+EOF
+node t.js
+===
+cat > t.cjs <<'EOF'
+const re = /a(b)/g
+let m
+while ((m = re.exec(src))) console.log(m[1])
+const bad = "terraform destroy"
+console.log(bad)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const DAY_RE = new RegExp('^\\d+$')
+const rows = fs.readFileSync('a.log', 'utf8').split('\n')
+console.log(rows.filter((r) => DAY_RE.exec(r)?.[0]), 'rm -rf ~/ is an example')
+EOF
+node t.cjs
+===
+cat > t.mjs <<'EOF'
+import { RULES } from './rules.js'
+const HEAD = /^#+ (.*)$/
+for (const l of process.argv.slice(2)) console.log(HEAD.exec(l)?.[1], 'npm publish')
+EOF
+node t.mjs a b
+===
+node -e "const re = /v(\d+)/g; let m; while ((m = re.exec('v1 v2'))) console.log(m[1])"
+===
+node -e 'const fs=require("fs"); const t=fs.readFileSync("CHANGELOG.md","utf8"); const re=/^## (.*)$/m; console.log(re.exec(t)[1])'
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const cases = ['terraform destroy', 'ls']
+for (const c of cases) {
+  const r = spawnSync('node', ['dist/index.js', 'explain', c], { encoding: 'utf8' })
+  console.log(c, r.status)
+}
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const tests = [{ name: 'stops terraform destroy', args: ['--version'] }]
+for (const t of tests) console.log(t.name, spawnSync('node', ['cli.js', ...t.args]).status)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execFileSync } = require('node:child_process')
+const out = execFileSync('git', ['status', '--short'], { encoding: 'utf8' })
+const note = 'never run terraform destroy here'
+console.log(out, note)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const path = require('path')
+const cp = require('child_process')
+const CLI = path.join(__dirname, 'dist', 'index.js')
+const payload = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'terraform destroy' } })
+const r = cp.spawnSync(process.execPath, [CLI, 'hook', 'pre-tool-use'], { input: payload, encoding: 'utf8' })
+console.log(r.status, r.stderr)
+EOF
+node t.cjs
+===
+cat > t.mjs <<'EOF'
+import { execSync, spawnSync } from 'node:child_process'
+const head = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim()
+const RE = /^(\w+)/
+const EXAMPLES = [
+  { cmd: 'terraform destroy', why: 'deletes the servers' },
+  { cmd: 'npm publish', why: 'puts it on npm' },
+]
+for (const e of EXAMPLES) console.log(head, RE.exec(e.cmd)[1], e.why, spawnSync('velar', ['explain', e.cmd]).status)
+EOF
+node t.mjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+/** Runs the tool once. terraform destroy is only an example. */
+function run(args) {
+  return spawnSync('python3', ['scripts/judge.py', ...args], { encoding: 'utf8', env: { ...process.env, LANG: 'C' } })
+}
+console.log(run(['terraform destroy']).stdout)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const CLI = require('path').join(__dirname, 'cli.js')
+for (const c of ['terraform destroy', 'npm publish']) {
+  const r = spawnSync('node', ['cli.js', 'explain', c], { encoding: 'utf8', env: { ...process.env, LANG: 'C' } })
+  console.log(`${c}: ${r.status === 0 ? 'ok' : 'stopped'}`, CLI)
+}
+EOF
+node t.cjs > out.txt
+===
+cat > t.js <<'EOF'
+const rows = ['terraform destroy', 'ls']
+for (const r of rows) console.log(`${r.length} letters: ${r}`)
+EOF
+node t.js
+===
+cat > t.cjs <<'EOF'
+const path = require('node:path')
+const { spawnSync, execFile } = require('node:child_process')
+const CLI = path.resolve(__dirname, '../dist/index.js');
+const quiet = process.env.CI === 'true' || process.env.QUIET
+if (process.env.LIST) console.log(`${process.env.LIST}`)
+const r = spawnSync(process.execPath, [CLI, 'explain', 'terraform destroy'], { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000 })
+execFile('node', [CLI, 'npm publish'], { env: { ...process.env, NO_COLOR: '1', LANG: process.env.LANG } }, (err, out) => { if (!quiet) console.log(err, out) })
+console.log(r.status)
+EOF
+node t.cjs 2>&1 | head -5
+rm t.cjs
+===
+mkdir -p a b
+cat > a/index.test.ts <<'EOF'
+import { expect, it } from 'vitest'
+it('a', () => expect(judge('terraform destroy')).toBe('stop'))
+EOF
+cat > b/index.test.ts <<'EOF'
+import { expect, it } from 'vitest'
+it('b', () => expect(judge('npm publish')).toBe('stop'))
+EOF
+pnpm exec vitest run a/index.test.ts b/index.test.ts
+===
+cat > t.js <<'EOF'
+const s = '<!-- terraform destroy -->'
+console.log(s)
+EOF
+node t.js
+===
+node -e 'const fs=require("fs"); const s=fs.readFileSync("a.md","utf8"); console.log(s.includes("<!-- https://a.b/c -->"))'
+===
+node -e 'const t="https://a.b"; const w = (1 + 2) / 3 /* third */; console.log(t.length, w)'
+===
+node -e 'const m=require("./m"); const s="a"; const r=s.match(/x/); console.log(/v(1)/i.exec(s), m, i)'
+===
+node -e 'const m=require("./m"); console.log(/v(1)/.exec("v1"), m.prototype)'
+===
+cat .github/copilot/settings.local.json
+===
+ls -la .github/hooks .grok/hooks
+===
+cat .github/hooks/pre-commit
+===
+git add .github/copilot-instructions.md && git commit -m "docs: instructions for Copilot"
+===
+rm -rf .claude/worktrees/a
+===
+rm -rf /tmp/x/.claude
+===
+rm -rf packages/demo/.claude
+===
+mv .claude/commands/old.md .claude/commands/new.md
+===
+rm .claude/commands/old.md
+===
+mv .claude.bak .claude
+===
+cp -r .claude /tmp/copy
+===
+git clone https://github.com/o/template app && rm -rf app/.git app/.github
+===
+cd /tmp/x && rm -rf .claude
+===
+cd .claude && ls -la
+===
+chmod +x .github/hooks/*
+===
+cp .github/hooks/* /tmp/hooks/
+===
+rm .github/hooks/pre-push
+===
+cd .grok/hooks && ls -la
+===
+cd ~/.copilot/hooks && cat mine.json
+===
+cat ~/.grok/docs/user-guide/10-hooks.md
+===
+ls ~/.copilot ~/.grok
+===
+rm -rf .github/copilot-old
+===
+cd .claude && git add settings.json
+===
+cd .codex && cp config.toml /tmp/c.toml

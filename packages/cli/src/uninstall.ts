@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { removeVelarHooks } from './settings-merge'
+import { readJsonObjectIfValid, removeVelarHooks } from './settings-merge'
 import { removeVelarCodexHooks } from './codex-hooks-merge'
 import { removeVelarStatusLine } from './statusline'
 import { runCursorUninstall, type CursorUninstallResult } from './cursor-hooks-merge'
+import { AGENT_FILES, agentFile, HOOK_AGENTS, runAgentUninstall } from './agent-hooks'
 
 export interface UninstallResult {
   /** true if there was nothing to remove (idempotent no-op). */
@@ -23,6 +24,10 @@ export interface UninstallResult {
   removedEmptyCodexDir: boolean
   /** Project-scope Cursor hooks (.cursor/hooks.json) — see cursor-hooks-merge.ts. User-scope (~/.cursor) is only touched by `velar uninstall --target cursor --scope user`. */
   cursor: CursorUninstallResult
+  /** The files of Copilot CLI and Grok Build that Velar's hook was taken out of (agent-hooks.ts). */
+  agentFiles: string[]
+  /** Their files that are not plain JSON: left alone, as a settings file of Claude Code would be. A Velar hook in one of them would still run. */
+  unreadableAgentFiles: string[]
   backupPaths: string[]
 }
 
@@ -133,6 +138,18 @@ export function runUninstall(cwd: string): UninstallResult {
   // hooks.json backup path it records) lives there.
   const cursor = runCursorUninstall('project', { cwd })
   if (cursor.refusedReason) throw new Error(cursor.refusedReason)
+  const unreadableAgentFiles: string[] = []
+  const agentFiles = HOOK_AGENTS.flatMap((agent) => {
+    try {
+      readJsonObjectIfValid(agentFile(cwd, agent))
+    } catch {
+      unreadableAgentFiles.push(AGENT_FILES[agent].file)
+      return []
+    }
+    const r = runAgentUninstall(cwd, agent)
+    if (r.backupPath) backupPaths.push(r.backupPath)
+    return r.removed ? [AGENT_FILES[agent].file] : []
+  })
 
   let removedVelarDir = false
   if (fs.existsSync(velarDir)) {
@@ -162,6 +179,7 @@ export function runUninstall(cwd: string): UninstallResult {
     !codex.removed &&
     !statusLine.removed &&
     !removedVelarDir &&
+    agentFiles.length === 0 &&
     !removedEmptyClaudeDir &&
     !removedEmptyCodexDir &&
     !cursor.removed &&
@@ -178,6 +196,8 @@ export function runUninstall(cwd: string): UninstallResult {
     removedEmptyClaudeDir,
     removedEmptyCodexDir,
     cursor,
+    agentFiles,
+    unreadableAgentFiles,
     backupPaths,
   }
 }

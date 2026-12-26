@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { classifyPayload } from '../classify'
+import { hookHost } from '../hook-host'
 import { loadConfig, resolveApiBaseUrl, type VelarConfig } from '../config'
 import { computeProjectPseudonym, resolvePolicyVersion } from '../wire-mapper'
 import { ownCliVersion } from '../cli-version'
@@ -44,6 +45,8 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
     } catch {
       payload = {}
     }
+    // Only Claude Code was ever asked about a command. Copilot CLI and Grok Build run this hook too.
+    if (hookHost(payload) !== 'claude-code') return 0
     const { operation, cwd: payloadCwd } = classifyPayload(payload)
     const projectCwd = options.cwd ?? payloadCwd ?? process.cwd()
     const velarDir = path.join(projectCwd, '.velar')

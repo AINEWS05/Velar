@@ -87,6 +87,15 @@ function rewriteVelarHandler(h: Record<string, unknown>, expected: Record<string
   return { ...rest, ...expected }
 }
 
+/** The version-gated keys that Velar's handler in one of these files has now. */
+function writtenHookFields(files: string[]): HookFieldSupport {
+  const handlers = files.flatMap((file) => {
+    const groups = (readJsonObjectIfValid(file)?.parsed.hooks as Record<string, unknown> | undefined)?.PreToolUse
+    return (Array.isArray(groups) ? groups : []).flatMap((g) => (Array.isArray(g?.hooks) ? (g.hooks as Array<Record<string, unknown> | null>) : [])).filter((h) => isVelarHookCommand(h?.command))
+  })
+  return { onFailure: handlers.some((h) => h?.[HANDLER_ON_FAILURE_KEY] === 'block'), shellField: handlers.some((h) => h?.[HANDLER_SHELL_KEY] !== undefined) }
+}
+
 /** The observation-only hook that records whether an asked command ran (ask-evidence.ts). */
 const VELAR_POST_HOOK_COMMAND_SUFFIX = 'hook post-tool-use'
 export function isVelarPostHookCommand(command: unknown): command is string {
@@ -150,7 +159,7 @@ function timestampForFilename(): string {
   return new Date().toISOString().replace(/[:.]/g, '-')
 }
 
-function readJsonObjectIfValid(filePath: string): { raw: string; parsed: Record<string, unknown> } | null {
+export function readJsonObjectIfValid(filePath: string): { raw: string; parsed: Record<string, unknown> } | null {
   if (!fs.existsSync(filePath)) return null
   const raw = fs.readFileSync(filePath, 'utf8')
   let parsed: unknown
@@ -302,7 +311,6 @@ export function runInit(
 ): InitResult {
   const platform = options.platform ?? process.platform
   const claudeCodeVersion = options.claudeCodeVersion !== undefined ? options.claudeCodeVersion : detectClaudeCodeVersion()
-  const hookFields = supportedHookFields(claudeCodeVersion)
   const hookShell = chooseHookShell(platform, options.gitBashPath !== undefined ? options.gitBashPath : platform === 'win32' ? findGitBash() : null)
   const versionManager = detectVersionManagedNode(process.execPath)
   const claudeDir = path.join(cwd, '.claude')
@@ -317,6 +325,8 @@ export function runInit(
   const { entryPath: vendorEntryPath, entryFingerprint } = vendorResult
   const invocation = buildHookInvocation(vendorEntryPath)
   const hookCommand = buildGuardedHookCommand(invocation.executable, vendorEntryPath, 'pre-tool-use', hookShell)
+  // Version not known (`claude` is not on PATH here): what an earlier init wrote for a version it did know stays.
+  const hookFields = claudeCodeVersion === null ? writtenHookFields([settingsPath, legacySettingsPath]) : supportedHookFields(claudeCodeVersion)
   const hookHandler = buildVelarPreToolUseHandler(hookCommand, hookShell, platform, hookFields)
   const postHookCommand = buildPlainHookCommand(invocation.executable, vendorEntryPath, 'post-tool-use', hookShell)
   const postHookHandler: Record<string, unknown> = { type: 'command', command: postHookCommand, ...shellField(hookShell, platform, hookFields) }

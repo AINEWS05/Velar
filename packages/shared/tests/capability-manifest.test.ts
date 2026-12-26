@@ -65,6 +65,21 @@ describe('capability manifest', () => {
     }
   })
 
+  it.each([
+    ['copilot', /^Copilot CLI \d+\.\d+\.\d+, Linux \(WSL2\), \d{4}-\d{2}-\d{2}$/],
+    ['grok-build', /^Grok Build \d+\.\d+\.\d+, Linux \(WSL2\), \d{4}-\d{2}-\d{2}$/],
+  ] as const)('%s is Preview, with the version, system and day it was measured with', (id, measured) => {
+    const a = getAdapterCapability(id)
+    expect(a.status).toBe('Preview')
+    expect(a.measuredOn).toMatch(measured)
+    for (const t of ALL_ACTION_TYPES) expect(a.hostEnforcement[t]).toBe('block')
+  })
+
+  it('copilot: what cannot be fixed is said', () => {
+    expect(getAdapterCapability('copilot').notes?.bash).toMatch(/時間内（.*30 秒）に答えないと、Copilot CLI は操作を実行する/)
+    expect(getAdapterCapability('copilot').notes?.file_write).toMatch(/未測定/)
+  })
+
   it('codex is Preview: what was measured to block, and where (packages/cli/docs/design/codex-hook-verification.md)', () => {
     const codex = getAdapterCapability('codex')
     expect(codex.status).toBe('Preview')
@@ -83,6 +98,6 @@ describe('capability manifest', () => {
     for (const adapter of CAPABILITY_MANIFEST) {
       expect(supported.includes(adapter.id)).toBe(isCurrentlySupported(adapter.id))
     }
-    expect(supported).toEqual(['claude-code', 'codex'])
+    expect(supported).toEqual(['claude-code', 'codex', 'copilot', 'grok-build'])
   })
 })

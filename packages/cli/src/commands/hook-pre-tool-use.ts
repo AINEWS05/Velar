@@ -1,7 +1,8 @@
 import path from 'node:path'
-import { evaluate } from '@usevelar/rules'
 import type { ApprovalMethod, Decision } from '@usevelar/shared'
-import { classifyPayload } from '../classify'
+import { readOperations } from '../hook-payload'
+import { hookHost, writeDeny } from '../hook-host'
+import { strictest } from '../judge-call'
 import { startJudging } from '../judged-log'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
@@ -9,7 +10,7 @@ import { denyMessage } from '../deny-message'
 import { reportEvent, REPORT_BUDGET_MS, type FetchFn } from '../reporter'
 import { buildActionEnvelope } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
-import { parseHookStdin, checkToolPayload, readStdinText, HOOK_INPUT_UNREADABLE_RULE_ID, hookInputUnreadableMessage } from '../hook-input'
+import { parseHookStdin, readStdinText, HOOK_INPUT_UNREADABLE_RULE_ID, hookInputUnreadableMessage } from '../hook-input'
 import type { NormalizedOperation } from '@usevelar/shared'
 
 export interface HookOptions {
@@ -19,6 +20,8 @@ export interface HookOptions {
   cwd?: string
   /** Defaults to console.error / process.stderr.write — override in tests to silence output. */
   warn?: (msg: string) => void
+  /** Defaults to stdout. Only a refusal for Copilot CLI or Grok Build is written there (hook-host.ts). */
+  out?: (text: string) => void
   /** Defaults to loadConfig() (reads ~/.velar/config.json) — override in tests. */
   config?: VelarConfig | null
   /** Defaults to global fetch — override in tests to avoid real network calls. */
@@ -39,6 +42,10 @@ export interface HookOptions {
  * wait for a Slack approval either, and a 10-minute permission granted by an
  * earlier version is not used.
  *
+ * Copilot CLI and Grok Build run this hook too, from their own files or from
+ * Claude Code's settings. Their inputs are read by hook-payload.ts (0.5.2),
+ * and a refusal is also given as their own JSON (hook-host.ts, 0.6.0).
+ *
  * Input Velar cannot read (empty / not JSON / not an object, no tool_name,
  * a known tool without its deciding field) is denied with exit 2 and logged
  * as hook-input-unreadable — never judged (hook-input.ts, 2026-12-20). An
@@ -52,16 +59,18 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const fetchImpl = options.fetchImpl ?? fetch
 
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
-  const inputProblem = parsed.ok ? checkToolPayload('claude-code', parsed.payload) : parsed.problem
-  const payload: Record<string, unknown> = parsed.ok ? parsed.payload : {}
-  const judged = startJudging('claude-code', payload)
-  const classified = classifyPayload(payload)
+  const read = readOperations(parsed.ok ? parsed.payload : {})
+  const inputProblem = parsed.ok ? read.problem : parsed.problem
+  const host = hookHost(parsed.ok ? parsed.payload : {})
+  // For `velar coverage`, which compares with the logs of Claude Code and Codex only.
+  const judged = host === 'claude-code' ? startJudging(host, read.ids) : () => {}
+  // An input can name several files (a patch): the strictest verdict is the verdict of the input.
+  const verdict = inputProblem ? null : strictest(read.operations)
   // Unreadable input: log no detail of it — only that it was unreadable.
-  const operation: NormalizedOperation = inputProblem ? { operationType: 'unclassified' } : classified.operation
-  const payloadCwd = classified.cwd
-  const projectCwd = options.cwd ?? payloadCwd ?? process.cwd()
+  const operation: NormalizedOperation = verdict?.operation ?? { operationType: 'unclassified' }
+  const projectCwd = options.cwd ?? read.cwd ?? process.cwd()
   const projectName = path.basename(projectCwd) || 'unknown-project'
-  const agentName = 'claude-code'
+  const agentName = host
   const velarDir = path.join(projectCwd, '.velar')
   const isSelfTest = process.env.VELAR_HOOK_SELF_TEST === '1'
 
@@ -119,15 +128,17 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
     }
   }
 
-  if (inputProblem) {
+  if (!verdict) {
     judged('critical')
-    warn(`✖ ${hookInputUnreadableMessage()} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})\n`)
+    const reason = `${hookInputUnreadableMessage()} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})`
+    writeDeny(host, reason, options.out)
+    warn(`✖ ${reason}\n`)
     await finalize({ decision: 'blocked', approvalMethod: 'none', ruleId: HOOK_INPUT_UNREADABLE_RULE_ID, riskLevel: 'critical' })
     return 2
   }
 
-  const { ruleId, riskLevel: matchedRiskLevel } = evaluate(operation)
-  let riskLevel = matchedRiskLevel
+  const { ruleId } = verdict
+  let riskLevel = verdict.riskLevel
 
   // packages/rules stays pure/config-agnostic (no I/O, no org policy) — the
   // one place Velar's unclassified-tool severity is actually configurable is
@@ -158,7 +169,9 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   }
 
   // riskLevel === 'critical'. finalize() is a no-op under VELAR_HOOK_SELF_TEST.
-  if (!isSelfTest) warn(`✖ ${denyMessage(ruleId)}\n`)
+  const reason = denyMessage(ruleId)
+  writeDeny(host, reason, options.out)
+  if (!isSelfTest) warn(`✖ ${reason}\n`)
   await finalize({ decision: 'blocked', approvalMethod: 'none', ruleId, riskLevel })
   return 2
 }

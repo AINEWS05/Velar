@@ -35,7 +35,14 @@ const texts: Texts = Object.fromEntries(TEXTS.map((f) => [f, f.endsWith('package
 
 // ── support ─────────────────────────────────────────────────────────────────
 
-const NAMES: Record<AdapterCapability['id'], RegExp> = { 'claude-code': /Claude Code/, codex: /Codex/, cursor: /Grok Build|旧 Cursor/ }
+const NAMES: Record<AdapterCapability['id'], RegExp> = {
+  'claude-code': /Claude Code/,
+  codex: /Codex/,
+  copilot: /Copilot CLI/,
+  // The terminal version. The window was called Cursor, and its row still says so.
+  'grok-build': /Grok Build(?!\s?(?:Agents Window|の?画面版|[(（,] ?(?:formerly|旧|called)))/,
+  cursor: /Agents Window|画面版|(?:formerly |called |旧 ?)Cursor/,
+}
 const STATED: Array<[AdapterCapability['status'], RegExp]> = [
   ['Preview', /\bpreview\b|プレビュー/i],
   ['Planned', /\bplanned\b|準備中|計画中/i],
@@ -43,7 +50,7 @@ const STATED: Array<[AdapterCapability['status'], RegExp]> = [
 ]
 
 /** The parts of a text that say one thing: a sentence, a row of a table, an item of a list. */
-const statements = (text: string) => text.split(/\n|。|;|、(?=Codex|Grok)|(?<=[a-z)*]{2})[.:] (?=[A-Z*])/)
+const statements = (text: string) => text.split(/\n|。|;|、(?=Codex|Copilot|Grok)|(?<=[a-z)*]{2})[.:] (?=[A-Z*])/)
 
 /** `file: statement` for everything that says something else about an agent than the manifest. */
 function wrongSupport(all: Texts, manifest: readonly AdapterCapability[]): string[] {
@@ -61,6 +68,14 @@ function wrongSupport(all: Texts, manifest: readonly AdapterCapability[]): strin
 
 /** How many statements about an agent were understood: 0 would mean that the check looks at nothing. */
 const understood = (text: string, a: AdapterCapability) => statements(text).filter((s) => NAMES[a.id].test(s) && STATED.some(([status, re]) => status === a.status && re.test(s))).length
+
+/**
+ * What the site says otherwise. 0.6.0 was made while the site was being changed
+ * on another branch, so its copy of the manifest was left alone
+ * (docs/plan/0.6.0-progress.md). When the site has the new manifest, the test
+ * below fails until this list is empty.
+ */
+const SITE_BEHIND: string[] = ['codex', 'copilot', 'cursor', 'grok-build']
 
 describe('support', () => {
   it('is stated as in the capability manifest', () => {
@@ -82,9 +97,11 @@ describe('support', () => {
     for (const f of [...README, ...LIMITS]) expect(files, f).toContain(f)
   })
 
-  it.skipIf(!isMonorepo)('is the same on the site', async () => {
-    const site = await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'apps/web/lib/velar-api/capability-manifest.ts')).href)
-    expect(site.CAPABILITY_MANIFEST).toEqual(CAPABILITY_MANIFEST)
+  it.skipIf(!isMonorepo)('is the same on the site, but for what is known to be behind', async () => {
+    const site = (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'apps/web/lib/velar-api/capability-manifest.ts')).href)) as { CAPABILITY_MANIFEST: readonly AdapterCapability[] }
+    const entry = (all: readonly AdapterCapability[], id: string) => JSON.stringify(all.find((a) => a.id === id))
+    const ids = new Set([...CAPABILITY_MANIFEST, ...site.CAPABILITY_MANIFEST].map((a) => a.id))
+    expect([...ids].filter((id) => entry(site.CAPABILITY_MANIFEST, id) !== entry(CAPABILITY_MANIFEST, id)).sort()).toEqual(SITE_BEHIND)
   })
 })
 
@@ -142,7 +159,7 @@ describe('version', () => {
 
   it('no text names a version that does not exist yet', () => {
     const known = new Set([plain(VERSION), ...PACKAGES.flatMap(released).map((v) => /\d+\.\d+\.\d+/.exec(v)?.[0] ?? '')])
-    const named = (f: string) => [...texts[f].matchAll(/(?:@usevelar\/\w+|Velar|CLI)[ @]v?(\d+\.\d+\.\d+)/g)].map((m) => m[1])
+    const named = (f: string) => [...texts[f].matchAll(/(?:@usevelar\/\w+|Velar|(?<!Copilot |Codex )CLI)[ @]v?(\d+\.\d+\.\d+)/g)].map((m) => m[1])
     for (const f of TEXTS) expect(named(f).filter((v) => !known.has(v) && !older(v, '0.5.0')), f).toEqual([])
   })
 })

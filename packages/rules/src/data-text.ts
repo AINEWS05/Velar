@@ -1,10 +1,12 @@
+import path from 'node:path'
 import { dataWords } from './listing'
 import type { NormalizedOperation } from '@usevelar/shared'
 import { isOutputOrigin, PROGRAM_VARIABLE_RE, type OwnCommand, type OwnText, type ReadHeredoc, type ShellAnalysis, type ShellCommand } from './shell-analysis'
 import { gitInvocation } from './coverage-rules'
 import { pointsOutsideProject } from './dynamic-target'
 import { inlineCodeRisks } from './inline-code'
-import { programStrings, programText } from './program-text'
+import { filesWritten, programStrings, programText } from './program-text'
+import { startsText } from './spawn-text'
 import { shellAnalysisOf, VIEW_OF } from './shell-rules'
 
 /**
@@ -123,10 +125,12 @@ export function onlyLooksAtNamed(op: NormalizedOperation, own: RegExp): boolean 
   if (!a || a.redirectWrites.some((t) => own.test(t))) return false
   const mentions = (text: string) => text.match(new RegExp(own.source, 'gi'))?.length ?? 0
   let asArgument = 0
+  // `cd .grok/hooks && ls`: what follows happens in that folder, so all of it must look.
+  const onlyLooking = a.redirectWrites.every((t) => DEVICES_RE.test(t)) && a.commands.every((c) => c.name === 'cd' || isLooking(c))
   for (const c of a.commands) {
     const data = dataWords(c)
     const n = c.argv.reduce((sum, w, k) => (data.includes(k) ? sum : sum + mentions(w)), 0)
-    if (n > 0 && !isLooking(c)) return false
+    if (n > 0 && !isLooking(c) && !(c.name === 'cd' && onlyLooking)) return false
     asArgument += n
   }
   return mentions(op.command as string) <= asArgument
@@ -260,6 +264,10 @@ export interface Line {
   programs: Set<string>
   /** The programs themselves, put together. */
   programTexts: string
+  /** Those of them that write no file either. */
+  silent: Set<string>
+  /** All files written here, with their folder where it is known. */
+  written: string[]
   /** Files written by anything but a heredoc's own command: perhaps by a group around it. */
   writes: string[]
   own: OwnText | undefined
@@ -321,8 +329,10 @@ function readsMessage(c: ShellCommand): boolean {
 /** Runs, loads, sends and deletes nothing, and names no secret. */
 function isHarmlessProgram(file: string, h: ReadHeredoc): boolean {
   const interpreter = languageOf(file)
-  return interpreter !== null && !h.expands && programText(interpreter, h.body) !== null && inlineCodeRisks({ interpreter, code: h.body }).length === 0
+  return interpreter !== null && !h.expands && programText(interpreter, h.body, true) !== null && inlineCodeRisks({ interpreter, code: h.body }).length === 0
 }
+
+const placeOf = (file: string, dir: string | null | undefined) => (dir && !file.startsWith('/') ? path.posix.join(dir, file) : file)
 
 /** The body as the text rules should see it; null = as it is. */
 function bodyWithoutData(h: ReadHeredoc, line: Line): string | null {
@@ -370,7 +380,18 @@ function bodyWithoutData(h: ReadHeredoc, line: Line): string | null {
   const use = useBy(others, line, (w) => names.some((n) => w.includes(n)) || (program && baseName(w).length > 2 && h.body.includes(baseName(w))))
   if (use === 'none') return 'DATA'
   if (use === 'unknown') return null
-  return files.every((f) => isHarmlessProgram(f, h)) ? 'DATA' : null
+  // Written in two pieces: one of them does not show what the other does with its strings.
+  if (files.some((f) => !line.programs.has(baseName(f)) && line.written.filter((x) => x === placeOf(f, c.dir)).length > 1) || line.writes.some((f) => names.includes(baseName(f)))) return null
+  if (files.every((f) => isHarmlessProgram(f, h))) return 'DATA'
+  // It starts other programs: what it starts stays, the examples it carries do not (spawn-text.ts).
+  if (!files.every((f) => languageOf(f) === 'node')) return null
+  // Another program written on this line could run what it is given. `node run.txt` runs a file of any name.
+  if (line.written.some((f) => !files.some((x) => placeOf(x, c.dir) === f) && !line.silent.has(baseName(f)) && (PROGRAM_FILE_RE.test(baseName(f)) || isShellScript(f, '') || h.body.includes(baseName(f))))) return null
+  // What it prints goes into a file that is no more than a text.
+  if (!line.writes.every((f) => /\.(?:txt|log|out|md|csv)$/i.test(f))) return null
+  const isOwn = (x: ShellCommand) => SCRIPT_RUNNERS.has(x.name) && !x.argsFromStdin && x.feed === undefined && isFixed(x, 1) && names.includes(baseName(x.argv[1] ?? ''))
+  if (!others.every((x) => x.loopHeader || isQuiet(x) || isChecker(x) || (line.readers.has(x) ? ['cat', 'tee'].includes(x.name) : isOwn(x)))) return null
+  return startsText(h.body)
 }
 
 /** Takes a word out once, where it stands in quotes, between spaces or on lines of its own. `parts` is the text around the heredocs. */
@@ -429,12 +450,15 @@ export function piecesWithoutData(op: NormalizedOperation): { parts: string[]; b
 export function lineOf(op: NormalizedOperation, a: ShellAnalysis): Line {
   const heredocs = a.heredocs ?? []
   const readers = new Set(heredocs.map((h) => h.command))
-  const written = heredocs.flatMap((h) => h.targets.map((file) => ({ file: baseName(file), ok: isHarmlessProgram(file, h) })))
+  const written = heredocs.flatMap((h) => h.targets.map((file) => ({ file: baseName(file), ok: isHarmlessProgram(file, h), silent: filesWritten(languageOf(file) ?? 'node', h.body)?.length === 0 })))
   const programs = new Set(written.filter((w) => written.every((x) => x.file !== w.file || x.ok)).map((w) => w.file))
+  const silent = new Set([...programs].filter((n) => written.every((x) => x.file !== n || x.silent)))
   const programTexts = heredocs.filter((h) => isPython(h.command.name) || SCRIPT_RUNNERS.has(h.command.name) || h.targets.some((file) => PROGRAM_FILE_RE.test(file))).map((h) => h.body).join('\n')
-  const tees = a.commands.filter((c) => c.name === 'tee' && !readers.has(c)).flatMap((c) => c.argv.slice(1).filter((w) => !w.startsWith('-')))
+  const filesOf = (c: ShellCommand) => c.argv.slice(1).filter((w) => !w.startsWith('-'))
+  const tees = a.commands.filter((c) => c.name === 'tee' && !readers.has(c)).flatMap(filesOf)
   const writes = [...(a.otherWrites ?? []), ...tees].filter((f) => !/^\/dev\/(?:null|stderr|stdout|tty)$/.test(f))
-  return { commands: a.commands, readers, programs, programTexts, writes, own: a.own, cwd: op.cwd }
+  const all = [...heredocs.flatMap((h) => [...h.targets, ...(h.command.name === 'tee' ? filesOf(h.command) : [])].map((f) => placeOf(f, h.command.dir))), ...writes]
+  return { commands: a.commands, readers, programs, silent, programTexts, written: all, writes, own: a.own, cwd: op.cwd }
 }
 
 /**

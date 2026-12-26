@@ -38,7 +38,9 @@ body:
       options:
         - Claude Code
         - Codex CLI
-        - Grok Build (formerly Cursor)
+        - GitHub Copilot CLI
+        - Grok Build, in the terminal / 端末版
+        - Grok Build Agents Window (formerly Cursor) / 画面版(旧 Cursor)
         - Other / その他
     validations:
       required: true

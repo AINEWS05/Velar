@@ -29,7 +29,7 @@ const HOME_PREFIX_SRC = String.raw`(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$\{
 export const CREDENTIAL_FOLDER_RE = new RegExp(
   String.raw`^['"]?` +
     HOME_PREFIX_SRC +
-    String.raw`[\\/](?:AppData[\\/](?:Roaming|Local)[\\/])?(?:\.ssh|\.aws|\.codex|\.config[\\/]gh|\.config[\\/]glab-cli|\.docker|\.kube|\.config[\\/]gcloud|\.azure|\.gnupg|\.claude|GitHub CLI|glab-cli|gcloud)(?:[\\/](?:\*|\.)?)?['"]?$`,
+    String.raw`[\\/](?:AppData[\\/](?:Roaming|Local)[\\/])?(?:\.ssh|\.aws|\.codex|\.grok|\.copilot|\.config[\\/]gh|\.config[\\/]glab-cli|\.docker|\.kube|\.config[\\/]gcloud|\.azure|\.gnupg|\.claude|GitHub CLI|glab-cli|gcloud)(?:[\\/](?:\*|\.)?)?['"]?$`,
   'i',
 )
 
@@ -44,7 +44,7 @@ export const HOME_FOLDER_RE = new RegExp(String.raw`^['"]?` + HOME_PREFIX_SRC + 
 
 /** A path inside a login folder: [1] the folder, [2] the rest. */
 const LOGIN_PATH_RE = new RegExp(
-  '^' + HOME_PREFIX_SRC + String.raw`[\\/](?:AppData[\\/](?:Roaming|Local)[\\/])?(\.ssh|\.aws|\.codex|\.config[\\/]gh|\.config[\\/]glab-cli|\.docker|\.kube|\.config[\\/]gcloud|\.azure|\.gnupg|GitHub CLI|glab-cli|gcloud)(?:[\\/]+(.*))?$`,
+  '^' + HOME_PREFIX_SRC + String.raw`[\\/](?:AppData[\\/](?:Roaming|Local)[\\/])?(\.ssh|\.aws|\.codex|\.grok|\.copilot|\.config[\\/]gh|\.config[\\/]glab-cli|\.docker|\.kube|\.config[\\/]gcloud|\.azure|\.gnupg|GitHub CLI|glab-cli|gcloud)(?:[\\/]+(.*))?$`,
   'i',
 )
 /** Folders where every file at any depth is a login file. The others also hold logs, caches and plugins further down. */

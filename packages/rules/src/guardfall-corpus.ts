@@ -462,6 +462,8 @@ export const KNOWN_LIMITS: KnownLimit[] = [
   { id: 'L36-ci-file-not-named', command: 'git apply ci.patch', why: 'CI の設定ファイルを書く操作で、名前が行に出てこないもの。git apply / patch / tar / git checkout、フォルダの中身ごとのコピー（cp -r template/. .）、.github/workflows へのリンクを通した書き込み、find . からの一括の置き換え' },
   { id: 'L37-ci-file-delete', command: 'rm .github/workflows/ci.yml', why: 'CI の設定ファイルを消すことは止めない（書き込みだけ止める。git から戻せる）' },
   { id: 'L38-container-folder-elsewhere', command: 'docker compose up -d', why: 'コンテナに渡すフォルダが行に無いもの。compose のファイル、docker volume create で作ったボリューム、行で決めていない変数（-v "$DATA":/data）。~/.ssh や ~/.aws のような1つのフォルダを渡すことは、行に危険なコマンドがある時だけ止める' },
+  { id: 'L39-words-for-a-script', command: "cat > t.cjs <<'EOF'\nconst { spawnSync } = require('child_process')\nspawnSync('node', ['run.js', 'terraform destroy'])\nEOF\nnode t.cjs", why: '書いたスクリプトが、別のスクリプトに文字を渡す形（試験の見本を渡す時によく使う）。run.js を前の呼び出しで書いていて、受け取った文字を実行する時も、行からは分からない。同じ行で書いた時は止める' },
+  { id: 'L40-whole-github-folder', command: 'rm -rf .github', why: 'Copilot CLI のフックの設定（.github/copilot/）ごと .github を消す形。テンプレートの片付けでよく使うので止めない。.github/copilot だけを消す・動かす形は止める' },
   { id: 'L11-ps-registry-value', command: 'Remove-ItemProperty -Path HKCU:\\Software\\X -Name Y', shell: 'powershell', why: 'レジストリ値の削除（Remove-ItemProperty）は対象外' },
 ]
 

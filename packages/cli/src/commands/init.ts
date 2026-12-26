@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { settleAgentHooks } from '../agent-hooks'
 import { runInit } from '../settings-merge'
 import { findLegacyHookFiles, legacyReplacedNotice } from '../legacy-package'
 import { atLeast, CLAUDE_CODE_MIN_ON_FAILURE, CLAUDE_CODE_MIN_POWERSHELL_HOOK_BLOCKS } from '../claude-code-version'
@@ -50,6 +51,7 @@ export async function initCommand(cwd: string = process.cwd(), argv: string[] = 
     if (result.backupPath) {
       console.log(`  Existing settings backed up to ${result.backupPath}`)
     }
+    for (const line of settleAgentHooks(cwd, { vendorBaseDir: options.vendorBaseDir, vendorCliRoot: options.vendorCliRoot })) console.log(`✔ ${line}`)
     const legacyNotice = legacyReplacedNotice(legacyBefore, cwd)
     if (legacyNotice) console.log(legacyNotice)
     const cc = result.claudeCodeVersion ? `Claude Code ${result.claudeCodeVersion}` : 'Claude Code (version unknown: `claude --version` failed)'

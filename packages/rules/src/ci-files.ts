@@ -32,7 +32,7 @@ const TEMP_RE = /^(?:\/private)?(?:\/var)?\/tmp(?:\/|$)|(?:^|\/)(?:[\w.-]*[-_.])
 
 const withSlashes = (p: string) => p.replace(/\\/g, '/')
 /** A word as a whole path, as far as the line and the folder of the shell say. */
-function placeOf(word: string, dir: string | null | undefined, cwd: string | undefined): string {
+export function placeOf(word: string, dir: string | null | undefined, cwd: string | undefined): string {
   const from = withSlashes(cwd ?? '')
   const inside = typeof dir === 'string' ? withSlashes(dir).replace(/^\$PWD(?=\/|$)/, '.') : ''
   const base = ABSOLUTE_RE.test(inside) ? inside : [from, inside].filter(Boolean).join('/')
@@ -41,7 +41,7 @@ function placeOf(word: string, dir: string | null | undefined, cwd: string | und
 }
 
 /** `name`, or a wildcard that can stand for it. As in the shell, `*` does not take in a leading dot. */
-function isName(part: string | undefined, name: string): boolean {
+export function isName(part: string | undefined, name: string): boolean {
   if (part === undefined) return false
   if (part.toLowerCase() === name) return true
   if (!GLOB_RE.test(part) || part.length > 200 || (name.startsWith('.') && !part.startsWith('.'))) return false

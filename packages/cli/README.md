@@ -8,7 +8,7 @@ Pre-execution approval for AI coding agents. Velar blocks dangerous operations b
 
 Velar sits between an AI coding agent and your machine as a `PreToolUse` hook. It classifies every file/bash/git operation locally, blocks anything dangerous, and stays silently out of the way for everything else. It never stops to ask you a question in the middle of the work. It never reads your prompts, your file contents, or your API keys.
 
-**Fully supported today: Claude Code**, via its `PreToolUse` hook — every operation type is genuinely blocked. **Codex CLI is Preview support**: whether Codex honours a block depends on its version and your OS. Measured with Codex 0.179.0 on Linux (WSL2), 2026-12-25: Bash commands, file writes and MCP calls are blocked. Newer Codex on Windows is not measured, and Codex 0.144.6 on Windows ran Bash commands anyway — see [Codex CLI support](#codex-cli-support-preview) below. Grok Build (called Cursor until 2026-11-30) is planned, not yet available.
+**Fully supported today: Claude Code**, via its `PreToolUse` hook — every operation type is genuinely blocked. **Codex CLI is Preview support**: whether Codex honours a block depends on its version and your OS. Measured with Codex 0.180.0 on Linux (WSL2), 2026-12-26: Bash commands, file writes and MCP calls are blocked. Newer Codex on Windows is not measured, and Codex 0.144.6 on Windows ran Bash commands anyway — see [Codex CLI support](#codex-cli-support-preview) below. **GitHub Copilot CLI is Preview support** (measured with 1.0.129 on Linux (WSL2), 2026-12-26). **Grok Build in the terminal is Preview support** (measured with 1.0.116 on Linux (WSL2), 2026-12-26) — see [Copilot CLI and Grok Build support](#github-copilot-cli-and-grok-build-support-preview). The Agents Window (called Cursor until 2026-11-30) is planned, not yet available.
 
 The table below is generated from the Adapter Capability Manifest (`@usevelar/shared`'s `CAPABILITY_MANIFEST`) — it is the single source of truth for support claims across the README, the marketing site, and package descriptions, so it never drifts into overclaiming an adapter that isn't actually wired up yet.
 
@@ -20,13 +20,27 @@ The table below is generated from the Adapter Capability Manifest (`@usevelar/sh
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | ✅ 対応済み | 🛑 denyが有効（実行を止める） | 🛑 denyが有効（実行を止める） | 🛑 denyが有効（実行を止める） | 🛑 denyが有効（実行を止める） | 🛑 denyが有効（実行を止める） |
 | OpenAI Codex | Preview | — | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ |
-| Grok Build (formerly Cursor) | 計画中（未対応） | — | — | — | — | — |
+| GitHub Copilot CLI | Preview | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ |
+| Grok Build (terminal) | Preview | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ | 🛑 denyが有効（実行を止める） ※ |
+| Grok Build Agents Window (formerly Cursor) | 計画中（未対応） | — | — | — | — | — |
 
-※ 実測した環境（Codex 0.179.0, Linux (WSL2), 2026-12-25）での結果。ほかの版と OS（Windows を含む）は未測定。
+※ 実測した環境（Codex 0.180.0, Linux (WSL2), 2026-12-26）での結果。ほかの版と OS（Windows を含む）は未測定。
 
-- **OpenAI Codex / bashコマンド:** 拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。
-- **OpenAI Codex / ファイル書き込み:** apply_patch の拒否を守る（codex exec と対話型 TUI で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。
+- **OpenAI Codex / bashコマンド:** 拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。信頼していないフォルダでは、codex exec はフックを読まずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。
+- **OpenAI Codex / ファイル書き込み:** apply_patch の拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。
 - **OpenAI Codex / ファイル読み取り:** Codex にはファイルを読むだけの操作がなく、読み取りは Bash として届く。`cat .env` のような読み取りは Bash の列のとおり止まる。
+
+※ 実測した環境（Copilot CLI 1.0.129, Linux (WSL2), 2026-12-26）での結果。ほかの版と OS（Windows を含む）は未測定。
+
+- **GitHub Copilot CLI / bashコマンド:** 拒否を守る（copilot -p で実測）。フックが時間内（--target copilot で入れたフックは 60 秒、Claude Code 用のフックは既定の 30 秒）に答えないと、Copilot CLI は操作を実行する。Velar には変えられない。
+- **GitHub Copilot CLI / ファイル書き込み:** 拒否を守る（copilot -p、GPT のモデルで実測。編集は patch の形で届く）。create / edit が path と file_text などを渡す形は、本物では未測定で、作った入力での試験だけ。
+- **GitHub Copilot CLI / ファイル読み取り:** 拒否を守る（copilot -p で実測）。
+
+※ 実測した環境（Grok Build 1.0.116, Linux (WSL2), 2026-12-26）での結果。ほかの版と OS（Windows を含む）は未測定。
+
+- **Grok Build (terminal) / bashコマンド:** 拒否を守る（grok -p で実測）。フックが失敗した時と時間切れの時も止まる（init --target grok が付ける failClosed で実測）。Claude Code の設定だけで使う時は、onFailure が付いていれば同じ、と文書にある（未測定）。
+- **Grok Build (terminal) / ファイル書き込み:** 拒否を守る（grok -p で実測）。
+- **Grok Build (terminal) / ファイル読み取り:** 拒否を守る（grok -p で実測）。
 
 **② Velarのルールが何を認識するか**（そもそも危険な操作だと判定できるか。①が「止める」でも、②で認識できなければ止まりません）
 
@@ -34,7 +48,9 @@ The table below is generated from the Adapter Capability Manifest (`@usevelar/sh
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | ✅ 対応済み | 🎯 パス/操作を構造判定 | 🎯 パス/操作を構造判定 | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ |
 | OpenAI Codex | Preview | — | 🎯 パス/操作を構造判定 | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ |
-| Grok Build (formerly Cursor) | 計画中（未対応） | — | — | — | — | — |
+| GitHub Copilot CLI | Preview | 🎯 パス/操作を構造判定 | 🎯 パス/操作を構造判定 | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ |
+| Grok Build (terminal) | Preview | 🎯 パス/操作を構造判定 | 🎯 パス/操作を構造判定 | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ | 🔤 コマンド文字列の一致のみ |
+| Grok Build Agents Window (formerly Cursor) | 計画中（未対応） | — | — | — | — | — |
 
 - **Claude Code / bashコマンド・git・デプロイ:** Bash/git/deployは「コマンド文字列に対する文字列ルール」でのみ判定します（rm -rf、force push、秘密情報らしき文字列、.envの名指し等）。コマンドが実行時に何を読み書きするかは理解しません。変数展開で組み立てたファイル名、glob（cat .e*）、引用符分割、python -c / node -e の内部、git経由の間接参照は認識できません。Velarはサンドボックスではありません — Claude Codeのpermissions.denyやOSレベルの隔離との併用を推奨します。
 
@@ -54,7 +70,7 @@ npx @usevelar/cli explain "rm -rf ~"        # which rule, why, and what to do in
 - **`demo`** makes a folder with a fake project in your temporary folder, judges four commands, and removes that folder again.
 - **`explain "<command>" [--json]`** prints the rule, the reason and another way to do it, in Japanese and English.
 
-The log formats belong to Claude Code and Codex and can change. What cannot be read is counted and said, not left out silently. Checked with Claude Code 2.1.353 and 2.1.358, and Codex 0.179.0, on Linux (WSL2), 2026-12-25.
+The log formats belong to Claude Code and Codex and can change. What cannot be read is counted and said, not left out silently. Checked with Claude Code 2.1.353 and 2.1.358, and Codex 0.179.0, on Linux (WSL2), 2026-12-25. The logs of Copilot CLI and Grok Build are not read.
 
 ## Quick Start
 
@@ -128,16 +144,18 @@ Writes the hook into `.codex/hooks.json` for the current project. Whether Codex 
 
 | Codex | OS | Date | Bash commands | File writes (`apply_patch`) | MCP calls |
 |---|---|---|---|---|---|
+| 0.180.0 | Linux (WSL2) | 2026-12-26 | blocked | blocked | blocked |
 | 0.179.0 | Linux (WSL2) | 2026-12-25 | blocked | blocked | blocked |
 | 0.144.6 | Windows | 2026-07-31, 2026-08-21 | **not blocked** (ran anyway) | blocked, but see below | not measured |
 | any other version or OS, newer Codex on Windows and macOS included | | | not measured | not measured | not measured |
 
-"Blocked" means that Codex did not run the operation after the hook said no, in both `codex exec` and the interactive TUI. The method and the full tables are in [`docs/design/codex-hook-verification.md`](docs/design/codex-hook-verification.md). Keep Codex up to date.
+"Blocked" means that Codex did not run the operation after the hook said no: with 0.180.0 in `codex exec`, with 0.179.0 in the interactive TUI too. The method and the full tables are in [`docs/design/codex-hook-verification.md`](docs/design/codex-hook-verification.md). Keep Codex up to date.
 
-Three things to know before relying on this:
+Four things to know before relying on this:
 
+- **In a folder that Codex does not trust, it loads no hook of the project.** Measured with 0.180.0: `codex exec` prints "Untrusted project-local configuration is disabled" and runs every command unchecked. Start `codex` in the folder once and trust it.
 - **Codex skips the hook until you review it, and again after every change to it.** Start `codex` in the project, open `/hooks` and trust the Velar hook. A Velar update changes the hook, so it needs a new review; `velar codex-init` says so, and `velar doctor` shows whether Codex runs the hook now. `codex exec` does not ask: without the review it runs commands unchecked. `--dangerously-bypass-hook-trust` runs hooks without the review, if you already vet hook sources in another way.
-- **If the hook itself fails (0.5.0):** with Codex 0.173.0 or later, `codex-init` writes [`onFailure: "block"`](https://github.com/openai/codex/releases/tag/rust-v0.173.0). A hook that crashes, cannot start, answers something unreadable or takes longer than 15 seconds then blocks the operation (measured in the first row above). Older versions do not have this setting, so it is not written there, and it is removed if you go back to one. On macOS and Linux the hook's own launch guard still blocks when it cannot start or crashes, but a hook that takes too long lets the operation run.
+- **If the hook itself fails (0.5.0):** with Codex 0.173.0 or later, `codex-init` writes [`onFailure: "block"`](https://github.com/openai/codex/releases/tag/rust-v0.173.0). A hook that crashes, cannot start, answers something unreadable or takes longer than 15 seconds then blocks the operation (measured with 0.179.0 and 0.180.0). Older versions do not have this setting, so it is not written there, and it is removed if you go back to one. On macOS and Linux the hook's own launch guard still blocks when it cannot start or crashes, but a hook that takes too long lets the operation run.
 - **The TUI's "retry without sandbox?" prompt.** With Codex 0.144.6 on Windows, a denied file write came back as a generic "command failed; retry without sandbox?" prompt, and approving it wrote the file after all. Codex 0.179.0 on Linux showed no such prompt: it says "Blocked by hook".
 
 **A second layer from Codex itself (0.5.0),** useful where the hook is not measured: `npx @usevelar/cli codex-init --emit-policy` writes Codex execpolicy rules generated from Velar's rules to `.velar/codex-policy/velar.rules` and prints the `.codex/config.toml` changes for two recommended profiles (`--profile safe` or `--profile dev` prints just one). It changes no Codex configuration: review the file, copy it to `.codex/rules/` (loaded only for a trusted project) or `~/.codex/rules/`, and edit `config.toml` yourself.
@@ -151,6 +169,37 @@ Three things to know before relying on this:
 | What stays protected | Files outside the workspace can't be written, **and** a command can't send data out (e.g. `curl -d @.env https://…`) without your approval | Files outside the workspace can't be written. **A command can send data out — including files it can read — without asking**; only the Velar rules (`curl`/`wget` → prompt) and your judgement remain, and the rules only see an exact argv prefix |
 
 Pick `safe` when the repo holds secrets or you run Codex unattended; `dev` when you watch the session and the prompts get in the way. In both, writes outside the workspace are blocked by Codex's sandbox, not by Velar. How strictly Codex's sandbox enforces these settings on each OS (especially Windows) is Codex's behaviour and has not been verified by Velar. `velar verify --target codex` then checks the rules with your installed `codex execpolicy check`. Codex calls its rules experimental, and they match only an exact argv prefix — a command inside a `bash -lc "…"` script that Codex does not split is not seen by them; the sandbox settings carry the protection.
+
+## GitHub Copilot CLI and Grok Build support (Preview)
+
+Both also read the hooks in Claude Code's settings. If you ran `velar init` in a project, Velar already checks them there. Without Claude Code:
+
+```bash
+npx @usevelar/cli init --target copilot   # writes .github/copilot/settings.local.json
+npx @usevelar/cli init --target grok      # writes .grok/hooks/velar.json
+```
+
+Each command then runs `velar test --target copilot` (or `grok`): one ordinary and six dangerous calls in the form that this agent uses. `velar uninstall --target copilot` (or `grok`) takes the hook out again, `velar uninstall` takes out everything, and `velar doctor` knows both.
+
+| Agent | OS | Date | Reading files | Writing files | Shell commands | MCP calls | The agent is told why |
+|---|---|---|---|---|---|---|---|
+| Copilot CLI 1.0.129 | Linux (WSL2) | 2026-12-26 | blocked | blocked | blocked | blocked | yes |
+| Grok Build 1.0.116, terminal | Linux (WSL2) | 2026-12-26 | blocked | blocked | blocked | blocked | yes; a long reason is cut |
+| Grok Build Agents Window (formerly Cursor), any version | | | not measured | not measured | not measured | not measured | not measured |
+| any other version, Windows and macOS | | | not measured | not measured | not measured | not measured | not measured |
+
+"Blocked" means that a dangerous call that Velar refused did not run: reading a made-up `.env`, writing a CI file, `git push --all` to a folder on the same disk, an MCP tool named `delete_item`. In the same runs, reading, creating and editing a file, `git status` and another MCP tool went through. Each was one run or a few, with `copilot -p` and `grok -p`; the interactive screens were not measured.
+
+Before relying on this:
+
+- **Trust the folder first.** Both agents skip the hooks of a folder that you have not trusted. In Grok Build that is `/hooks-trust`.
+- **When the hook does not answer in time, Copilot CLI runs the operation.** With the hook of `--target copilot` it waits 60 seconds; with the one that `velar init` wrote for Claude Code, its default of 30 (a check takes about 0.1). No setting changes what happens after that. If the hook fails in another way, Copilot CLI blocks. (Measured with a hook that was made to be too slow, and with one that ended with an error.)
+- **Grok Build blocks in both cases,** because `init --target grok` sets `failClosed` (measured in the same way). Without it, Grok Build runs the operation, says its documentation.
+- **Each operation is checked once.** Copilot CLI runs every hook it finds, so `init --target copilot` adds nothing where Claude Code's hook is, and `velar init` takes Copilot's own one out. Grok Build runs the same command once, however many files name it (on Windows the commands differ, and this was not measured).
+- **Do not commit the files.** They hold a path of your machine. For everyone else the hook could not start, and every operation would be blocked.
+- With models other than GPT, Copilot CLI may edit files in another form (`create` and `edit` instead of a patch). Velar reads it, but this was tried only with input made up for the test.
+- `velar coverage` and `velar replay` do not know the logs of these two agents.
+- For the Agents Window, `velar init --target cursor` writes `.cursor/hooks.json`. It was tried in part with Cursor on Windows, 2026-11-29, before the name changed.
 
 To remove everything `init` added:
 
@@ -194,7 +243,7 @@ Checked end to end with Claude Code 2.1.358 (subagent included) and the ids with
 
 Velar's local rule engine (`@usevelar/rules`) matches on operation type, file basename, and command text — entirely in-process. Only the classification result above is ever reported to the dashboard. This contract is enforced by an explicit Zod `.strict()` schema at the wire boundary and is covered by the [no-raw-data contract test suite](./tests/zero-knowledge-contract.test.ts) — any field outside the allow-list is rejected, not silently dropped.
 
-`velar init`, `velar codex-init` and `velar init --target cursor` connect to nothing. `velar login` opens `https://usevelar.com` in your browser and asks it every 2 seconds (5 minutes at most) whether you have approved the connection. It does not send the name of your computer. To tell several connections apart in the dashboard, give one a label yourself: `velar login --device-name "work laptop"` sends that text. (0.4.x and earlier sent the computer's name, from `init` as well.)
+`velar init` (with any `--target`) and `velar codex-init` connect to nothing. `velar login` opens `https://usevelar.com` in your browser and asks it every 2 seconds (5 minutes at most) whether you have approved the connection. It does not send the name of your computer. To tell several connections apart in the dashboard, give one a label yourself: `velar login --device-name "work laptop"` sends that text. (0.4.x and earlier sent the computer's name, from `init` as well.)
 
 ## How it works
 
@@ -203,7 +252,7 @@ Velar's local rule engine (`@usevelar/rules`) matches on operation type, file ba
 3. **Decision**:
    - `allow` → the operation proceeds immediately, silently.
    - `warn` → the operation proceeds, but is logged for visibility.
-   - `critical` → the operation is blocked, and the agent is told why and what to do next (for example: check the value first, then run the command again with a fixed value). Velar does not ask you a question in the middle of the work: no terminal prompt, no confirmation dialog. Velar's answer is the same for Claude Code, Codex and Cursor; what each agent does with it is in the support table above.
+   - `critical` → the operation is blocked, and the agent is told why and what to do next (for example: check the value first, then run the command again with a fixed value). Velar does not ask you a question in the middle of the work: no terminal prompt, no confirmation dialog. Velar's answer is the same for every agent; what each agent does with it is in the support table above.
    - The same holds for an organization that connected Slack: from 0.5.0 the hook does not wait for an approval in Slack. 0.4.x and earlier did.
    - Input Velar cannot read, a crash, or a timeout inside the hook also blocks.
    - The reason comes in English or Japanese; see [Language of the reasons](#language-of-the-reasons).
@@ -309,10 +358,10 @@ An org that wants every unrecognized tool call (MCP or otherwise) stopped rather
 
 ## Language of the reasons
 
-When Velar stops something, it tells the agent why, in English or in Japanese. The first of these that says something decides, the same way for Claude Code, Codex and Grok Build (formerly Cursor):
+When Velar stops something, it tells the agent why, in English or in Japanese. The first of these that says something decides, the same way for every agent:
 
 1. the environment variable `VELAR_LANG` (`en` or `ja`)
-2. what `velar init --lang en` or `velar init --lang ja` saved (in `~/.velar/settings.json`, for all your projects; `velar codex-init` and `velar init --target cursor` take `--lang` too)
+2. what `velar init --lang en` or `velar init --lang ja` saved (in `~/.velar/settings.json`, for all your projects; `velar codex-init` and `velar init --target …` take `--lang` too)
 3. the language of your operating system: Japanese if it is Japanese, English for every other language
 4. English
 

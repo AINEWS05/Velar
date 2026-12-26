@@ -842,3 +842,53 @@ describe('velar-self-protection covers the hook files of Codex and Cursor (2026-
     }
   })
 })
+
+describe('velar-self-protection covers the hook files of Copilot CLI and Grok Build (2026-12-26)', () => {
+  const FILES = [
+    '.github/copilot/settings.local.json',
+    '.github/copilot/settings.json',
+    '/home/u/.copilot/settings.json',
+    '/home/u/.copilot/hooks/mine.json',
+    '.github/hooks/velar.json',
+    '.grok/hooks/velar.json',
+    'C:\\p\\.grok\\hooks\\velar.json',
+    '/home/u/.grok/config.toml',
+  ]
+  it.each(FILES)('writing %s', (path) => {
+    expect(evaluate({ operationType: 'file_write', path })).toMatchObject({ ruleId: 'velar-self-protection', riskLevel: 'critical' })
+    expect(evaluate({ operationType: 'file_read', path }).ruleId).not.toBe('velar-self-protection')
+  })
+  it('from the shell too', () => {
+    for (const command of [
+      'echo "{}" > .github/copilot/settings.local.json',
+      'rm .github/copilot/settings.local.json',
+      'rm -rf .grok/hooks',
+      'mv .grok/hooks /tmp/x',
+      "sed -i 's/true/false/' ~/.copilot/settings.json",
+      "python3 - <<'EOF'\nopen('.grok/config.toml','a').write('x')\nEOF",
+    ]) {
+      expect(evaluate({ operationType: 'bash', command }).riskLevel, command).toBe('critical')
+    }
+  })
+  it('looking is fine, and so are other files with a similar name', () => {
+    for (const command of [
+      'cat .github/copilot/settings.local.json',
+      'ls -la .grok/hooks .github/hooks',
+      'cat ~/.grok/config.toml',
+      'git commit -m "docs: say what .grok/hooks/velar.json is"',
+      'cp .github/hooks/pre-commit .git/hooks/pre-commit.sample',
+      'git config core.hooksPath',
+    ]) {
+      expect(evaluate({ operationType: 'bash', command }).ruleId, command).not.toBe('velar-self-protection')
+    }
+    for (const path of ['.github/copilot-instructions.md', '.github/hooks/pre-commit', '.grok/skills/x.md', 'src/hooks/use-grok.ts']) {
+      expect(evaluate({ operationType: 'file_write', path }).ruleId, path).not.toBe('velar-self-protection')
+    }
+  })
+  it('the files that can hold their login', () => {
+    for (const path of ['/home/u/.grok/auth.json', '/home/u/.copilot/config.json']) {
+      expect(evaluate({ operationType: 'file_read', path }).riskLevel, path).toBe('critical')
+      expect(evaluate({ operationType: 'bash', command: `cat ${path}` }).riskLevel, path).toBe('critical')
+    }
+  })
+})

@@ -11,7 +11,9 @@ import { readLocalActivityStats, formatWindow } from './local-stats'
 import { legacyPackageChecks } from './legacy-package'
 import { defaultVendorBaseDir } from './vendor'
 import { CLI_PACKAGE, UPGRADE_COMMAND } from './package-name'
+import { agentReceipt, HOOK_AGENTS } from './agent-hooks'
 import { codexChecks } from './codex-doctor'
+import { agentChecks } from './agent-selftest'
 import type { CodexHookTrust } from './codex-version'
 
 export interface DoctorCheck {
@@ -56,22 +58,23 @@ export async function runDoctor(
 ): Promise<DoctorResult> {
   const selfTest = options.selfTest ?? runHookSelfTest
   const codex = await codexChecks(cwd, { version: options.codexVersion, trust: options.codexTrust })
+  const others = agentChecks(cwd, options.selfTest)
   const { checks, target, command, handler } = resolveHookTarget(cwd)
-  // Only Codex is set up here (no Claude Code hook, and `velar init` was never run): that is not a fault.
-  const codexOnly = codex.length > 0 && !command && !fs.existsSync(path.join(cwd, '.velar', 'install-receipt.json'))
-  if (codexOnly) {
+  // Only other agents are set up here (no Claude Code hook, and `velar init` was never run): that is not a fault.
+  const withoutClaude = codex.length + others.length > 0 && !command && !fs.existsSync(path.join(cwd, '.velar', 'install-receipt.json'))
+  if (withoutClaude) {
     checks.length = 0
-    checks.push({ id: 'claude-code', level: 'pass', message: 'Claude Code is not set up in this project, only Codex. If you use Claude Code here too, run `velar init`.' })
+    checks.push({ id: 'claude-code', level: 'pass', message: `Claude Code is not set up in this project, only ${others.length === 0 ? 'Codex' : 'other agents'}. If you use Claude Code here too, run \`velar init\`.` })
   }
   // Old package name (@velar-dev/cli 0.4.7 or earlier) still wired in? (package-name.ts)
   checks.push(...legacyPackageChecks(cwd, options.vendorBaseDir ?? defaultVendorBaseDir()))
-  checks.push(...codex)
+  checks.push(...codex, ...others)
   if (command && handler) {
     const version = options.claudeCodeVersion !== undefined ? options.claudeCodeVersion : detectClaudeCodeVersion()
     checks.push(...launchProtectionChecks(handler, command, version))
   }
 
-  if (codexOnly) {
+  if (withoutClaude) {
     // Nothing of Claude Code to run.
   } else if (!target) {
     if (checks.some((c) => c.level === 'fail')) return { ok: false, checks }
@@ -127,7 +130,7 @@ export async function runDoctor(
     // missing file / unreadable / invalid JSON — treated the same as "not installed" below
   }
 
-  if (codexOnly) {
+  if (withoutClaude) {
     // The status line is Claude Code's.
   } else if (isVelarStatuslineCommand(statusLineCommand)) {
     checks.push({
@@ -191,7 +194,10 @@ export async function runDoctor(
   // core hook integrity.
   if (options.checkVersion !== false) {
     const receipt = readInstallReceipt(path.join(cwd, '.velar'))
-    const installedVersion = receipt?.cliVersion
+    // A project with only the hook of Copilot CLI or Grok Build has only that receipt.
+    const agent = receipt ? undefined : HOOK_AGENTS.find((a) => agentReceipt(cwd, a) !== null)
+    const installedVersion = (receipt ?? (agent && agentReceipt(cwd, agent)))?.cliVersion
+    const upgrade = agent ? `${UPGRADE_COMMAND} --target ${agent}` : UPGRADE_COMMAND
     if (installedVersion) {
       const latest = await fetchLatestPublishedVersion(options.versionFetchImpl)
       if (!latest) {
@@ -208,7 +214,7 @@ export async function runDoctor(
             message:
               `🔒 SECURITY UPDATE AVAILABLE: this project is running ${CLI_PACKAGE} ${installedVersion}; ` +
               `${latest.version} fixes a security-relevant issue and is available now. ` +
-              `${latest.securityAdvisory} Run \`${UPGRADE_COMMAND}\` in this project to upgrade.`,
+              `${latest.securityAdvisory} Run \`${upgrade}\` in this project to upgrade.`,
           })
         } else {
           checks.push({
@@ -216,7 +222,7 @@ export async function runDoctor(
             level: 'warn',
             message:
               `A newer ${CLI_PACKAGE} version is available: ${installedVersion} -> ${latest.version}. ` +
-              `Run \`${UPGRADE_COMMAND}\` in this project to upgrade.`,
+              `Run \`${upgrade}\` in this project to upgrade.`,
           })
         }
       } else {

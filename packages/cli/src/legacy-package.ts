@@ -13,7 +13,7 @@ import { CLI_PACKAGE, LEGACY_CLI_PACKAGE, LEGACY_VENDORED_CLI_ENTRY_RE, UPGRADE_
  */
 
 /** Project files that can hold a Velar hook command, relative to the project root. */
-export const HOOK_FILES = ['.claude/settings.local.json', '.claude/settings.json', '.codex/hooks.json', '.cursor/hooks.json'] as const
+export const HOOK_FILES = ['.claude/settings.local.json', '.claude/settings.json', '.codex/hooks.json', '.cursor/hooks.json'] as const // .github/copilot and .grok came with 0.6.0
 
 /** The project's hook files that still run the old package. */
 export function findLegacyHookFiles(cwd: string): string[] {

@@ -2,6 +2,15 @@
 
 All notable changes to `@usevelar/shared` (published as `@velar-dev/shared` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.6.0 (2026-12-26)
+
+- The list of supported agents (`CAPABILITY_MANIFEST`) has entries for GitHub Copilot CLI and for Grok Build in the terminal, both in preview, with the version and system they were measured with. The entry `cursor` now stands for the Agents Window alone.
+- Codex: measured with 0.180.0.
+
+## 0.5.2 (2026-12-26)
+
+Version aligned with `@usevelar/cli` 0.5.2. No change in behaviour.
+
 ## 0.5.1 (2026-12-26)
 
 Version aligned with `@usevelar/cli` 0.5.1. No change in behaviour.

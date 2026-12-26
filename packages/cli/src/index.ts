@@ -19,15 +19,18 @@ const USAGE = [
   '                                    --device-name <text>  label it in the dashboard (the name of this computer is not sent)',
   '                                    --token/--org-id  skip the browser (CI/scripted use)',
   '                                    --manual          paste the token in via interactive prompts',
-  '  velar init --target cursor     Install Velar into Cursor hooks.json (--scope project|user, default project)',
+  '  velar init --target copilot    Install the hook for GitHub Copilot CLI, without Claude Code (.github/copilot/settings.local.json)',
+  '  velar init --target grok       Install the hook for Grok Build in the terminal, without Claude Code (.grok/hooks/velar.json)',
+  '  velar init --target cursor     Install Velar into .cursor/hooks.json, for Grok Build Agents Window, formerly Cursor (--scope project|user, default project)',
   '  velar doctor                   Verify the installed hook is correctly configured and executable',
-  '  velar test                     Prove the hook actually allows safe ops and blocks dangerous ones',
+  '  velar test                     Prove the hook actually allows safe ops and blocks dangerous ones (--target copilot|grok: in the form of that agent)',
   '  velar replay [--days 30]       Judge your past conversations with today\'s rules (Claude Code, Codex; nothing is sent or written)',
   '                                    --summary         numbers only',
   '  velar demo                     Show what is stopped and what is not, in a throw-away folder (nothing is run)',
   '  velar coverage [--days 7]      Which past operations Velar did not see, and what came after a stop (Claude Code, Codex; --json)',
   '  velar explain "<command>"      Which rule a command meets, why, and what to do instead (nothing is run; --json)',
   '  velar uninstall                Remove everything `velar init` added to this project',
+  '  velar uninstall --target copilot|grok   Remove only the hook of that agent',
   '  velar uninstall --target cursor --scope user   Remove Velar from ~/.cursor/hooks.json',
   '  velar verify --target cursor   Prove the installed Cursor hooks deny what they should (--scope, --live)',
   '  velar verify --target claude-code|codex   Run the GuardFall evasion corpus + safe commands through the installed hook',
@@ -37,7 +40,7 @@ const USAGE = [
   '  velar codex-init --emit-policy [--profile safe|dev]  Write Codex rules generated from Velar rules and show the proposed config.toml (writes no Codex config)',
   '  velar statusline install       Show a live "🛡 Velar monitoring" segment in Claude Code\'s status line',
   '                                    --force  overwrite an existing non-Velar statusLine',
-  '  velar hook pre-tool-use        (internal) Invoked by Claude Code as a PreToolUse hook',
+  '  velar hook pre-tool-use        (internal) Invoked by Claude Code, Copilot CLI and Grok Build before a tool call',
   '  velar hook post-tool-use       (internal) Invoked by Claude Code after a Bash/PowerShell call (records whether an ask ran)',
   '  velar hook session-end         (internal) Invoked by Claude Code at the end of a session (says how many operations were not seen)',
   '  velar hook codex-pre-tool-use  (internal) Invoked by Codex CLI as a PreToolUse hook',
@@ -53,8 +56,16 @@ export async function main(argv: string[]): Promise<number> {
   if (cmd === 'init' && parseFlag(argv, 'target') === 'cursor') {
     return (await import('./commands/cursor-init')).cursorInitCommand(argv.slice(1), { cwd: process.cwd() })
   }
-  if ((cmd === 'init' || cmd === 'uninstall') && parseFlag(argv, 'target') !== undefined && !['cursor', 'claude-code'].includes(parseFlag(argv, 'target')!)) {
-    console.error(`✖ Unknown --target "${parseFlag(argv, 'target')}". Supported: claude-code (default), cursor. Codex: \`velar codex-init\`.`)
+  const target = parseFlag(argv, 'target')
+  if ((cmd === 'init' || cmd === 'uninstall' || cmd === 'test') && (target === 'copilot' || target === 'grok')) {
+    const { agentInitCommand, agentTestCommand, agentUninstallCommand } = await import('./commands/agent-init')
+    if (cmd === 'init') return agentInitCommand(process.cwd(), target, argv.slice(1))
+    return cmd === 'test' ? agentTestCommand(process.cwd(), target) : agentUninstallCommand(process.cwd(), target)
+  }
+  // Several messages name it, and it is what one expects next to the others.
+  if (cmd === 'init' && target === 'codex') return (await import('./commands/codex-init')).codexInitCommand(process.cwd(), argv.slice(1))
+  if ((cmd === 'init' || cmd === 'uninstall') && target !== undefined && !['cursor', 'claude-code'].includes(target)) {
+    console.error(`✖ Unknown --target "${target}". Supported: claude-code (default), codex (init only), copilot, grok, cursor.`)
     return 1
   }
   if (cmd === 'init') {

@@ -18,7 +18,8 @@ export interface ClassifiedCodexPayload {
   codexToolName: string
 }
 
-const APPLY_PATCH_FILE_LINE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm
+/** Spaces before the stars: a tool that reads patches may trim its lines. */
+const APPLY_PATCH_FILE_LINE = /^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
@@ -45,12 +46,12 @@ function classifyCommand(command: string | undefined): OperationType {
  */
 export function extractApplyPatchPaths(patchText: string | undefined): string[] {
   if (!patchText) return []
-  const out: string[] = []
+  const out = new Set<string>()
   for (const m of patchText.replace(/\r\n/g, '\n').matchAll(APPLY_PATCH_FILE_LINE)) {
     const p = m[1].trim()
-    if (p && !out.includes(p)) out.push(p)
+    if (p) out.add(p)
   }
-  return out
+  return [...out]
 }
 
 /**

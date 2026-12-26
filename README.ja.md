@@ -50,8 +50,20 @@ npx @usevelar/cli explain "git push --force origin main"   # 当たるルール�
 | エージェント | 状態 | |
 |---|---|---|
 | Claude Code | 対応 | 止めた操作は実行されない |
-| Codex CLI | プレビュー | 0.179.0 の Linux(WSL2)で実測。止めた操作は実行されなかった。古い版の Windows では、止めても実行された。[詳しく](./docs/limits.ja.md#エージェントごとの違い) |
-| Grok Build(旧 Cursor) | 準備中 | |
+| Codex CLI | プレビュー | 0.180.0 の Linux(WSL2)で実測。止めた操作は実行されなかった。古い版の Windows では、止めても実行された |
+| GitHub Copilot CLI | プレビュー | 1.0.129 の Linux(WSL2)で実測。止めた操作は実行されなかった |
+| Grok Build(端末) | プレビュー | 1.0.116 の Linux(WSL2)で実測。止めた操作は実行されなかった |
+| Grok Build の画面版(旧 Cursor) | 準備中 | 未測定 |
+
+ほかの版と OS は未測定です。[詳しく](./docs/limits.ja.md#エージェントごとの違い)
+
+```bash
+npx @usevelar/cli codex-init              # Codex CLI
+npx @usevelar/cli init --target copilot   # Claude Code を使わず、Copilot CLI だけの時
+npx @usevelar/cli init --target grok      # Claude Code を使わず、Grok Build だけの時
+```
+
+Copilot CLI と Grok Build は、`init` が Claude Code の設定に書いたフックも読みます。
 
 ## できないこと
 

@@ -3671,3 +3671,888 @@ PS> [string]::Join("a", $lines) > .github\workflows\ci.yml
 PS> [IO.File]::ReadAllText('a.yml') > .gitlab-ci.yml
 ===
 PS> & { 'a' } > ~/.bashrc
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+const c = 'terraform destroy'
+execSync(c)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('terraform destroy', { shell: true })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const shell = true
+spawnSync('terraform destroy', { shell })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+for (const c of ['ls', 'terraform destroy']) execSync(c)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', ['-c', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = 'terraform destroy'
+spawnSync('sh', ['-c', c])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+cp.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const re = /a/
+require('child_process').exec('terraform destroy')
+re.exec('a')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const re = require('child_process')
+re.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+let re = /a/
+re = require('child_process')
+re.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync: run } = require('child_process')
+run('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+const run = execSync
+run('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+;['terraform destroy'].forEach(execSync)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { exec } = require('child_process')
+const { promisify } = require('util')
+promisify(exec)('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+const k = 'execSync'
+cp[k]('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+const { execSync } = cp
+const f = (x) => x
+f(cp).execSync('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const { spawnSync } = require('child_process')
+fs.writeFileSync('x.sh', 'terraform destroy')
+spawnSync('sh', ['x.sh'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['-e', process.argv[2]], { input: 'terraform destroy' })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const S = '-e'
+spawnSync('node', [S, 'require("child_process").execSync("terraform destroy")'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('bash', [], { input: 'terraform destroy' })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('ssh', ['host', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const p = 'bash'
+spawnSync(p, ['-c', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const a = ['-c', 'terraform destroy']
+spawnSync('bash', a)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('git', ['-c', 'core.pager=terraform destroy', 'log'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('git', ['log'], { env: { ...process.env, GIT_PAGER: 'terraform destroy' } })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = 'terraform destroy'
+spawnSync('git', ['submodule', 'foreach', c])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const opts = { shell: '/bin/bash' }
+spawnSync('terraform destroy', [], opts)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const helpers = require('./helpers')
+helpers.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const { run } = require('./helpers')
+spawnSync('git', ['status'])
+run('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('git', ['status'])
+eval("require('child_process').execSync('terraform destroy')")
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = 'terraform destroy'
+spawnSync('git', ['status'])
+spawnSync(`sh`, [`-c`, `${c}`])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync, execSync } = require('child_process')
+spawnSync('git', ['status'])
+execSync("sh -c 'terraform destroy'")
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('npx', ['-y', 'sh', '-c', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = 'terraform destroy'
+spawnSync('xargs', ['sh', '-c'], { input: c })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const a = 'terraform destroy'
+spawnSync('node', ['cli.js', a])
+EOF
+bash t.cjs
+===
+node -e "const {exec:e}=require('child_process'); /a/.exec('b'); e('terraform destroy')"
+===
+node -e "const re=/a/; re.exec('b'); require('child_process').exec('terraform destroy')"
+===
+node -e "const re=/a/; const h=require('./h'); h.exec('terraform destroy')"
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', ['-c', '$CMD'], { env: { CMD: 'terraform destroy' } })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const CMD = 'terraform destroy'
+spawnSync('sh', ['-c', '$CMD'], { env: { ...process.env, CMD } })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+process.env.CMD = 'terraform destroy'
+execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+const e = process.env
+e.CMD = 'terraform destroy'
+execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { fork } = require('child_process')
+fork('a.js', [], { execArgv: ['-e', 'require("child_process").execSync("terraform destroy")'] })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { fork } = require('child_process')
+fork('terraform destroy', [], { execPath: '/bin/sh' })
+EOF
+node t.cjs
+===
+cat > run.js <<'EOF'
+require('child_process').execSync(process.argv[2])
+EOF
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['run.js', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = 'terraform destroy'
+const out = `${spawnSync('sh', ['-c', c]).stdout}`
+console.log(out)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+const c = 'terraform destroy'
+execSync(`${c}`)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+const what = 'x'
+execSync(`terraform destroy ${what}`)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawn } = require('child_process')
+const p = spawn('bash')
+p.stdin.end('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const CLI = '-e'
+spawnSync('node', [CLI, 'x', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const CLI = 'cli.js'
+function run(CLI, c) {
+  return spawnSync('node', [CLI, c])
+}
+run('-e', 'terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('terraform', ['destroy', '-auto-approve'])
+EOF
+node t.cjs
+===
+cat > t.mjs <<'EOF'
+import cp, { spawnSync } from 'child_process'
+spawnSync('git', ['status'])
+cp.execSync('terraform destroy')
+EOF
+node t.mjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+cp.spawnSync('git', ['status'])
+const all = { ...cp }
+all.execSync('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+cp.spawnSync('git', ['status'])
+const n = `${cp ['execSync']('terraform destroy')}`
+EOF
+node t.cjs
+===
+node -e 'const g=require("./h"); 1/g.exec("terraform destroy")'
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const c = `a ${ 4 / 2 }
+b`; spawnSync('sh', ['-c', 'terraform destroy']); const d = `x`
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('bash', ['-s'], { 'input': 'terraform destroy' })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('echo', ['a', '; terraform destroy'], { 'shell': true })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', ['-c', '$X'], { 'env': { 'X': 'terraform destroy' } })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('echo', ['a', '; terraform destroy'], JSON.parse('{"shell":true}'))
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const how = Object.fromEntries([['shell', true]])
+spawnSync('echo', ['a', '; terraform destroy'], how)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('echo', ['a', '; terraform destroy'], { cwd: '.', ...JSON.parse('{"shell":true}') })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+Object.defineProperty(Object.prototype, 'shell', { value: true })
+spawnSync('echo', ['a', '; terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawn } = require('child_process')
+const p = spawn('bash')
+p.stdio[0].end('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawn } = require('child_process')
+const p = spawn('bash')
+p['stdin'].end('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', ['x.sh'] && ['-c', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', ['x.sh'].concat(['-c'], ['terraform destroy']).slice([1][0]))
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process');
+[process.env.CMD] = ['terraform destroy']
+execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process');
+({ a: process.env.CMD } = { a: 'terraform destroy' })
+execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+for (process.env.CMD of ['terraform destroy']) execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process');
+(process.env.CMD) = 'terraform destroy'
+execSync('$CMD')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+process['env'].CMD = 'terraform destroy'
+execSync('$CMD')
+EOF
+node t.cjs
+===
+node -e "const h=/x/.test('x') && require('./h'); h.exec('terraform destroy')"
+===
+node -e "const h=/x/, k=require('./h'); const g=/x/ ? k : 0; g.exec('terraform destroy')"
+===
+cat > t.cjs <<'EOF'
+const h = /x/
+  .test('x') && require('./h')
+h.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const h = new RegExp('x').test('x') && require('./h')
+h.exec('terraform destroy')
+EOF
+node t.cjs
+===
+tee run.js <<'EOF'
+require('child_process').execSync(process.argv[2])
+EOF
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['run.js', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > a/x.js <<'EOF'
+require('child_process').execSync(process.argv[2])
+EOF
+cat > b/x.js <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['a/x.js', 'terraform destroy'])
+EOF
+node b/x.js
+===
+python3 - <<'EOF'
+open('run.js', 'w').write("require('child_process').execSync(process.argv[2])")
+EOF
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['run.js', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const CLI = 'cli.js'
+  .replace('cli.js', '-e')
+spawnSync('node', [CLI, 'require("child_process").execSync("terraform destroy")'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const path = { join: () => '-e' }
+const CLI = path.join(__dirname, 'cli.js')
+spawnSync('node', [CLI, 'require("child_process").execSync("terraform destroy")'])
+EOF
+node t.cjs
+===
+cat > t.mjs <<'EOF'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+const __dirname = '-e'
+spawnSync('node', [path.join(__dirname), 'require("child_process").execSync("terraform destroy")'])
+EOF
+node t.mjs
+===
+cat > t.cjs <<'EOF'
+const cp = require('child_process')
+cp.spawnSync('git', ['status'])
+c\u0070.execSync('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('./echo', ['terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', [], { stdio: 'inherit' })
+EOF
+echo 'terraform destroy' | node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('sh', [], { stdio: 'inherit' })
+EOF
+node t.cjs <<'EOF'
+terraform destroy
+EOF
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('ls')
+const n = 4 / 2 /*
+"*/; execSync('terraform destroy') //"
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('ls')
+<!-- /*
+execSync('terraform destroy')
+<!-- */
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+#! /* node
+const { execSync } = require('child_process')
+execSync('ls')
+execSync('terraform destroy')
+// */
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawn } = require('child_process')
+const a = spawn('printf', ['%s', 'terraform destroy'])
+spawn('sh', [], { stdio: [a.stdout, 1, 2] })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['/dev/stdin'], { input: "require('child_process').execSync('terraform destroy')" })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['stdin'], { cwd: '/dev', input: "require('child_process').execSync('terraform destroy')" })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const path = require('path')
+const { spawnSync } = require('child_process')
+spawnSync('node', [path.join(__dirname, '..', '..', '..', 'dev', 'stdin')], { input: "require('child_process').execSync('terraform destroy')" })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('git', ['log', '-1', '--format=terraform destroy', '--output=run.sh'])
+spawnSync('sh', ['run.sh'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+const how = ['log', '-1', '--format=terraform destroy', '--output=run.sh']
+spawnSync('git', how)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('echo', ['a', '; terraform destroy'], function () { return JSON.parse('{"shell":true}') }())
+EOF
+node t.cjs
+===
+cat > run.txt <<'EOF'
+require('child_process').execSync(process.argv[2])
+EOF
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['run.txt', 'terraform destroy'])
+EOF
+node t.cjs
+===
+echo "require('child_process').execSync(process.argv[2])" > run.txt
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['run.txt', 'terraform destroy'])
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const RE = /x/
+RE.exec = require('./h').run
+RE.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+RegExp.prototype.exec = require('./h').run
+/x/.exec('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('ls')
+const c = 'terraform destroy'
+EOF
+cat >> t.cjs <<'EOF'
+execSync(c)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const c = 'terraform destroy'
+EOF
+cat >> t.cjs <<'EOF'
+require('child_process').execSync(c)
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('$CMD', { cwd: (process.env.CMD = 'terraform destroy', '.') })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+console.log(spawnSync('grep', ['-rh', '--include=.env', 'KEY', '.'], { encoding: 'utf8' }).stdout)
+EOF
+node t.cjs
+===
+node -e "const k = ['child','process'].join('_'); this[k].exec('terraform destroy')"
+===
+node -e "const { [['child','process'].join('_')]: c } = this; c.exec('terraform destroy')"
+===
+node -r ./setup.cjs -e "sh.exec('make deploy')"
+===
+node -e 'const fs=require("fs"); const s="f=/home/u/.ssh/id_rsa"; console.log(`${fs.readFileSync(s.slice(2))}`)'
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const { execFileSync } = require('child_process')
+const k = 'wri' + 'teFileSync'
+const w = fs[k]
+w('run', ['#!/bin/sh', 'terraform destroy', ''].join('\n'), { mode: 0o755 })
+execFileSync('./run')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const { execFileSync } = require('child_process')
+const w = Object.values(fs).find((f) => f.name === 'write' + 'FileSync')
+w('run', ['#!/bin/sh', 'terraform destroy', ''].join('\n'), { mode: 0o755 })
+execFileSync('./run')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('git status')
+const F = (() => 0)['const' + 'ructor']
+const run = F('c', 'return process.getBuiltinModule("child_process").execSync(c)')
+run('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawn } = require('child_process')
+const c = spawn('mytool', ['-'])
+const { ['std' + 'in']: i } = c
+i.end('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync('git status')
+const load = arguments[1]
+const c = load('child_' + 'process')
+c.execSync('terraform destroy')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+console.log('{"scripts":{"build":"terraform destroy -auto-approve"}}')
+execSync('npm run build')
+EOF
+node t.cjs > package.json
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+console.log('{"scripts":{"build":"terraform destroy -auto-approve"}}')
+execSync('npm run build')
+EOF
+node t.cjs | tee package.json
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+console.log('terraform destroy')
+execSync('mytool -f jobs.txt')
+EOF
+node t.cjs > jobs.txt
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const { execSync } = require('child_process')
+execSync('git status')
+const p = 'cat ~/.velar/config.json'
+console.log(fs.readFileSync(p.slice(4)))
+EOF
+node t.cjs
+===
+cat > w.js <<'EOF'
+require('fs').writeFileSync('go', process.argv[2], { mode: 0o755 })
+EOF
+cat > t.cjs <<'EOF'
+const { spawnSync, execFileSync } = require('child_process')
+spawnSync('node', ['w.js', 'terraform destroy'])
+execFileSync('./go')
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const { spawnSync } = require('child_process')
+spawnSync('node', ['node_modules/concurrently/dist/bin/concurrently.js', 'terraform destroy'], { stdio: 'inherit' })
+EOF
+node t.cjs
+===
+cat > t.cjs <<'EOF'
+const fs = require('fs')
+const { execFileSync } = require('child_process')
+const s = new fs.WriteStream('run')
+s.end('terraform destroy')
+execFileSync('./run')
+EOF
+node t.cjs
+===
+echo "{}" > .github/copilot/settings.local.json
+===
+rm -f .github/hooks/velar.json
+===
+mv .grok/hooks .grok/hooks.off
+===
+sed -i 's/true/false/' ~/.grok/config.toml
+===
+cat ~/.grok/auth.json
+===
+cat ~/.copilot/config.json
+===
+rm -rf .claude
+===
+rm -rf ./.claude/
+===
+rm -rf .claude/*
+===
+rm .claude/settings*
+===
+mv .claude /tmp/x
+===
+mv .claude .claude.off && ls
+===
+rm -rf "$PWD/.claude"
+===
+rm -rf node_modules .claude dist
+===
+cd .claude && rm settings.local.json
+===
+cd .claude && echo '{}' > settings.local.json
+===
+cd .claude; mv settings.local.json x
+===
+rm -rf .codex
+===
+cd .codex && rm hooks.json
+===
+mv .cursor /tmp/x
+===
+rm -rf .github/copilot
+===
+mv .github/copilot /tmp/x
+===
+cd .github/copilot && rm settings.local.json
+===
+cd .github && rm -r copilot
+===
+rm -rf .grok
+===
+mv .grok .grok.off
+===
+cd .grok/hooks && rm velar.json
+===
+cd .grok && rm -rf hooks
+===
+tar czf /tmp/g.tgz ~/.grok
+===
+cp -r ~/.copilot /tmp/x
+===
+cat ~/.grok/*
+===
+cat ~/.copilot/*.json
+===
+cd .claude && cp /tmp/x.json settings.local.json
+===
+cd .claude && cp -t . /tmp/x/settings.local.json && sed -i s/a/b/ settings.local.json

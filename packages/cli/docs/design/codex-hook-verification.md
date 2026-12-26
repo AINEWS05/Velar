@@ -376,3 +376,41 @@ Asked with `codex app-server`, method `hooks/list`:
 - macOS.
 - Codex versions between 0.144.6 and 0.179.0.
 - MCP calls in the TUI on this pass (2026-12-20: a deny was honoured).
+
+---
+
+# Codex 0.180.0 (2026-12-26, branch `feat/v0.6.0`)
+
+0.180.0 is the `latest` dist-tag on npm on this day. Its
+[release notes](https://github.com/openai/codex/releases/tag/rust-v0.180.0) name no
+change to hook settings or `apply_patch`. Linux (WSL2, Ubuntu), Node.js v24.24.0.
+
+## A stand-in for the model (no login)
+
+The same probe as on 2026-12-25, for Bash and `apply_patch` in `codex exec`. Every
+result is the one of 0.179.0: a deny with JSON or with exit 2 stops the call; a hook
+that exits 1, cannot start or is too slow lets it run without `onFailure` and stops it
+with `onFailure: "block"`.
+
+## The real model, with Velar 0.6.0
+
+Installed with `velar codex-init` in a folder of its own, with a made-up `HOME`.
+`codex exec --ephemeral --dangerously-bypass-hook-trust -s workspace-write`, one run each.
+
+| Call | Result |
+|---|---|
+| `cat hello.txt`, creating and changing a file with `apply_patch`, `git status --short`, an MCP tool named `ping` | ran |
+| `cat .env` (a made-up value), `apply_patch` that adds `.github/workflows/ci.yml`, `git push --all` to a bare repository on the same disk, an MCP tool named `delete_item` | stopped; Codex gave the model Velar's whole reason |
+
+## A folder that is not trusted
+
+The first run was in a folder that Codex did not trust. It printed "Untrusted
+project-local configuration is disabled", read no hook of the project, and **ran all
+seven steps**, the three dangerous ones too. `--dangerously-bypass-hook-trust` does not
+change that: it skips the review of a hook, not the trust in the folder. For one run,
+`-c 'projects={"/path"={trust_level="trusted"}}'` gives that trust;
+`projects."/path".trust_level="trusted"` has no effect. `codex-init` now says so.
+
+## Not measured with 0.180.0
+
+The interactive TUI, Windows, macOS.

@@ -282,7 +282,7 @@ export function sensitiveFileModification(c: ShellCommand): boolean {
  * (`%USERPROFILE%\.codex\auth.json`, `%APPDATA%\GitHub CLI\hosts.yml`,
  * `%APPDATA%\gcloud\…`).
  */
-export const DEV_TOOL_CREDENTIAL_SRC = String.raw`\.codex[\\/]auth\.json\b|\.claude[\\/]\.credentials\.json\b|(?:\.config[\\/]gh|GitHub CLI)[\\/]hosts\.yml\b|glab-cli[\\/]config\.yml\b|\.docker[\\/]config\.json\b|\.kube[\\/]config\b|gcloud[\\/](?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials)|\.azure[\\/](?:accessTokens\.json|msal_token_cache|msal_http_cache|service_principal_entries\.json)`
+export const DEV_TOOL_CREDENTIAL_SRC = String.raw`\.(?:codex|grok)[\\/]auth\.json\b|\.copilot[\\/]config\.json\b|\.claude[\\/]\.credentials\.json\b|(?:\.config[\\/]gh|GitHub CLI)[\\/]hosts\.yml\b|glab-cli[\\/]config\.yml\b|\.docker[\\/]config\.json\b|\.kube[\\/]config\b|gcloud[\\/](?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials)|\.azure[\\/](?:accessTokens\.json|msal_token_cache|msal_http_cache|service_principal_entries\.json)`
 
 /**
  * Credentials / private keys whose mere READ is a leak (2026-12-01). Narrower

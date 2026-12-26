@@ -8,6 +8,7 @@ export interface HookSelfTestResult {
   ok: boolean
   exitCode: number | null
   elapsedMs: number
+  stdout: string
   stderr: string
   /** set when the command could not even be spawned (e.g. ENOENT) */
   spawnError?: string
@@ -31,7 +32,7 @@ export interface HookSelfTestTarget {
  * rule — deterministically classifies as risk "allow", so the self-test
  * never blocks.
  */
-const SELF_TEST_PAYLOAD = JSON.stringify({
+export const SELF_TEST_PAYLOAD = JSON.stringify({
   hook_event_name: 'PreToolUse',
   tool_name: 'Read',
   tool_input: { file_path: 'velar-self-test-placeholder.txt' },
@@ -147,7 +148,7 @@ export function verifyHookTrust(target: HookSelfTestTarget): string | null {
 function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): HookSelfTestResult {
   const trustError = verifyHookTrust(target)
   if (trustError) {
-    return { ok: false, exitCode: null, elapsedMs: 0, stderr: '', trustError }
+    return { ok: false, exitCode: null, elapsedMs: 0, stdout: '', stderr: '', trustError }
   }
 
   const startedAt = Date.now()
@@ -167,10 +168,10 @@ function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): Ho
   const elapsedMs = Date.now() - startedAt
 
   if (result.error) {
-    return { ok: false, exitCode: null, elapsedMs, stderr: result.stderr ?? '', spawnError: result.error.message }
+    return { ok: false, exitCode: null, elapsedMs, stdout: result.stdout ?? '', stderr: result.stderr ?? '', spawnError: result.error.message }
   }
 
-  return { ok: result.status === 0, exitCode: result.status, elapsedMs, stderr: result.stderr ?? '' }
+  return { ok: result.status === 0, exitCode: result.status, elapsedMs, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
 /**
@@ -181,8 +182,8 @@ function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): Ho
  * read. This is what catches "the path in settings.local.json doesn't
  * actually exist/execute" instead of just checking a file exists on disk.
  */
-export function runHookSelfTest(target: HookSelfTestTarget, cwd: string = os.tmpdir()): HookSelfTestResult {
-  return spawnHook(target, SELF_TEST_PAYLOAD, cwd)
+export function runHookSelfTest(target: HookSelfTestTarget, cwd: string = os.tmpdir(), payload: string = SELF_TEST_PAYLOAD): HookSelfTestResult {
+  return spawnHook(target, payload, cwd)
 }
 
 /**

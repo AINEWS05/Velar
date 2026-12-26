@@ -359,8 +359,8 @@ export function runCodexVerify(cwd: string, options: GuardfallRunOptions = {}): 
     'codex-bash-enforcement',
     process.platform === 'win32' ? 'warn' : 'pass',
     process.platform === 'win32'
-      ? 'Whether Codex on Windows honors these denies for shell commands is not measured (on Linux, Codex 0.179.0 did, 2026-12-25; Codex 0.144.6 on Windows did not). Check with a harmless command before relying on it.'
-      : 'Codex 0.179.0 honored these denies for Bash, apply_patch and MCP calls (Linux, codex exec and the interactive TUI, 2026-12-25). Codex 0.144.6 on Windows ran Bash anyway: keep Codex up to date.',
+      ? 'Whether Codex on Windows honors these denies for shell commands is not measured (on Linux, Codex 0.180.0 did, 2026-12-26; Codex 0.144.6 on Windows did not). Check with a harmless command before relying on it.'
+      : 'Codex 0.180.0 honored these denies for Bash, apply_patch and MCP calls (Linux, codex exec, 2026-12-26), and so did 0.179.0, in the interactive TUI too. Codex 0.144.6 on Windows ran Bash anyway: keep Codex up to date.',
   )
   return { ok: checks.every((c) => c.level !== 'fail'), checks }
 }

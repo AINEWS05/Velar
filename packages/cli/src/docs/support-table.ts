@@ -3,7 +3,7 @@
  * Adapter Capability Manifest (@usevelar/shared). This is the single
  * source of truth — the README table, the LP's 対応ツール section, and any
  * future docs surface must all read from CAPABILITY_MANIFEST rather than
- * being hand-written, which is how "Claude Code / Codex / Cursor" ended up
+ * being hand-written, which is how "Claude Code / Codex / Cursor" once ended up
  * implying three supported adapters when only one actually was.
  *
  * `packages/cli/tests/support-table.test.ts` asserts the README's generated
