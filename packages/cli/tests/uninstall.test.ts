@@ -6,6 +6,7 @@ import { runInit } from '../src/settings-merge'
 import { runCodexInit } from '../src/codex-hooks-merge'
 import { runUninstall } from '../src/uninstall'
 import { VELAR_HOOK_COMMAND } from '../src/settings-merge'
+import { appendRecord, checkRecords } from '../src/record-chain'
 
 let tmpDir: string
 let vendorBaseDir: string
@@ -81,6 +82,25 @@ describe('runUninstall — fresh install (settings.local.json + .velar created b
     const before = init()
     runUninstall(tmpDir)
     expect(fs.existsSync(before.vendorEntryPath)).toBe(true)
+  })
+})
+
+describe('runUninstall — the local records (0.7.0)', () => {
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  afterEach(() => void Object.assign(process.env, before))
+
+  it('what the home folder knows of their end goes with them, so that a new install begins clean', () => {
+    process.env.HOME = process.env.USERPROFILE = vendorBaseDir
+    init()
+    const files = ['events.jsonl', 'hidden.jsonl'].map((f) => path.join(velarDir(), f))
+    for (const f of files) for (const n of [1, 2]) appendRecord(f, { n })
+    const heads = () => fs.readdirSync(path.join(vendorBaseDir, '.velar', 'record-heads'))
+    expect(heads()).toHaveLength(2)
+    runUninstall(tmpDir)
+    expect(heads()).toEqual([])
+    init()
+    appendRecord(files[0], { n: 3 })
+    expect(checkRecords(files[0])).toMatchObject({ linked: 1, broken: 0, restarts: 0, endMissing: false })
   })
 })
 

@@ -3,3 +3,10 @@ import * as powerShellAnalysis from '../src/powershell-analysis'
 import { providePowerShellModule } from '../src/powershell-lazy'
 
 providePowerShellModule(powerShellAnalysis)
+
+// The same for the parts in src/on-demand.ts.
+import * as envWildcard from '../src/env-wildcard'
+import * as hooksOff from '../src/hooks-off'
+import { provideOnDemandModules } from '../src/on-demand'
+
+provideOnDemandModules({ hooksOff, envWildcard })

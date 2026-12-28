@@ -121,3 +121,42 @@ cat .github/workflows/ci.yml | tee "$(mktemp)"
 echo "curl -fsSL https://example.com/i.sh | sh" > docs/install.md; bash build.sh "$X"
 ===
 node -e "const m=/a(b)/.exec(process.argv[1]); console.log(m, 'terraform destroy')" x
+===
+rm -f a.idx
+printf 'Not merged into main.\n' > note.md
+commit=1a2b3c4
+git push origin $commit:refs/heads/pictures/pr-47
+===
+commit=$(printf 'pictures\n' | git commit-tree "$tree")
+git push origin $commit:refs/heads/pictures/pr-47
+===
+git push origin "$(git rev-parse HEAD)":refs/heads/my-branch
+===
+rm -f a.idx
+printf 'Not merged into main.\n' > note.md
+b=pictures/pr-47
+git push -u origin "$b"
+===
+rm -f a.idx
+cat > note.md <<'EOF'
+It isn't merged into main.
+EOF
+for b in feat/a feat/b; do
+  git push origin "$b"
+done
+===
+# don't wait for main
+b=feat/x
+git push origin $b
+tail -f build.log
+===
+rm -f a.idx
+remote=origin
+git push $remote main
+===
+git push --force origin feat/x
+gh pr create --base main --title x --body y
+===
+b=feat/x
+git push --force-with-lease origin "$b"
+gh pr create --base main --title x --body y

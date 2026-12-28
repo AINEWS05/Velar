@@ -10,9 +10,10 @@
 export type RiskLevel = 'allow' | 'warn' | 'critical'
 
 /**
- * What ultimately happened to the operation. 'temp_allowed' (Phase 2) means
- * a prior Slack "10-minute allow" grant covered this operation silently.
- * 'asked' (2026-12-01) means Velar handed the decision to the host's own
+ * What ultimately happened to the operation. 'approved' and
+ * 'temp_allowed' are only in records from before 2026-12-25: a person allowed
+ * it, or a prior Slack "10-minute allow" grant covered it silently.
+ * 'asked' (also only before 2026-12-25) means Velar handed the decision to the host's own
  * confirm prompt (Claude Code PreToolUse `permissionDecision: "ask"`); the
  * hook never learns what the human chose. Local-only: it has no wire value
  * and is not reported to the dashboard.
@@ -25,7 +26,7 @@ export type OperationType = 'file_read' | 'file_write' | 'bash' | 'git' | 'deplo
 /**
  * How a `critical` decision was resolved. 'none': stopped by the rules,
  * nobody was asked. 'terminal': only in records from before 2026-12-25.
- * Phase 2 adds 'slack' (resolved via a Slack approval card) and 'timeout'
+ * So are 'slack' (resolved via a Slack approval card) and 'timeout'
  * (no one resolved the Slack card within 120s — fails closed to blocked).
  */
 export type ApprovalMethod = 'none' | 'terminal' | 'slack' | 'timeout'

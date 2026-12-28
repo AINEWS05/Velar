@@ -23,7 +23,7 @@ import { isVelarHookCommand } from '../src/settings-merge'
 
 const SAFE = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } })
 const CRITICAL = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push --force origin main' } })
-const LAUNCH_FAILURE = /Velar hook could not start in this environment \(exit [^)]+\), so this operation is blocked\. Run velar init again in this environment\./
+const LAUNCH_FAILURE = /Velar hook could not start in this environment, or gave no answer in time \(exit [^)]+\), so this operation is blocked\. Run velar init again in this environment\./
 
 describe('guarded command shape', () => {
   it('bash: the hook exit is kept for 0 and 2; anything else becomes 2 with a message', () => {

@@ -35,7 +35,7 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
       console.log('✔ Removed Velar\'s statusLine entry.')
     }
     if (result.removedVelarDir) {
-      console.log('✔ Removed .velar/ (event log, install receipt, temporary allows).')
+      console.log('✔ Removed .velar/ (event log, install receipt, temporary allows of older versions).')
     }
     if (result.cursor.removed) {
       console.log(

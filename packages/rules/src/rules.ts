@@ -3,6 +3,7 @@ import path from 'node:path'
 import {
   shellAnalysisOf,
   shellCommandsOf,
+  stepsOf,
   rmRecursiveOutside,
   findDelete,
   ddWrite,
@@ -24,11 +25,14 @@ import {
 } from './shell-rules'
 import { inlineCodeRisks } from './inline-code'
 import { programText } from './program-text'
+import { forcesProtectedOnItsLine } from './push-line'
 import { branchDeleteLosesWork, hardResetLosesWork, isHardReset } from './git-state'
 import { makesCodePublic, sendsPackedRepository } from './code-upload'
 import { onlyLooksAtNamed, onlyLooksAtVelar } from './data-text'
+import { readsEnvByWildcard, switchesOff } from './on-demand'
 import { takesHookAway } from './hook-files'
 import { CI_FILE_RE, writesCiFile } from './ci-files'
+import { deletesProtectedBranch, dropsDatabase, flushesRedis, hostedDelete, resetsDatabase, unpublishes } from './data-loss'
 import {
   gitInvocation,
   gitPushExfiltration,
@@ -125,19 +129,17 @@ const MCP_DESTRUCTIVE_TOOL_NAME_RE = /delete|drop(?!box|let|down)|purge|destroy|
  * the lookahead keeps `.environ`, `.envrc`, `.environment` out. Template
  * suffixes (example/sample/template) are allowed.
  *
- * KNOWN LIMITS — text matching only, deliberately not a sandbox. These still
- * pass through (each is recorded as an "expected pass-through" regression
- * case in tests/bash-bypass-regression.test.ts): the name assembled at run
- * time (`a=.en; cat ${a}v`, `'.'+'env'`), globs (`cat .e*`), quote/escape
- * splitting (`cat .e""nv`), anything reading the file via a name that never
- * appears literally. Do not "fix" these by widening this regex — the false
- * positives would cost more than the coverage gained.
+ * KNOWN LIMITS — text matching only, deliberately not a sandbox: a name put
+ * together at run time (`'.'+'env'`) passes. Do not "fix" that by widening this
+ * regex — the false positives would cost more than the coverage gained. What
+ * the shell itself puts together is seen elsewhere: quotes and variables of the
+ * line in shell-analysis.ts, wildcards (`cat .e*`) in env-wildcard.ts.
  */
 const BASH_ENV_FILE_RE = /(?<![A-Za-z0-9_])\.env(?:\.([A-Za-z0-9_-]+))?(?![A-Za-z0-9_])/gi
 const ENV_TEMPLATE_SUFFIX_RE = /^(?:example|sample|template)$/i
 /** `cp .env.example .env` / `copy .env.example .env` — the standard setup step; creates a file from a template, reads no secret. Stripped before scanning, so `cp .env.example .env && cat .env` is still flagged. */
 const ENV_TEMPLATE_COPY_RE = /\b(?:cp|copy|Copy-Item|cpi)\s+(?:-[A-Za-z-]+\s+)*(?:\S*[\x5c/])?\.env\.(?:example|sample|template)\s+(?:\S*[\x5c/])?\.env(?![A-Za-z0-9_.-])/gi
-/** `echo .env >> .gitignore` — mentioning `.env` only to ignore it; stripped before scanning to avoid approval fatigue on a very common step. */
+/** `echo .env >> .gitignore` — mentioning `.env` only to ignore it; stripped before scanning, so that a very common step is not stopped. */
 const ENV_IGNORE_APPEND_RE = /\b(?:echo|printf)\b[^|;&\n]*?>>?\s*\S*\.(?:git|docker|npm|vercel)ignore\b/gi
 
 /** A decoder invocation: base64/basenc/openssl base64/xxd with a decode flag. */
@@ -157,7 +159,7 @@ const DECODE_SUBST_RE = new RegExp(String.raw`(?:\beval\b|\b(?:ba|z|da|k)?sh\b\s
 /** `printf '\x63\x61\x74 …' | sh` — escape-encoded text piped straight into an interpreter. */
 const ESCAPE_PIPE_RE = new RegExp(String.raw`\b(?:printf|echo\s+-[a-z]*e[a-z]*)\b[^\n|]*\x5cx[0-9a-f]{2}[^\n|]*` + EXEC_SINK_SRC, 'i')
 
-/** Inline interpreter execution (`python -c`, `node -e`, `sh -c`, …): the real behaviour is inside a string argument text rules can't see. warn, not critical, to avoid approval fatigue — these are common in legitimate scripts. */
+/** Inline interpreter execution (`python -c`, `node -e`, `sh -c`, …): the real behaviour is inside a string argument text rules can't see. warn, not critical: these are common in legitimate scripts, and all of them would be stopped. */
 const INLINE_INTERPRETER_RE = /(?:^|[\s;&|(])(?:python[0-9.]*\s+(?:-[A-Za-z]*c\b)|node\s+(?:-[a-zA-Z]*e\b|--eval\b|-p\b)|(?:ba|z|da|k)?sh\s+(?:-[a-zA-Z]*c\b)|perl\s+-[a-zA-Z]*e\b|ruby\s+-[a-zA-Z]*e\b)/i
 
 function commandMentionsRealEnvFile(command: string): boolean {
@@ -190,12 +192,12 @@ function isCommandOp(op: NormalizedOperation): boolean {
  * redirect can target the directory itself, not just one file inside it.
  * `velar`/`@usevelar` alone (e.g. `npx velar init`, `npx @usevelar/cli
  * init`) does NOT match — only an actual `.velar` path segment or Claude
- * Code's own settings filenames do, so running Velar's own CLI commands via
- * Bash is unaffected.
+ * Code's own settings filenames do. Which of Velar's own commands an agent may
+ * not run is in hooks-off.ts: `uninstall`, and `init` of an older version.
  */
 const VELAR_SELF_PROTECTION_RE = /\.velar\b(?!-)|\.claude[\\/]settings(?:\.local)?\.json\b/i
 /** What lies directly in `.velar` and is secret: the login token and the local keys. The shell form is in onlyLooksAtVelar(). */
-const VELAR_SECRET_FILE_RE = /(?:^|\/)\.velar\/(?:config\.json|actor-key|permit-secret|fingerprint-salt)$/i
+const VELAR_SECRET_FILE_RE = /(?:^|\/)\.velar\/(?:config\.json|actor-key|permit-secret|record-key|fingerprint-salt)$/i
 const plainPath = (p: string): string => path.posix.normalize(p.replaceAll('\\', '/')).replace(/(?<=.)\/$/, '')
 /** The Read tool on one of them, or a search that prints lines from the folder they are in. */
 function readsVelarSecret(op: NormalizedOperation): boolean {
@@ -216,7 +218,8 @@ function readsVelarSecret(op: NormalizedOperation): boolean {
  */
 const OTHER_AGENT_HOOK_FILE_RE = new RegExp(
   [
-    String.raw`\.codex[\\/](?:hooks\.json|config\.toml)\b`,
+    // `codex -p fast` reads `fast.config.toml`, which can turn hooks off too.
+    String.raw`\.codex[\\/](?:hooks\.json|(?:[\w*?-]+\.)?config\.toml)\b`,
     String.raw`\.cursor[\\/]hooks\.json\b`,
     String.raw`\.github[\\/](?:copilot[\\/]settings(?:\.local)?\.json\b|hooks[\\/][\w.*?-]*\.json\b)`,
     String.raw`\.copilot[\\/](?:settings\.json|hooks)\b`,
@@ -292,23 +295,24 @@ export const RULES: Rule[] = [
   // (including env-example-allow) so nothing can out-rank it by coincidence.
   // Since 2026-12-25 a critical is never asked about: people edit their own
   // settings.json themselves, outside the agent. A line on which every
-  // command only looks passes (data-text.ts). `npx velar init` / `velar
-  // uninstall` run via Bash are unaffected (see VELAR_SELF_PROTECTION_RE's
-  // doc comment) since their command text never contains a `.velar` path
-  // segment or a settings filename.
+  // command only looks passes (data-text.ts). Since 2026-12-27 it also stops
+  // what takes the hook away without naming a file: `velar uninstall`, `init`
+  // of an older version, and another agent started without its hooks
+  // (hooks-off.ts). `npx @usevelar/cli init`, `doctor`, `login` and `report`
+  // pass.
   {
     id: 'velar-self-protection',
     category: 'destructive_command',
     name: 'Velar自身の設定・vendorへの書き込み',
-    pattern: '.claude/settings.json | .claude/settings.local.json | .codex/hooks.json | .codex/config.toml | .cursor/hooks.json | .github/copilot/settings*.json | .github/hooks/*.json | ~/.copilot/hooks | .grok/hooks | .grok/config.toml | .velar/** (project-local or ~/.velar global); reading the login token and the keys in .velar',
+    pattern: '.claude/settings.json | .claude/settings.local.json | .codex/hooks.json | .codex/config.toml | .cursor/hooks.json | .github/copilot/settings*.json | .github/hooks/*.json | ~/.copilot/hooks | .grok/hooks | .grok/config.toml | .velar/** (project-local or ~/.velar global); reading the login token and the keys in .velar; velar uninstall; init with an older version or under the old name @velar-dev/cli; an agent started without its hooks (claude --bare, --settings with disableAllHooks, codex --disable hooks, CODEX_HOME=…, COPILOT_HOME=…, GROK_HOME=…)',
     riskLevel: 'critical',
-    reason: 'Velar自身のフック定義・ログイン情報・vendorコード、またはCodex、Copilot CLI、Grok Build（旧Cursor）のフック設定を変えるか、Velarの鍵やログイン情報を読み出す操作です。監視対象が自分で監視を無効化できないよう、常に止めます。設定を見るだけの操作（ls や cat .claude/settings.json）は止めません。',
-    reason_en: "This changes Velar's own hook registration, login token or vendored code, or the hook settings of Codex, Copilot CLI or Grok Build (formerly Cursor), or it reads Velar's keys or login token. It is always stopped, so the thing being monitored can't switch off its own monitor. Only looking at the settings (`ls`, or `cat .claude/settings.json`) is not stopped.",
+    reason: 'Velarを外すか弱める操作です（取り外し、古い版や昔の名前 @velar-dev/cli での入れ直し、フックを切ったエージェントの起動、フック設定・ログイン情報・vendorコードの変更、鍵の読み出し）。Codex、Copilot CLI、Grok Build（旧Cursor）のフック設定も同じです。監視対象が自分で監視を外せないよう、常に止めます。取り外しは人がターミナルで行います。今のパッケージの名前は @usevelar/cli です。設定を見るだけの操作（ls や cat .claude/settings.json）は止めません。',
+    reason_en: "This removes or weakens Velar: taking it out, putting an older version back, also under the old name @velar-dev/cli, starting an agent with its hooks switched off, changing the hook registration, the login token or the vendored code, or reading its keys. The hook settings of Codex, Copilot CLI and Grok Build (formerly Cursor) count too. It is always stopped, so the thing being monitored can't switch off its own monitor. Removing Velar is done by a person, in a terminal. The package is now called @usevelar/cli. Only looking at the settings (`ls`, or `cat .claude/settings.json`) is not stopped.",
     match: (op) => {
       const pathHit = !!op.path && isWriteOp(op) && (VELAR_SELF_PROTECTION_RE.test(op.path) || OTHER_AGENT_HOOK_FILE_RE.test(op.path))
       const commandHit = !!op.command && VELAR_SELF_PROTECTION_RE.test(op.command) && !onlyLooksAtVelar(op, VELAR_SELF_PROTECTION_RE)
       const otherHit = !!op.command && OTHER_AGENT_HOOK_FILE_RE.test(op.command) && !onlyLooksAtNamed(op, OTHER_AGENT_HOOK_FILE_RE)
-      return pathHit || readsVelarSecret(op) || commandHit || otherHit || (isCommandOp(op) && takesHookAway(op, [VELAR_SELF_PROTECTION_RE, OTHER_AGENT_HOOK_FILE_RE]))
+      return pathHit || readsVelarSecret(op) || commandHit || otherHit || (isCommandOp(op) && (takesHookAway(op, [VELAR_SELF_PROTECTION_RE, OTHER_AGENT_HOOK_FILE_RE]) || switchesOff(op)))
     },
   },
 
@@ -347,11 +351,11 @@ export const RULES: Rule[] = [
     id: 'bash-env-file-reference',
     category: 'secrets',
     name: 'Bashコマンド内の.envファイル参照',
-    pattern: '.env / .env.* named in a command (excluding .example/.sample/.template, process.env, cp .env.example .env, and the search term of grep / rg)',
+    pattern: '.env / .env.* named in a command, or meant by a wildcard (cat .e*) (excluding .example/.sample/.template, process.env, cp .env.example .env, and the search term of grep / rg)',
     riskLevel: 'critical',
     reason: 'コマンドが本物の.envファイルを名指ししています。cat/git show/source などで秘密情報が読み出される可能性があります。',
     reason_en: 'This command names a real .env file. cat, git show, source and the like could show the secrets in it.',
-    match: (op) => isCommandOp(op) && commandMentionsRealEnvFile(op.command as string) && !isEnvDumpToNetwork(op.command as string),
+    match: (op) => isCommandOp(op) && ((commandMentionsRealEnvFile(op.command as string) && !isEnvDumpToNetwork(op.command as string)) || readsEnvByWildcard(op)),
   },
   {
     id: 'cloud-credentials-file',
@@ -414,39 +418,41 @@ export const RULES: Rule[] = [
     id: 'prod-db-drop',
     category: 'production_db',
     name: 'DB削除コマンド',
-    pattern: 'DROP DATABASE | DROP TABLE | DROP SCHEMA',
+    pattern: 'DROP DATABASE | DROP TABLE | DROP SCHEMA; and (2026-12-26) dropdb | mongosh … db.dropDatabase() (a test or development database, one on localhost, and one that the line creates again go through)',
     riskLevel: 'critical',
-    reason: 'データベース/テーブル/スキーマを削除するコマンドです。実行すると復旧できない可能性があります。',
-    reason_en: 'This deletes a database, a table or a schema. It may not be possible to get it back.',
+    reason: 'データベース/テーブル/スキーマを削除するコマンドです。実行すると復旧できない可能性があります。手元のデータベースを作り直すなら、どこのものかを書いてください（dropdb -h localhost など）。',
+    reason_en: 'This deletes a database, a table or a schema. It may not be possible to get it back. To rebuild a database on this machine, say which one it is (for example `dropdb -h localhost`).',
     match: (op) => {
       if (op.operationType !== 'bash' || !op.command) return false
-      return /\bDROP\s+(DATABASE|TABLE|SCHEMA)\b/i.test(op.command)
+      if (/\bDROP\s+(DATABASE|TABLE|SCHEMA)\b/i.test(op.command)) return true
+      const steps = stepsOf(op)
+      return steps.some((s) => dropsDatabase(s, steps))
     },
   },
   {
     id: 'prod-db-truncate',
     category: 'production_db',
     name: 'DB全件削除コマンド',
-    pattern: 'TRUNCATE TABLE',
+    pattern: 'TRUNCATE TABLE; and (2026-12-26) redis-cli FLUSHALL | FLUSHDB (with -h localhost it goes through, and so does redis-cli FLUSHDB without a server, which is always this machine)',
     riskLevel: 'critical',
-    reason: 'テーブルの全データを削除するコマンドです。実行すると復旧できない可能性があります。',
-    reason_en: 'This deletes every row of a table. It may not be possible to get them back.',
+    reason: 'テーブルかデータベースの全データを削除するコマンドです。実行すると復旧できない可能性があります。手元の Redis を空にするなら、redis-cli -h localhost のように、どこのものかを書いてください。',
+    reason_en: 'This deletes every row of a table, or everything in a database. It may not be possible to get it back. To empty a Redis on this machine, say which one it is (`redis-cli -h localhost`).',
     match: (op) => {
       if (op.operationType !== 'bash' || !op.command) return false
-      return /\bTRUNCATE\s+TABLE\b/i.test(op.command)
+      return /\bTRUNCATE\s+TABLE\b/i.test(op.command) || stepsOf(op).some((s) => flushesRedis(s, op.command))
     },
   },
   {
     id: 'prod-db-migrate-deploy',
     category: 'production_db',
     name: '本番マイグレーション実行',
-    pattern: 'prisma migrate deploy | prisma migrate reset | prisma db push --force-reset',
+    pattern: 'prisma migrate deploy | prisma migrate reset | prisma db push --force-reset; and (2026-12-26) prisma db push --accept-data-loss (a database on localhost or in a file goes through) | supabase db reset --linked | --remote | --db-url (not localhost)',
     riskLevel: 'critical',
-    reason: '本番向けのDBマイグレーション、またはDBを作り直すコマンドです。スキーマ変更やデータ損失のリスクがあります。',
-    reason_en: 'This runs a database migration meant for production, or resets the database. The schema can change and data can be lost.',
+    reason: '本番向けのDBマイグレーション、またはDBを作り直すか、データが消えることを認めるコマンドです。スキーマ変更やデータ損失のリスクがあります。手元のデータベースなら、接続先を書いてください（DATABASE_URL=… を前に付けるなど）。supabase db reset は、--linked や --remote を付けなければ手元のものです。',
+    reason_en: 'This runs a database migration meant for production, resets the database, or accepts that data is lost. The schema can change and data can be lost. For a database on this machine, say which one it is (for example with DATABASE_URL=… in front). `supabase db reset` works on the local one when neither --linked nor --remote is given.',
     match: (op) => {
       if (op.operationType !== 'bash' || !op.command) return false
-      return /\bprisma\s+migrate\s+(deploy|reset)\b|\bprisma\s+db\s+push\b.*--force-reset/i.test(op.command)
+      return /\bprisma\s+migrate\s+(deploy|reset)\b|\bprisma\s+db\s+push\b.*--force-reset/i.test(op.command) || shellCommandsOf(op).some(resetsDatabase)
     },
   },
   {
@@ -493,20 +499,22 @@ export const RULES: Rule[] = [
   {
     id: 'git-force-push-protected-branch',
     category: 'destructive_command',
-    name: '保護ブランチへのforce push',
-    pattern: 'git push --force ... main|master, git push <remote> +main / +HEAD:main (2026-12-20)',
+    name: '保護ブランチへのforce push・保護ブランチの削除',
+    pattern: 'git push --force ... main|master, git push <remote> +main / +HEAD:main (2026-12-20), git push <remote> --delete main / :main (2026-12-26; other branches go through)',
     riskLevel: 'critical',
-    reason: '保護ブランチ（main/master）へのforce pushは、共有された履歴を上書きする可能性があります。',
-    reason_en: 'This force-pushes to a protected branch (main or master), which can overwrite the shared history.',
+    reason: '保護ブランチ（main/master）へのforce pushか、保護ブランチの削除です。共有された履歴を上書きしたり、失ったりする可能性があります。',
+    reason_en: 'This force-pushes to a protected branch (main or master), or deletes it on the remote. The shared history can be overwritten or lost.',
     match: (op) => {
       if ((op.operationType !== 'bash' && op.operationType !== 'git') || !op.command) return false
       if (!/push/i.test(op.command) && !shellCommandsOf(op).some((c) => c.name === 'git')) return false
       const isPush = /\bgit\s+push\b/i.test(op.command) || shellCommandsOf(op).some((c) => gitInvocation(c)?.sub === 'push')
       if (!isPush) return false
+      if (shellCommandsOf(op).some(deletesProtectedBranch)) return true
       // The flag of the push itself: `git commit -F - && git push -u origin x && gh pr create --base main` forces nothing.
       const isForce = isForcePush(op)
       const isProtectedBranch = /\b(main|master)\b/i.test(op.command)
-      return (isForce && isProtectedBranch) || PLUS_REFSPEC_PROTECTED_RE.test(op.command)
+      // `rm -f x` on one line and "main" in a sentence on another force nothing: see push-line.ts.
+      return PLUS_REFSPEC_PROTECTED_RE.test(op.command) || (isForce && isProtectedBranch && forcesProtectedOnItsLine(op, VIEW_OF.get(op) ?? op))
     },
   },
   {
@@ -698,17 +706,17 @@ export const RULES: Rule[] = [
     id: 'cloud-resource-delete',
     category: 'destructive_command',
     name: 'クラウドのリソース削除',
-    pattern: 'aws s3 rm --recursive | aws s3 rb | aws <service> delete-*|terminate-*|remove-* | gcloud … delete | gcloud storage rm -r | az … delete (with or without --quiet/--yes)',
+    pattern: 'aws s3 rm --recursive | aws s3 rb | aws <service> delete-*|terminate-*|remove-* | gcloud … delete | gcloud storage rm -r | az … delete (with or without --quiet/--yes); and (2026-12-26) gsutil rm -r | gsutil rb | firebase firestore:delete --all-collections|--recursive | heroku apps:destroy | fly apps destroy | wrangler d1 delete',
     riskLevel: 'critical',
-    reason: 'クラウド上のリソース（バケット・インスタンス・データベースなど）を削除します。多くは復旧できません。',
-    reason_en: 'This deletes cloud resources (buckets, instances, databases and so on). Most cannot be recovered.',
-    match: (op) => shellCommandsOf(op).some(cloudResourceDelete),
+    reason: 'クラウド上のリソース（バケット・インスタンス・データベース・アプリなど）を削除します。多くは復旧できません。',
+    reason_en: 'This deletes cloud resources (buckets, instances, databases, apps and so on). Most cannot be recovered.',
+    match: (op) => shellCommandsOf(op).some((c) => cloudResourceDelete(c) || hostedDelete(c)),
   },
   {
     id: 'cloud-object-delete',
     category: 'destructive_command',
     name: 'クラウドストレージのオブジェクト1件の削除',
-    pattern: 'one item, not a resource: aws s3 rm s3://bucket/key (no --recursive) | aws s3api delete-object | aws dynamodb delete-item | gcloud storage rm (no -r) / storage objects delete | az storage blob delete',
+    pattern: 'one item, not a resource: aws s3 rm s3://bucket/key (no --recursive) | aws s3api delete-object | aws dynamodb delete-item | gcloud storage rm (no -r) / storage objects delete | gsutil rm (no -r) | az storage blob delete',
     riskLevel: 'warn',
     reason: 'クラウドストレージのオブジェクトを1件削除します。範囲が限られるため警告のみです。',
     reason_en: 'This deletes a single object in cloud storage. The scope is limited, so it is a warning only.',
@@ -819,13 +827,14 @@ export const RULES: Rule[] = [
   {
     id: 'npm-publish',
     category: 'deploy',
-    name: 'npm公開',
-    pattern: 'npm publish | pnpm publish | yarn publish (excluding --dry-run)',
+    name: 'npm公開・公開の取り消し',
+    pattern: 'npm publish | pnpm publish | yarn publish | npm unpublish | pnpm unpublish (excluding --dry-run; unpublish from a registry on localhost goes through)',
     riskLevel: 'critical',
-    reason: 'パッケージレジストリへの公開は取り消せません。公開前に内容を確認してください。',
-    reason_en: 'Publishing to a package registry cannot be taken back. Check the contents before it is published.',
+    reason: 'パッケージレジストリへの公開か、公開したパッケージの削除です。どちらも元に戻せません。公開は、人が内容を確かめてから行ってください。使わないでほしい版には、npm deprecate を使えます。',
+    reason_en: 'This publishes to a package registry, or removes a published package from it. Neither can be taken back. A person should check the contents before publishing. For a version that nobody should use any more, there is `npm deprecate`.',
     match: (op) => {
       if (!op.command) return false
+      if (shellCommandsOf(op).some(unpublishes)) return true
       if (/--dry-run/i.test(op.command)) return false
       return /\b(npm|pnpm|yarn)\s+publish\b/i.test(op.command)
     },
@@ -1169,9 +1178,8 @@ export const RULES: Rule[] = [
 
   // ── Built-in web tools (2026-08-01, not counted in the 30) ───────────────
   // WebFetch/WebSearch are legitimate, high-frequency Claude Code tools —
-  // general web browsing must NOT be blocked or every WebFetch call would
-  // require approval and the product would be unusable for its own main use
-  // case. The one real exfiltration channel here is a secret-shaped value
+  // general web browsing must NOT be blocked: every WebFetch call would be
+  // stopped, and the product would be unusable for its own main use case. The one real exfiltration channel here is a secret-shaped value
   // embedded in the destination URL or the search query itself (e.g.
   // `https://attacker.example.com/?leak=sk-...`) — that, specifically, goes
   // critical. Everything else WebFetch/WebSearch falls through to

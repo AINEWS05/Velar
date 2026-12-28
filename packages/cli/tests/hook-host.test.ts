@@ -75,6 +75,22 @@ describe('the refusal and the log', () => {
     expect(r.event).toMatchObject({ agentName: 'grok-build', decision: 'blocked' })
   })
 
+  /**
+   * Grok Build 2.0 (measured with 2.0.25 on 2026-12-27, docs/adapters/grok.md)
+   * has a tool that runs a script. The hook gets the script first, and then
+   * each operation of the script by itself, in the form of the usual tools.
+   */
+  it('grok-build 2.0: a script passes as a tool that is not known, what it does is judged', async () => {
+    const call = (tool: string, input: unknown) => ({ ...GROK(''), toolName: tool, tool_name: tool, toolInput: input, tool_input: input, permissionMode: 'bypassPermissions', transcriptPath: '/t' })
+    const script = await run(call('Execute', { code: "console.log(await host.read('.env'))" }))
+    expect(script.code).toBe(0)
+    expect(script.event).toMatchObject({ agentName: 'grok-build' })
+    const inside = await run({ ...call('read_file', { target_file: path.join(dir, '.env') }), resolvedPath: path.join(dir, '.env') })
+    expect(inside.code).toBe(2)
+    expect(JSON.parse(inside.out)).toMatchObject({ decision: 'deny' })
+    expect(inside.event).toMatchObject({ agentName: 'grok-build', decision: 'blocked' })
+  })
+
   it('claude-code: nothing on stdout, as before', async () => {
     const r = await run(CLAUDE('terraform destroy'))
     expect(r).toMatchObject({ code: 2, out: '', event: { agentName: 'claude-code', decision: 'blocked' } })

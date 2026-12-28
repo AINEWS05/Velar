@@ -96,7 +96,14 @@ describe('readLocalActivityStats — unreadable lines', () => {
 })
 
 describe('formatWindow', () => {
-  it('says "judged critical", not "blocked", and names who was asked', () => {
-    expect(formatWindow(W({ critical: 4, askedHuman: 1, blockedWithoutAsking: 3 }))).toBe('4 judged critical (1 asked a person, 3 stopped without asking)')
+  it('says "judged critical", not "blocked", and nothing about asking: Velar asks nobody', () => {
+    expect(formatWindow(W({ critical: 3, blockedWithoutAsking: 3 }))).toBe('3 judged critical (3 stopped without asking)')
+    expect(formatWindow(W())).toBe('0 judged critical (0 stopped without asking)')
+  })
+
+  it('names what only older versions did when the log has it', () => {
+    expect(formatWindow(W({ critical: 7, askedHuman: 1, blockedWithoutAsking: 3, tempAllowReused: 2, hostAsked: 1 }))).toBe(
+      "7 judged critical (3 stopped without asking, 1 asked a person (older versions), 2 temp-allow reused (older versions), 1 sent to the agent's own confirm prompt (older versions))",
+    )
   })
 })

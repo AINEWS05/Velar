@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { parseFlag } from './argv'
+import { asksForHelp, parseFlag } from './argv'
 import { stubZodLocales } from './zod-locales-stub'
 import { installHookFailClosed } from './hook-fail-closed'
 import { emitCodexDeny } from './codex-deny'
+import { tellCaller } from './hook-host'
+import { startTimeLimit } from './hook-time-limit'
 
 /*
  * Commands are loaded only when they run (2026-12-03). A hook process judges
@@ -10,51 +12,34 @@ import { emitCodexDeny } from './codex-deny'
  * cost each hook call well over 100ms. A failed load rejects main(), which
  * describeCrash() turns into exit 2 for hook invocations (fail closed).
  */
-const USAGE = [
-  'Usage:',
-  '  velar init                     Install the Velar PreToolUse hook and self-test (no browser, no network, no questions)',
-  '                                    --lang ja|en      language of the reasons for stopped operations (all agents)',
-  '                                    --token/--org-id  save a token for the dashboard as well (CI/scripted use)',
-  '  velar login                    Connect this machine to your Velar account (opens a browser; no copy-paste)',
-  '                                    --device-name <text>  label it in the dashboard (the name of this computer is not sent)',
-  '                                    --token/--org-id  skip the browser (CI/scripted use)',
-  '                                    --manual          paste the token in via interactive prompts',
-  '  velar init --target copilot    Install the hook for GitHub Copilot CLI, without Claude Code (.github/copilot/settings.local.json)',
-  '  velar init --target grok       Install the hook for Grok Build in the terminal, without Claude Code (.grok/hooks/velar.json)',
-  '  velar init --target cursor     Install Velar into .cursor/hooks.json, for Grok Build Agents Window, formerly Cursor (--scope project|user, default project)',
-  '  velar doctor                   Verify the installed hook is correctly configured and executable',
-  '  velar test                     Prove the hook actually allows safe ops and blocks dangerous ones (--target copilot|grok: in the form of that agent)',
-  '  velar replay [--days 30]       Judge your past conversations with today\'s rules (Claude Code, Codex; nothing is sent or written)',
-  '                                    --summary         numbers only',
-  '  velar demo                     Show what is stopped and what is not, in a throw-away folder (nothing is run)',
-  '  velar coverage [--days 7]      Which past operations Velar did not see, and what came after a stop (Claude Code, Codex; --json)',
-  '  velar explain "<command>"      Which rule a command meets, why, and what to do instead (nothing is run; --json)',
-  '  velar uninstall                Remove everything `velar init` added to this project',
-  '  velar uninstall --target copilot|grok   Remove only the hook of that agent',
-  '  velar uninstall --target cursor --scope user   Remove Velar from ~/.cursor/hooks.json',
-  '  velar verify --target cursor   Prove the installed Cursor hooks deny what they should (--scope, --live)',
-  '  velar verify --target claude-code|codex   Run the GuardFall evasion corpus + safe commands through the installed hook',
-  '  velar debug cursor on|show|off Temporarily record the SHAPE (key names/types only) of Cursor hook inputs',
-  '  velar run claude [...]         Launch Claude Code with Velar enabled',
-  '  velar codex-init               Install the Velar PreToolUse hook in .codex/hooks.json (Preview — see docs)',
-  '  velar codex-init --emit-policy [--profile safe|dev]  Write Codex rules generated from Velar rules and show the proposed config.toml (writes no Codex config)',
-  '  velar statusline install       Show a live "🛡 Velar monitoring" segment in Claude Code\'s status line',
-  '                                    --force  overwrite an existing non-Velar statusLine',
-  '  velar hook pre-tool-use        (internal) Invoked by Claude Code, Copilot CLI and Grok Build before a tool call',
-  '  velar hook post-tool-use       (internal) Invoked by Claude Code after a Bash/PowerShell call (records whether an ask ran)',
-  '  velar hook session-end         (internal) Invoked by Claude Code at the end of a session (says how many operations were not seen)',
-  '  velar hook codex-pre-tool-use  (internal) Invoked by Codex CLI as a PreToolUse hook',
-  '  velar hook cursor <event>      (internal) Invoked by Cursor hooks.json',
-].join('\n')
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd, sub, ...rest] = argv
+
+  // Before anything else: `--help` and an option that is not known start no command (command-line.ts). An agent's hook call has neither.
+  if (cmd !== 'hook' || asksForHelp(argv)) {
+    const instead = (await import('./command-line')).answerInstead(argv)
+    if (instead) {
+      // A hook that checks an operation has not checked one: it still answers no.
+      const deny = isHookInvocation(argv)
+      if (instead.code === 0 && !deny) console.log(instead.text)
+      else console.error(instead.text)
+      return deny ? 2 : instead.code
+    }
+  }
 
   if (cmd === 'login') {
     return (await import('./commands/login')).loginCommand(argv.slice(1))
   }
   if (cmd === 'init' && parseFlag(argv, 'target') === 'cursor') {
     return (await import('./commands/cursor-init')).cursorInitCommand(argv.slice(1), { cwd: process.cwd() })
+  }
+  if (cmd === 'uninstall') {
+    const { removalIsForPeople, startedByAgent } = await import('./agent-shell')
+    if (startedByAgent()) {
+      console.error(removalIsForPeople())
+      return 1
+    }
   }
   const target = parseFlag(argv, 'target')
   if ((cmd === 'init' || cmd === 'uninstall' || cmd === 'test') && (target === 'copilot' || target === 'grok')) {
@@ -64,8 +49,13 @@ export async function main(argv: string[]): Promise<number> {
   }
   // Several messages name it, and it is what one expects next to the others.
   if (cmd === 'init' && target === 'codex') return (await import('./commands/codex-init')).codexInitCommand(process.cwd(), argv.slice(1))
-  if ((cmd === 'init' || cmd === 'uninstall') && target !== undefined && !['cursor', 'claude-code'].includes(target)) {
-    console.error(`✖ Unknown --target "${target}". Supported: claude-code (default), codex (init only), copilot, grok, cursor.`)
+  if (cmd === 'init' && target !== undefined && target !== 'claude-code') {
+    console.error(`✖ Unknown --target "${target}". Supported: claude-code, codex, copilot, grok, cursor.`)
+    return 1
+  }
+  // Up to 0.6.0 `--target claude-code` took the hooks of all agents out.
+  if (cmd === 'uninstall' && target !== undefined && target !== 'cursor') {
+    console.error(`✖ velar uninstall has no --target "${target}". Supported: copilot, grok, cursor. Without --target it removes everything. Nothing was changed.`)
     return 1
   }
   if (cmd === 'init') {
@@ -82,6 +72,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'coverage') {
     return (await import('./commands/coverage')).coverageCommand(argv.slice(1))
+  }
+  if (cmd === 'report') {
+    return (await import('./commands/report')).reportCommand(argv.slice(1))
   }
   if (cmd === 'demo') {
     return (await import('./commands/demo')).demoCommand()
@@ -122,6 +115,9 @@ export async function main(argv: string[]): Promise<number> {
   if (cmd === 'hook' && sub === 'post-tool-use') {
     return (await import('./commands/hook-post-tool-use')).hookPostToolUseCommand()
   }
+  if (cmd === 'hook' && sub === 'codex-post-tool-use') {
+    return (await import('./commands/hook-post-tool-use')).hookPostToolUseCommand({ host: 'codex' })
+  }
   if (cmd === 'hook' && sub === 'session-end') {
     return (await import('./commands/hook-session-end')).hookSessionEndCommand()
   }
@@ -132,7 +128,7 @@ export async function main(argv: string[]): Promise<number> {
     return (await import('./commands/hook-cursor')).hookCursorCommand(rest[0])
   }
 
-  console.error(USAGE)
+  console.error((await import('./command-line')).USAGE)
   return 1
 }
 
@@ -176,8 +172,10 @@ if (require.main === module) {
   // main() can lower it — see hook-fail-closed.ts (SECURITY_HARDENING #16).
   // Codex takes the deny as JSON on stdout + exit 0 (codex-deny.ts), on every path including a crash.
   const guard = isHookInvocation(argv)
-    ? installHookFailClosed(process, undefined, argv[1] === 'codex-pre-tool-use' ? { emitDeny: (reason) => emitCodexDeny(reason) } : {})
+    ? installHookFailClosed(process, undefined, argv[1] === 'codex-pre-tool-use' ? { emitDeny: (reason) => emitCodexDeny(reason) } : { tell: tellCaller })
     : null
+  // Cursor's hook has a limit of its own (cursor-hooks-merge.ts).
+  if (guard && argv[1] !== 'cursor') startTimeLimit(guard.stop)
   stubZodLocales()
   main(argv)
     .then((code) => {

@@ -32,8 +32,11 @@ export function denyOutput(host: HookHost, reason: string): string | null {
   return null
 }
 
+let caller: HookHost | null = null
+let told = false
+
 /** Exit code 2 refuses by itself in all three, so a reason that cannot be written changes nothing. */
-export function writeDeny(host: HookHost, reason: string, write: (s: string) => void = (s) => fs.writeSync(1, s)): void {
+export function writeDeny(host: HookHost, reason: string, write: (s: string) => void = writeOnce): void {
   const json = denyOutput(host, reason)
   if (json === null) return
   try {
@@ -41,4 +44,21 @@ export function writeDeny(host: HookHost, reason: string, write: (s: string) => 
   } catch {
     // The caller exits with 2.
   }
+}
+
+/** One refusal per process: two of them on stdout would not be JSON. */
+function writeOnce(text: string): void {
+  if (told) return
+  told = true
+  fs.writeSync(1, text)
+}
+
+/** Who called, for a refusal that comes from outside the judging (a crash, the time limit). */
+export function noteCaller(host: HookHost): void {
+  caller = host
+}
+
+/** The refusal for the agent that was noted, unless it has one already. Before the input is read nobody is known, and exit code 2 has to do. */
+export function tellCaller(reason: string): void {
+  if (caller) writeDeny(caller, reason)
 }

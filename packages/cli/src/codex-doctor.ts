@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { CODEX_HOOK_TIMEOUT, isVelarCodexHookHandler } from './codex-hooks-merge'
+import { CODEX_HOOK_TIMEOUT, isVelarCodexHookHandler, isVelarCodexPostHookHandler } from './codex-hooks-merge'
 import { CODEX_MIN_ON_FAILURE, codexSupportsOnFailure, detectCodexVersion, readCodexHookTrust, type CodexHookTrust } from './codex-version'
 import { CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import type { DoctorCheck } from './doctor'
@@ -27,7 +27,7 @@ function codexHandler(cwd: string): Record<string, unknown> | string | null {
   return ours ?? (installed ? `${file} has no Velar hook, although \`velar codex-init\` was run here.` : null)
 }
 
-const REVIEW = 'Start `codex` in this project, open /hooks and trust the Velar hook.'
+const REVIEW = 'Start `codex` in this project and choose "Trust all and continue", or open /hooks and trust the Velar hooks.'
 
 function trustCheck(trust: CodexHookTrust | null): DoctorCheck {
   const id = 'codex-hook-trust'
@@ -48,8 +48,26 @@ function trustCheck(trust: CodexHookTrust | null): DoctorCheck {
   }
 }
 
+/** The hook after a command only hides keys in its output, so without it operations are still checked: a warning, no failure. */
+async function outputHookCheck(cwd: string, known: CodexHookTrust | null | undefined): Promise<DoctorCheck> {
+  const id = 'codex-output-hook'
+  const warn = (why: string, what: string): DoctorCheck => ({ id, level: 'warn', message: `Keys and passwords in the output of commands are NOT hidden from Codex: ${why} ${what}` })
+  let written = false
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(cwd, '.codex', 'hooks.json'), 'utf8')) as { hooks?: { PostToolUse?: unknown } } | null
+    const groups = parsed?.hooks?.PostToolUse
+    written = Array.isArray(groups) && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some(isVelarCodexPostHookHandler))
+  } catch {
+    // Said by codexHandler().
+  }
+  if (!written) return warn('the hook for it is not there.', 'Run `velar codex-init` again, then review it in Codex.')
+  const trust = known !== undefined ? known : await readCodexHookTrust(cwd, isVelarCodexPostHookHandler)
+  if (trust === 'trusted' || trust === 'managed') return { id, level: 'pass', message: 'Codex trusts the hook that hides keys and passwords in the output of commands.' }
+  return trust === null ? { id, level: 'warn', message: `Could not ask Codex whether it trusts the hook that hides keys and passwords in the output of commands. ${REVIEW}` } : warn('it has not been trusted yet, or was changed or turned off.', REVIEW)
+}
+
 /** `velar doctor` for a project with Velar's Codex hook; nothing for any other project. */
-export async function codexChecks(cwd: string, known: { version?: string | null; trust?: CodexHookTrust | null } = {}): Promise<DoctorCheck[]> {
+export async function codexChecks(cwd: string, known: { version?: string | null; trust?: CodexHookTrust | null; postTrust?: CodexHookTrust | null } = {}): Promise<DoctorCheck[]> {
   const handler = codexHandler(cwd)
   if (!handler) return []
   if (typeof handler === 'string') {
@@ -84,5 +102,6 @@ export async function codexChecks(cwd: string, known: { version?: string | null;
   }
 
   checks.push(trustCheck(known.trust !== undefined ? known.trust : await readCodexHookTrust(cwd, isVelarCodexHookHandler)))
+  checks.push(await outputHookCheck(cwd, known.postTrust !== undefined ? known.postTrust : known.trust))
   return checks
 }

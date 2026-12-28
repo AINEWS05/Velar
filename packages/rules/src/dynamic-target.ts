@@ -16,7 +16,7 @@ import { findRepoRoot } from './bulk-env'
  * one the catalog stops? — answered here for each family of tools:
  *
  *   deletes and permissions   rm -r, truncate, chmod / chown -R, dd of=, kubectl delete, cloud item deletes, gh api -X DELETE, tar -x -C
- *   sending                   git push (remote, `+refspec`), curl / scp / dig … to another host, gh gist create
+ *   sending                   git push (remote, `+refspec`, an unknown branch), curl / scp / dig … to another host, gh gist create
  *   choosing what runs        the subcommand of git / npm / docker …, npx, ssh, docker exec, find -exec, SQL clients, awk programs, alias,
  *                             git config, tools that run their arguments (strace, tmux …), an option such as `--exec` / `-e` of any
  *                             tool not known to use it for data, and which package gets installed
@@ -207,6 +207,15 @@ function remoteDeleteTarget(c: ShellCommand): boolean {
 
 const GIT_PUSH_VALUED = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo'])
 
+/**
+ * `$C:refs/heads/my-branch`: whichever commit $C is, the branch that changes is
+ * written out, and it is not main or master (2026-12-27).
+ */
+function toNamedBranch(ref: string): boolean {
+  const to = /^[^:+][^:]*:(?:(?:refs\/)?heads\/|(?!refs\/))([\w.-][\w./-]*)$/.exec(ref)?.[1]
+  return to !== undefined && !/__velar/i.test(to) && !/^(?:head|main|master)(?:\/|$)/i.test(to)
+}
+
 function gitPushTarget(c: ShellCommand): boolean {
   const g = gitInvocation(c)
   if (!g || g.sub !== 'push') return false
@@ -219,7 +228,7 @@ function gitPushTarget(c: ShellCommand): boolean {
     const o = origin(c, k)
     // Forced: the branch may be main. Otherwise only output that could itself be `+main`.
     if (force || /^[+:]/.test(c.argv[k])) return isDynamic(o)
-    return isOutput(o) && o !== 'branch-name' && startsUnknown(c.argv[k])
+    return isOutput(o) && o !== 'branch-name' && startsUnknown(c.argv[k]) && !toNamedBranch(c.argv[k])
   })
 }
 

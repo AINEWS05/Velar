@@ -49,10 +49,14 @@ function createKey(file: string): Buffer | null {
   return readKey(file)
 }
 
+export const readLocalKey = readKey
+/** One of Velar's random keys on this machine; made when it is not there yet. */
+export const readOrCreateLocalKey = (file: string): Buffer | null => readKey(file) ?? createKey(file)
+
 export function computeActor(homeDir?: string): string {
   try {
     const file = path.join(homeDir ?? os.homedir(), '.velar', 'actor-key')
-    const key = readKey(file) ?? createKey(file)
+    const key = readOrCreateLocalKey(file)
     if (!key) return UNKNOWN_ACTOR
     return crypto.createHmac('sha256', key).update(`${os.hostname()}:${os.userInfo().username}`).digest('hex')
   } catch {

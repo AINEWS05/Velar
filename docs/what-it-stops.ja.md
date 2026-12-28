@@ -6,11 +6,26 @@
 |---|---|---|
 | コードの持ち出し | `git remote add`、`git push <リモート> --all`、`git push backup --tags`、URL への push、`gh repo create --public`、git bundle・zip・`.git` の `curl` / `scp` / `rsync` での送信 | `git push`、`git push origin --tags`、`gh repo create --private`、`git fetch` |
 | 作業が消える | `rm -rf ~`、`git push --force origin main`、コミットしていない変更がある時の `git reset --hard`、ほかに残っていないコミットがある時の `git branch -D` | `rm -rf node_modules dist`、消えるものがない時の `git reset --hard` |
-| 秘密の情報 | `cat .env`、`cat ~/.aws/credentials`、コマンドに書かれた API キー、ホームフォルダ全体を渡したコンテナ | `cat .env.example`、`grep -rn "\.env" src`、プロジェクトのフォルダを渡したコンテナ |
-| 本番環境 | `npm publish`、`vercel --prod`、`terraform destroy`、`DROP TABLE` | `npm test`、`npm install`、`docker compose up` |
+| 秘密の情報 | `cat .env`、`cat .en*`、`cat ~/.aws/credentials`、コマンドに書かれた API キー、ホームフォルダ全体を渡したコンテナ | `cat .env.example`、`grep -rn "\.env" src`、プロジェクトのフォルダを渡したコンテナ |
+| 本番環境 | `npm publish`、`npm unpublish`、`vercel --prod`、`terraform destroy`、`heroku apps:destroy` | `npm test`、`npm install`、`docker compose up` |
+| データベース | `DROP TABLE`、`dropdb shop`、`redis-cli FLUSHALL`、`supabase db reset --linked` | `dropdb -h localhost shop`、`dropdb shop_test`、`redis-cli -n 1 FLUSHDB`、`supabase db reset` |
+| Velar 自身(0.7.0) | AI が打つ `velar uninstall`、`npx @usevelar/cli@0.3.0 init`、`npx @velar-dev/cli init`(昔の名前)、`claude --bare`、`codex --disable hooks` | `velar doctor`、`npx @usevelar/cli@latest init`、普段どおりのエージェントの起動 |
 | 中身の分からないコード | `curl … \| sh`、その行をファイルに書いてから動かす形、`.github/workflows/ci.yml` などの CI のファイルへの書き込み | そういう行を文書に書く、CI のファイルを読む、`git add`、`git commit` |
 
 71 個のルールの一覧と、それぞれの理由は [CLI の README](../packages/cli/README.md#rules-71)(英語)にあります。1つのコマンドについて聞くには、`npx @usevelar/cli explain "<コマンド>"` を使います(0.5.1 以降)。
+
+## どこの Redis か
+
+`redis-cli -n 1 FLUSHDB` は、送り先を書いていませんが、通します。手元の Redis に届くためです。[Redis の説明](https://redis.io/docs/latest/develop/tools/cli/)に、何も指定しなければ 127.0.0.1 の 6379 番につなぐ、とあります。環境変数や設定ファイルで、つなぐ先は変わりません([ソース](https://github.com/redis/redis/blob/unstable/src/redis-cli.c)を 2026-12-28 に確認)。PostgreSQL は違います。`PGHOST` で `dropdb shop` の送り先が変わるので、こちらは止めます。
+
+次は、止めます。
+
+- 送り先の無い `redis-cli FLUSHALL`。その Redis の[すべてのデータベース](https://redis.io/docs/latest/commands/flushall/)を空にします。ほかのプロジェクトの分と、保存したファイルの中身も消えます。`redis-cli -h localhost FLUSHALL` は通します。
+- よそのサーバーへの `FLUSHDB`(`-h cache.example.com`、`-u redis://…`、`ssh` の先)と、送り先が変数の時(`-h "$REDIS_HOST"`)。
+- 送り先の無い `valkey-cli FLUSHDB`。[`valkey-cli`](https://valkey.io/topics/cli/) は、`VALKEYCLI_HOST` で送り先が変わります。
+- 標準入力から渡す `FLUSHDB`。先に `CONNECT` で、別のサーバーへ移れるためです。
+
+見えないもの: `127.0.0.1` に開けたトンネルや転送の先が別の機械の時と、オプションが変数に入っている時(`redis-cli $OPTS FLUSHDB`)。
 
 ## なぜ作ったか
 

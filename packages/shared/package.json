@@ -1,7 +1,7 @@
 {
   "name": "@usevelar/shared",
-  "version": "0.6.0",
-  "description": "Shared event schema and types for Velar — pre-execution approval for AI coding agents, built on a no-raw-data-sent design.",
+  "version": "0.7.0",
+  "description": "Shared event schema and types for Velar, which stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Built on a no-raw-data-sent design.",
   "license": "MIT",
   "author": "Velar",
   "homepage": "https://github.com/AINEWS05/Velar#readme",

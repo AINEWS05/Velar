@@ -1,7 +1,8 @@
-import fs from 'node:fs'
 import path from 'node:path'
-import { buildVelarEvent } from '@usevelar/shared'
+// Not from the package as a whole: that loads zod too, a third of the time a hook takes, and no hook needs it.
+import { buildVelarEvent } from '@usevelar/shared/dist/redact'
 import type { ApprovalMethod, Decision, NormalizedOperation, RiskLevel } from '@usevelar/shared'
+import { appendRecord } from './record-chain'
 
 /**
  * Appends one event to .velar/events.jsonl. This is the ONLY place the CLI
@@ -21,7 +22,6 @@ export function appendVelarEvent(
     approvalMethod: ApprovalMethod
   },
 ): void {
-  const event = buildVelarEvent(params)
-  fs.mkdirSync(velarDir, { recursive: true })
-  fs.appendFileSync(path.join(velarDir, 'events.jsonl'), JSON.stringify(event) + '\n', 'utf8')
+  // With a link to the line before (record-chain.ts), and nothing else added.
+  appendRecord(path.join(velarDir, 'events.jsonl'), buildVelarEvent(params))
 }

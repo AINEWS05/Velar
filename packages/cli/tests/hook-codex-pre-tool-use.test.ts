@@ -144,6 +144,7 @@ describe('hookCodexPreToolUseCommand — local log redaction', () => {
     expect(Object.keys(event).sort()).toEqual([
       'agentName',
       'approvalMethod',
+      'chain',
       'decision',
       'matchedRuleId',
       'operationType',
@@ -160,6 +161,7 @@ describe('hookCodexPreToolUseCommand — local log redaction', () => {
     expect(Object.keys(event).sort()).toEqual([
       'agentName',
       'approvalMethod',
+      'chain',
       'decision',
       'fileBasename',
       'matchedRuleId',
@@ -217,6 +219,8 @@ describe('hookCodexPreToolUseCommand — unreadable input is denied as JSON, nev
 })
 
 describe('hookCodexPreToolUseCommand — VELAR_HOOK_SELF_TEST=1', () => {
+  /** As Velar sends it. */
+  const own = (payload: object) => ({ ...payload, session_id: 'velar-self-test' })
   const originalFlag = process.env.VELAR_HOOK_SELF_TEST
 
   afterEach(() => {
@@ -228,7 +232,7 @@ describe('hookCodexPreToolUseCommand — VELAR_HOOK_SELF_TEST=1', () => {
     tmpDir = freshTmpDir()
     process.env.VELAR_HOOK_SELF_TEST = '1'
     const code = await hookCodexPreToolUseCommand({
-      input: stdinFrom({ tool_name: 'Bash', tool_input: { command: 'echo hello' } }),
+      input: stdinFrom(own({ tool_name: 'Bash', tool_input: { command: 'echo hello' } })),
       cwd: tmpDir,
       config: null,
     })
@@ -243,7 +247,7 @@ describe('hookCodexPreToolUseCommand — VELAR_HOOK_SELF_TEST=1', () => {
       throw new Error('fetch should never be called during a self-test')
     }
     const code = await hookCodexPreToolUseCommand({
-      input: stdinFrom(applyPatchEnvPayload),
+      input: stdinFrom(own(applyPatchEnvPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
       fetchImpl,

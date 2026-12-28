@@ -23,12 +23,12 @@ import path from 'node:path'
 
 export type HookShell = 'bash' | 'powershell'
 
-/** Shown when the hook could not start. `{code}` is replaced by a shell expression for the exit code. */
+/** Shown when the hook could not start, or was ended by its own time limit (hook-time-limit.ts). `{code}` is replaced by a shell expression for the exit code. */
 export function hookLaunchFailureMessage(code: string): string {
   return (
-    `Velar hook could not start in this environment (exit ${code}), so this operation is blocked. ` +
+    `Velar hook could not start in this environment, or gave no answer in time (exit ${code}), so this operation is blocked. ` +
     'Run velar init again in this environment. / ' +
-    'Velar のフックがこの環境で起動できません。この環境で velar init をやり直してください。'
+    'Velar のフックがこの環境で起動できないか、時間内に答えませんでした。この環境で velar init をやり直してください。'
   )
 }
 

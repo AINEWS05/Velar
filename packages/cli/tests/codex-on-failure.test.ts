@@ -72,11 +72,17 @@ describe('codex-init writes onFailure only for a Codex known to support it', () 
     expect(handler()).not.toHaveProperty('timeout')
   })
 
-  it('removes it when Codex is older or unknown, and says the hook changed', () => {
+  it('removes it when Codex is older, and says the hook changed', () => {
     init('0.179.0')
-    const r = init(null)
+    const r = init('0.172.0')
     expect(r.upgraded).toBe(true)
     expect(handler()).not.toHaveProperty('onFailure')
+  })
+
+  it('leaves it when the version cannot be read: `velar init` also runs where codex is not on PATH', () => {
+    init('0.179.0')
+    expect(init(null)).toMatchObject({ alreadyInstalled: true, onFailure: true })
+    expect(handler().onFailure).toBe('block')
   })
 
   it('replaces the old, ignored timeoutSec', () => {
@@ -223,5 +229,24 @@ describe('MCP calls in Codex', () => {
   })
   it('also as a command, when they take one', () => {
     expect(judge('mcp__shell__run', { command: 'git push --force origin main' })).toContain('git-force-push-protected-branch')
+  })
+})
+
+describe('velar doctor for the hook after a command (0.7.0)', () => {
+  const check = async (trust: 'trusted' | 'untrusted' | null) => (await codexChecks(project(), { version: '0.179.0', trust })).find((c) => c.id === 'codex-output-hook')
+
+  it('passes when Codex trusts it, and only warns otherwise', async () => {
+    init('0.179.0')
+    expect(await check('trusted')).toMatchObject({ level: 'pass' })
+    expect(await check('untrusted')).toMatchObject({ level: 'warn' })
+    expect(await check(null)).toMatchObject({ level: 'warn' })
+  })
+
+  it('warns after an update from 0.6.0, which had none', async () => {
+    init('0.179.0')
+    const written = JSON.parse(fs.readFileSync(hooksFile(), 'utf8')) as { hooks: Record<string, unknown> }
+    delete written.hooks.PostToolUse
+    fs.writeFileSync(hooksFile(), JSON.stringify(written))
+    expect((await check('trusted'))?.message).toContain('velar codex-init')
   })
 })

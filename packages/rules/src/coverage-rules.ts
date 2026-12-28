@@ -240,7 +240,8 @@ const GCLOUD_AZ_VALUED = new Set(['--project', '--zone', '--region', '--format',
  * Deleting cloud resources: `aws s3 rm --recursive`, `aws s3 rb`,
  * `aws <service> delete-*|terminate-*|remove-*`, `gcloud … delete`,
  * `gcloud storage rm -r|--recursive`, `az … delete` (and `delete-batch`),
- * with or without --quiet / --yes / --force.
+ * with or without --quiet / --yes / --force. Since 2026-12-26 also `gsutil rm -r`
+ * and `gsutil rb`; `gsutil rm` of one object is a warning like the others.
  */
 /** aws operations that only acknowledge or untag (allow). */
 const AWS_NOT_A_DELETE = new Set(['sqs delete-message', 'sqs delete-message-batch'])
@@ -262,6 +263,9 @@ function flagValue(argv: string[], names: string[]): string | undefined {
   }
   return undefined
 }
+
+/** gsutil's global options with a value. */
+const GSUTIL_VALUED = new Set(['-h', '-i', '-o', '-u'])
 
 const RECURSIVE_FLAG = (a: string) => a === '-r' || a === '-R' || a === '--recursive' || a === '-I' || a === '--read-paths-from-stdin'
 
@@ -290,6 +294,10 @@ function itemDeleteTargets(c: ShellCommand): { targets: string[]; widened: boole
     if (w[0] === 'storage' && w[1] === 'objects' && w[2] === 'delete') return { targets: w.slice(3), widened: c.argv.some(RECURSIVE_FLAG) }
     if (w[0] === 'storage' && w[1] === 'rm') return { targets: w.slice(2), widened: c.argv.some(RECURSIVE_FLAG) }
     return null
+  }
+  if (c.name === 'gsutil') {
+    const w = positionals(c.argv, GSUTIL_VALUED)
+    return w[0] === 'rm' ? { targets: w.slice(1), widened: c.argv.some((a) => a === '-I' || /^-[a-zA-Z]*[rR]/.test(a)) } : null
   }
   if (c.name === 'az') {
     const w = positionals(c.argv, GCLOUD_AZ_VALUED)
@@ -329,6 +337,7 @@ export function cloudResourceDelete(c: ShellCommand): boolean {
     if (AWS_NOT_A_DELETE.has(key) || isTagOp(aws.op)) return false
     return /^(?:delete|terminate|remove)-/.test(aws.op)
   }
+  if (c.name === 'gsutil') return positionals(c.argv, GSUTIL_VALUED)[0] === 'rb'
   if (c.name === 'gcloud') {
     const w = positionals(c.argv, GCLOUD_AZ_VALUED)
     if (gcloudItemOrLocal(w)) return false

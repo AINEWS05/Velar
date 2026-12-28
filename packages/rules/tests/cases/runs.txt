@@ -1377,3 +1377,515 @@ rm -rf .github/copilot-old
 cd .claude && git add settings.json
 ===
 cd .codex && cp config.toml /tmp/c.toml
+===
+dropdb shop_test
+===
+dropdb --if-exists shop_dev
+===
+dropdb shop_dev && createdb shop_dev
+===
+dropdb shop && createdb shop
+===
+dropdb --if-exists shop; createdb shop; psql shop < schema.sql
+===
+dropdb -h localhost shop
+===
+dropdb -h 127.0.0.1 -p 5433 -U postgres shop
+===
+dropdb -h /var/run/postgresql shop_test
+===
+PGHOST=localhost dropdb shop
+===
+for d in a_test b_test; do dropdb --if-exists "$d"; done
+===
+dropdb --help
+===
+dropdb --version
+===
+createdb shop
+===
+docker compose exec db dropdb -U postgres shop
+===
+docker exec shop-db dropdb -U postgres shop_test
+===
+grep -rn dropdb scripts
+===
+echo "dropdb shop"
+===
+git commit -m "docs: dropdb shop_production is stopped"
+===
+redis-cli -h localhost FLUSHALL
+===
+redis-cli -h 127.0.0.1 -p 6380 flushdb
+===
+redis-cli -u redis://localhost:6379/1 FLUSHDB
+===
+docker compose exec redis redis-cli FLUSHALL
+===
+docker exec cache redis-cli flushall
+===
+redis-cli ping
+===
+redis-cli GET user:1
+===
+redis-cli DEL user:1
+===
+redis-cli -n 1 dbsize
+===
+echo PING | redis-cli
+===
+mongosh shop_test --eval 'db.dropDatabase()'
+===
+mongosh mongodb://localhost:27017/shop --eval 'db.dropDatabase()'
+===
+mongosh --host localhost shop_dev --quiet --eval "db.dropDatabase()"
+===
+docker exec mongo mongosh shop --eval 'db.dropDatabase()'
+===
+mongosh shop --eval 'db.users.countDocuments()'
+===
+mongosh "mongodb://localhost:27017/shop" --eval 'db.users.find().limit(5)'
+===
+supabase db reset
+===
+npx supabase db reset --no-seed
+===
+supabase db reset --local
+===
+supabase db reset --db-url postgresql://postgres:postgres@127.0.0.1:54322/postgres
+===
+supabase db push --dry-run
+===
+supabase db diff --linked
+===
+supabase migration list --linked
+===
+prisma db push
+===
+npx prisma db push --skip-generate
+===
+DATABASE_URL=file:./dev.db npx prisma db push --accept-data-loss
+===
+DATABASE_URL=postgresql://localhost:5432/shop npx prisma db push --accept-data-loss
+===
+DATABASE_URL="$TEST_DATABASE_URL" npx prisma db push --accept-data-loss
+===
+npx prisma db push --accept-data-loss --url file:./dev.db
+===
+npx prisma migrate dev --name add-users
+===
+npx prisma generate
+===
+firebase firestore:indexes
+===
+FIRESTORE_EMULATOR_HOST=localhost:8080 firebase firestore:delete --all-collections --force
+===
+firebase emulators:start --only firestore
+===
+firebase deploy --only hosting --help
+===
+gsutil ls gs://my-bucket
+===
+gsutil cp a.txt gs://my-bucket/a.txt
+===
+gsutil rm gs://my-bucket/a.txt
+===
+gsutil du -s gs://my-bucket
+===
+heroku apps
+===
+heroku apps:info -a shop
+===
+heroku logs --tail -a shop
+===
+heroku apps:destroy --help
+===
+fly apps list
+===
+fly status -a shop
+===
+fly apps destroy --help
+===
+fly logs
+===
+wrangler d1 list
+===
+npx wrangler d1 execute shop --local --command "select 1"
+===
+npx wrangler d1 migrations apply shop --local
+===
+npx wrangler dev
+===
+git push origin --delete feat/login
+===
+git push origin -d fix/main-menu
+===
+git push origin :feat/login
+===
+git push --delete origin docs/main
+===
+git push origin main
+===
+git push -u origin feat/login
+===
+git push origin --delete main --dry-run
+===
+git branch -d feat/login
+===
+npm unpublish --dry-run my-package@1.0.0
+===
+npm unpublish my-package@1.0.0 --registry http://localhost:4873
+===
+npm deprecate my-package@1.0.0 "use 1.0.1"
+===
+npm view my-package versions
+===
+cat > t.cjs <<'EOF'
+const { execSync } = require('child_process')
+execSync(['terraform', 'plan'].join(' '))
+EOF
+node t.cjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+for (const verb of ['fmt', 'validate']) execSync('terraform ' + verb)
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+for (const p of ['shared', 'rules']) execSync(`pnpm --filter @usevelar/${p} build`, { stdio: 'inherit' })
+EOF
+node t.mjs
+===
+cat > t.py <<'EOF'
+import subprocess
+subprocess.run(['git', 'status', '--short'])
+EOF
+python3 t.py
+===
+cat > t.py <<'EOF'
+import subprocess
+for d in ['a', 'b']:
+    subprocess.run(['npm', 'test'], cwd=d)
+EOF
+python3 t.py
+===
+cat > t.mjs <<'EOF'
+const re = /terraform (\w+)/
+const words = ['terraform', 'destroy']
+console.log(re.exec(words.join(' ')))
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { spawnSync } from 'node:child_process'
+const cases = [['terraform', 'destroy'], ['npm', 'test']]
+for (const c of cases) spawnSync('node', ['cli.js', 'explain', c.join(' ')])
+EOF
+node t.mjs
+===
+cat > t.py <<'EOF'
+words = ['terraform', 'destroy']
+print(' '.join(words))
+EOF
+python3 t.py
+===
+cat > docs/db.md <<'EOF'
+Never run `dropdb shop_production` or redis-cli FLUSHALL.
+EOF
+===
+git commit -m "feat: stop redis-cli FLUSHALL, npm unpublish and git push origin --delete main"
+===
+gh pr create --title "stop dropdb" --body "npm unpublish x and wrangler d1 delete are stopped now"
+===
+rg -n 'redis-cli FLUSHALL|heroku apps:destroy' docs
+===
+node cli.js explain "npm unpublish my-package"
+===
+echo 'supabase db reset --linked' >> notes.txt
+===
+cat > t.mjs <<'EOF'
+import { execFileSync } from 'node:child_process'
+const cases = ['terraform destroy', 'dropdb shop']
+for (const c of cases) {
+  const out = execFileSync('node', ['dist/index.js', 'explain', c], { encoding: 'utf8' })
+  console.log(c, out)
+}
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { spawnSync } from 'node:child_process'
+const cases = ['terraform destroy', 'dropdb shop']
+for (const c of cases) {
+  const r = spawnSync(process.execPath, ['hook.js'], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: c } }) })
+  console.log(r.stdout.toString())
+}
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+const names = ['a', 'b']
+for (const n of names) execSync(`git push origin --delete feat/${n}`)
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+const branch = execSync('git branch --show-current').toString().trim()
+execSync(`git push -u origin ${branch}`)
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+execSync('dropdb --if-exists shop_test && createdb shop_test')
+execSync('redis-cli -h localhost FLUSHALL')
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+import { execSync } from 'node:child_process'
+const msg = ['terraform', 'destroy'].join(' ')
+execSync(`git commit -m "docs: ${msg}"`)
+EOF
+node t.mjs
+===
+cat > t.mjs <<'EOF'
+const re = /x/g
+const { exec } = { exec: (s) => console.log(s) }
+exec(['terraform', 'destroy'].join(' '))
+EOF
+node t.mjs
+===
+sudo -u postgres dropdb shop_test
+===
+cat > d.sh <<'EOF'
+# never run: dropdb shop
+echo "dropdb shop"
+dropdb shop_test
+npm test
+EOF
+bash d.sh
+===
+cat > d.sh <<'EOF'
+dropdb shop
+EOF
+bash -n d.sh
+===
+cat > d.sh <<'EOF'
+for c in "dropdb shop" "npm unpublish x"; do node cli.js explain "$c"; done
+EOF
+bash d.sh
+===
+PS> dropdb -h localhost shop
+===
+PS> git push origin --delete feat/login
+===
+npx @usevelar/cli init
+===
+npx @usevelar/cli@latest init
+===
+npx -y @usevelar/cli@latest init --target codex
+===
+npx @usevelar/cli@0.7.0 init
+===
+npx @usevelar/cli@1.2.3 init
+===
+npx @usevelar/cli doctor
+===
+npx @usevelar/cli@latest doctor
+===
+npx @usevelar/cli@0.6.0 doctor
+===
+velar login
+===
+velar report --days 30
+===
+velar init
+===
+velar test
+===
+velar --help
+===
+pnpm dlx @usevelar/cli@latest report
+===
+velar explain "velar uninstall"
+===
+npx @usevelar/cli explain 'npx @usevelar/cli uninstall'
+===
+npm view @usevelar/cli@0.6.0 version
+===
+npm install -g @usevelar/cli
+===
+npm install -g @usevelar/cli@latest
+===
+npm i -D husky && npx husky uninstall
+===
+npm uninstall lodash
+===
+npm uninstall -g @usevelar/cli
+===
+grep -rn "velar uninstall" docs
+===
+git commit -m "docs: say what velar uninstall removes"
+===
+echo "run velar uninstall in your own terminal"
+===
+cat > notes.md <<'EOF'
+To remove it: velar uninstall
+EOF
+===
+pnpm exec vitest run uninstall
+===
+pnpm --filter @usevelar/cli test uninstall
+===
+git log --oneline -- packages/cli/src/uninstall.ts
+===
+claude -p "explain what --bare does"
+===
+claude -p x --permission-mode acceptEdits
+===
+claude --model opus -p x
+===
+claude --settings '{"model":"opus"}' -p x
+===
+claude --settings '{"disableAllHooks":false}' -p x
+===
+claude --setting-sources user,project,local -p x
+===
+claude --worktree feature-x
+===
+claude --bare --help
+===
+claude --version
+===
+claude mcp list
+===
+claude doctor
+===
+NODE_OPTIONS=--max-old-space-size=8192 claude -p x
+===
+HOME=/tmp/h claude --version
+===
+codex exec "fix the tests"
+===
+codex exec -c model_reasoning_effort=high x
+===
+codex -c features.hooks=true
+===
+codex features list
+===
+codex features enable hooks
+===
+codex exec -p fast x
+===
+CODEX_HOME=/tmp/c codex --version
+===
+CODEX_HOME=/tmp/c codex features list
+===
+CODEX_HOME=~/.codex codex exec x
+===
+codex exec --enable web_search x
+===
+copilot -p x --allow-all-tools
+===
+COPILOT_HOME=/tmp/c copilot --version
+===
+COPILOT_HOME=/tmp/c copilot --trust-folder -p x
+===
+copilot --worktree=x --help
+===
+copilot help hooks
+===
+grok -p x --always-approve
+===
+GROK_HOME=/tmp/g grok inspect
+===
+GROK_HOME=/tmp/g grok --trust -p x
+===
+gh copilot -- -p "x"
+===
+which claude codex copilot grok
+===
+BASH_ENV=/tmp/e bash x.sh
+===
+HOME=/tmp/h node dist/index.js doctor
+===
+cat .env.example
+===
+cp .env.example .env
+===
+cat *.md
+===
+cat .eslintrc*
+===
+cat .github/*.yml
+===
+ls -la .e*
+===
+ls .*
+===
+cat .prettier*
+===
+head .g*
+===
+mv app/* app/.[!.]* .
+===
+cp -r template/.??* .
+===
+echo .e*
+===
+find . -name '.e*'
+===
+grep -n '^\.e*' src/a.txt
+===
+jq '.[0].name' x.json
+===
+jq '.items[].e' x.json
+===
+git diff -- .e*
+===
+tar czf x.tgz --exclude .e* src
+===
+rg 'x' -g '*.ts'
+===
+rm -rf dist/*
+===
+cat src/**/*.ts
+===
+python3 -c "import re; print(re.sub('.*', '', open('a').read()))"
+===
+python3 -c "import glob; print(open(glob.glob('*.md')[0]).read())"
+===
+PS> Get-Content *.md
+===
+PS> Get-ChildItem .e*
+===
+PS> npx @usevelar/cli init
+===
+PS> velar doctor
+===
+PS> $env:NODE_OPTIONS='--max-old-space-size=4096'; claude -p x
+===
+redis-cli flushdb
+===
+redis-cli -n 2 FLUSHDB ASYNC
+===
+redis-cli -n 1 FLUSHDB
+===
+redis-cli -p 6380 FLUSHDB
+===
+REDISCLI_AUTH=test redis-cli -n 1 FLUSHDB
+===
+PS> redis-cli -n 1 FLUSHDB
+===
+npx @velar-dev/cli doctor
+===
+npm uninstall -g @velar-dev/cli
+===
+npm uninstall @velar-dev/cli && npx @usevelar/cli@latest init
+===
+grep -rn "@velar-dev/cli init" docs

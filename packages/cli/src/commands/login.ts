@@ -68,7 +68,7 @@ export async function loginCommand(args: string[], options: LoginOptions = {}): 
     if (!isInteractive) {
       console.error(
         '✖ No terminal to open a browser from. Run `velar login --token vlr_... --org-id org_...` ' +
-          '(find both in the Velar dashboard under Settings > Ingest Tokens), or `velar login --manual` to be prompted instead.',
+          '(find both in the Velar dashboard under Settings > Keys that receive the log; 設定 > 記録を受け取る鍵), or `velar login --manual` to be prompted instead.',
       )
       return 1
     }

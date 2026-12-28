@@ -47,25 +47,30 @@ npx @usevelar/cli explain "git push --force origin main"   # which rule, why, wh
 
 From 0.5.1. None of them runs the commands it talks about, and nothing is sent.
 
+## Also
+
+- **Keys and passwords in the output of a command are hidden from the AI** (0.7.0). Not in Claude Code when the command failed. [What was measured](./docs/measured.md#keys-and-passwords-in-the-output-of-a-command)
+- **`npx @usevelar/cli report`** (0.7.0) makes one page for the people you work for: what was seen, what was stopped, and what Velar did not see. No command and no file name in it, and nothing is sent.
+
 ## Agents
 
 | Agent | State | |
 |---|---|---|
 | Claude Code | Supported | A stopped operation does not run |
-| Codex CLI | Preview | Measured with 0.180.0 on Linux (WSL2): stopped operations do not run. An older version on Windows ran them anyway |
-| GitHub Copilot CLI | Preview | Measured with 1.0.129 on Linux (WSL2): stopped operations do not run |
-| Grok Build, in the terminal | Preview | Measured with 1.0.116 on Linux (WSL2): stopped operations do not run |
+| Codex CLI | Supported | Measured with 0.180.0 on Linux (WSL2). On Windows an old version ran stopped commands anyway; newer ones are not measured there |
+| GitHub Copilot CLI | Supported | Measured with 1.0.129 on Linux (WSL2) |
+| Grok Build, in the terminal | Supported | Measured with 2.0.25 and 1.0.116 on Linux (WSL2) |
 | Grok Build Agents Window (formerly Cursor) | Planned | Not measured |
 
-Other versions and systems are not measured. [Details](./docs/limits.md#agents)
+**In a folder that you have not trusted, Codex, Copilot CLI and Grok Build do not run the hook, and dangerous operations run too; `velar doctor` shows whether it is in effect.**
+
+"Supported": what Velar stops did not run, five times each, on the usual screen and without a person, and ordinary work went through. For Codex, Copilot CLI and Grok Build, other versions and systems are not measured. [What was measured](./docs/measured.md#with-the-real-agents), [limits](./docs/limits.md#agents)
+
+`npx @usevelar/cli init` finds the ones you have and sets them all up (0.7.0). **Codex, Copilot CLI and Grok Build then need one step from you:** start each of them in the project and say that you trust the folder. Until then they run everything unchecked. This shows for each whether it is in effect:
 
 ```bash
-npx @usevelar/cli codex-init              # Codex CLI
-npx @usevelar/cli init --target copilot   # Copilot CLI, if you do not use Claude Code
-npx @usevelar/cli init --target grok      # Grok Build, if you do not use Claude Code
+npx @usevelar/cli doctor
 ```
-
-Copilot CLI and Grok Build also read the hook that `init` puts into Claude Code's settings.
 
 ## What it does not do
 

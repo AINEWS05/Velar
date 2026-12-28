@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { RiskLevel } from '@usevelar/shared'
+import { isSelfTestCall } from './self-test-call'
 import { callKey, type LogAgent } from './session-log'
 
 /**
@@ -67,7 +68,7 @@ function removeOld(dir: string, now: number): void {
 /** Notes that a hook has read a call; the function it returns notes the verdict. `payload`: what the agent gave the hook. */
 export function startJudging(agent: LogAgent, payload: Record<string, unknown>, dir: string = judgedFolder()): (verdict: RiskLevel) => void {
   // `velar init` / `doctor` / `test` / `verify` run the hook with calls of their own.
-  if (process.env.VELAR_HOOK_SELF_TEST === '1') return () => {}
+  if (isSelfTestCall(payload)) return () => {}
   const line = { a: agent, s: idOf(payload.session_id), i: idOf(payload.tool_use_id) }
   const at = Date.now()
   append(dir, at, { t: at, ...line, v: 'start' })

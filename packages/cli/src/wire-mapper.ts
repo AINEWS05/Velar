@@ -5,7 +5,8 @@ import { createRequire } from 'node:module'
 import { computeActor } from './actor-key'
 import { keyedDigest } from './param-digest'
 import { RULES } from '@usevelar/rules'
-import { WIRE_SCHEMA_VERSION, ACTION_ENVELOPE_VERSION } from '@usevelar/shared'
+// Not from the package as a whole: see log.ts.
+import { WIRE_SCHEMA_VERSION, ACTION_ENVELOPE_VERSION } from '@usevelar/shared/dist/versions'
 import type {
   ApprovalMethod,
   Decision,
@@ -195,7 +196,7 @@ export interface BuildActionEnvelopeParams {
   approvalMethod: ApprovalMethod
   approverId?: string | null
   requestedAt: number
-  /** Approval timeout deadline, ms since epoch — only when a Slack approval is/was in flight. */
+  /** Deadline of a Slack approval, ms since epoch. Only 0.4.x and earlier set it: nobody is asked any more. */
   expiryMs?: number | null
   durationMs: number
   resultStatus: ActionEnvelope['resultStatus']

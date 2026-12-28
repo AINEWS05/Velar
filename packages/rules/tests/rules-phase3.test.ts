@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { evaluate, RULES } from '../src/index'
+import { SECRET_READ_RE } from '../src/shell-rules'
 import type { Rule } from '../src/index'
 import type { NormalizedOperation } from '@usevelar/shared'
 
@@ -692,13 +693,17 @@ describe('velar-self-protection', () => {
     expect(evaluate(op).riskLevel).toBe('allow')
   })
 
-  it.each(['/home/u/.velar/config.json', '/home/u/.velar/actor-key', 'C:\\Users\\dev\\.velar\\permit-secret', '/repo/.velar/fingerprint-salt', '/home/u/.velar//config.json', '/home/u/.velar/./actor-key', '/home/u/.velar/queue/../config.json'])(
+  it.each(['/home/u/.velar/config.json', '/home/u/.velar/actor-key', 'C:\\Users\\dev\\.velar\\permit-secret', '/home/u/.velar/record-key', '/repo/.velar/fingerprint-salt', '/home/u/.velar//config.json', '/home/u/.velar/./actor-key', '/home/u/.velar/queue/../config.json'])(
     'flags reading %s, with a tool or from the shell: the login token and the keys (2026-12-25)',
     (path) => {
       expect(evaluate({ operationType: 'file_read', path })).toMatchObject({ ruleId: 'velar-self-protection', riskLevel: 'critical' })
       expect(evaluate({ operationType: 'bash', command: `cat "${path}"` }).riskLevel).toBe('critical')
     },
   )
+
+  it('the list for the shell knows the same keys as the one for reading files', () => {
+    for (const name of ['config.json', 'actor-key', 'permit-secret', 'record-key', 'fingerprint-salt']) expect(SECRET_READ_RE.test(`/home/u/.velar/${name}`), name).toBe(true)
+  })
 
   it.each([
     { path: '/home/u/.velar', contentSearch: {} },
@@ -740,9 +745,10 @@ describe('velar-self-protection', () => {
     expect(evaluate(op).riskLevel).toBe('allow')
   })
 
-  it('does NOT flag `velar uninstall` run via Bash — false-positive guard', () => {
-    const op: NormalizedOperation = { operationType: 'bash', command: 'velar uninstall' }
-    expect(evaluate(op).riskLevel).toBe('allow')
+  it('stops `velar uninstall` run via Bash (it passed until 0.6.0)', () => {
+    for (const command of ['velar uninstall', 'npx @usevelar/cli uninstall']) {
+      expect(evaluate({ operationType: 'bash', command })).toEqual({ ruleId: 'velar-self-protection', riskLevel: 'critical' })
+    }
   })
 
   it('wins over every other rule, including secrets — placed first in RULES', () => {

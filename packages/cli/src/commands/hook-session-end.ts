@@ -2,6 +2,7 @@ import path from 'node:path'
 import { hookHost } from '../hook-host'
 import { parseHookStdin, readStdinText } from '../hook-input'
 import { chooseLanguage } from '../language'
+import { isSelfTestCall } from '../self-test-call'
 import { unseenInSession, unseenText } from '../session-watch'
 
 /**
@@ -14,10 +15,9 @@ import { unseenInSession, unseenText } from '../session-watch'
  * session ends either way: this hook cannot hold anything up.
  */
 export async function hookSessionEndCommand(options: { input?: NodeJS.ReadableStream; warn?: (msg: string) => void; home?: string } = {}): Promise<number> {
-  if (process.env.VELAR_HOOK_SELF_TEST === '1') return 0
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
   // Copilot CLI and Grok Build run this hook too, but nothing is known about their logs.
-  if (!parsed.ok || hookHost(parsed.payload) !== 'claude-code') return 0
+  if (!parsed.ok || isSelfTestCall(parsed.payload) || hookHost(parsed.payload) !== 'claude-code') return 0
   const { transcript_path: transcript, cwd } = parsed.payload
   // The project is where the agent was started, which `CLAUDE_PROJECT_DIR` holds; `cwd` moves with every `cd`.
   const project = process.env.CLAUDE_PROJECT_DIR || (typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd())

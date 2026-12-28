@@ -1,4 +1,7 @@
+import fs from 'node:fs'
 import path from 'node:path'
+import { findClaudeHookFile } from '../agent-hooks'
+import { otherAgentTests } from '../agent-selftest'
 import { runVelarTest } from '../velar-test'
 import { loadConfig, resolveApiBaseUrl } from '../config'
 import { recordLifecycleMilestone } from '../lifecycle'
@@ -16,7 +19,10 @@ export interface TestCommandOptions {
 }
 
 export async function testCommand(cwd: string = process.cwd(), options: TestCommandOptions = {}): Promise<number> {
-  const result = runVelarTest(cwd)
+  const others = otherAgentTests(cwd)
+  // A project with only other agents: that Claude Code has no hook here is not a fault.
+  const withoutClaude = others.length > 0 && findClaudeHookFile(cwd) === null && !fs.existsSync(path.join(cwd, '.velar', 'install-receipt.json'))
+  const result = withoutClaude ? { ok: true, checks: [] } : runVelarTest(cwd)
 
   for (const check of result.checks) {
     console.log(`${ICON[check.level]} ${check.message}`)
@@ -33,7 +39,7 @@ export async function testCommand(cwd: string = process.cwd(), options: TestComm
   const protectionPassed = protectionChecks.filter((c) => c.level === 'pass').length
   const total = result.checks.length
   const passed = result.checks.filter((c) => c.level === 'pass').length
-  console.log(
+  if (!withoutClaude) console.log(
     result.ok
       ? `✔ velar test: ${protectionPassed}/${protectionChecks.length} protection checks passed ` +
         `(1 benign operation correctly allowed, 6 dangerous operations — one per rule category — correctly blocked), ` +
@@ -42,7 +48,16 @@ export async function testCommand(cwd: string = process.cwd(), options: TestComm
         `${passed}/${total} overall) — Velar is not reliably protecting this project. See above.`,
   )
 
-  if (result.ok) {
+  // The same calls through the hooks of the other agents, one line for each.
+  const failedOthers = others.filter((o) => o.checks.some((c) => c.level === 'fail'))
+  for (const { label, checks } of others) {
+    const bad = checks.filter((c) => c.level === 'fail')
+    console.log(`${bad.length === 0 ? '✔' : '✖'} ${label}: ${checks.length - bad.length}/${checks.length} checks passed, through its own hook.`)
+    for (const c of bad) console.log(`  ✖ ${c.message}`)
+  }
+  const ok = result.ok && failedOthers.length === 0
+
+  if (ok) {
     const config = loadConfig(options.configDir)
     // Deliberately distinct from first_real_critical_block — this is a
     // synthetic self-test the user (or CI) ran on purpose, not a real
@@ -57,5 +72,5 @@ export async function testCommand(cwd: string = process.cwd(), options: TestComm
     )
   }
 
-  return result.ok ? 0 : 1
+  return ok ? 0 : 1
 }

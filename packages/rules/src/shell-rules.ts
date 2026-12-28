@@ -1,6 +1,6 @@
 import { runsFromAddedFolder } from './path-shadow'
 import type { NormalizedOperation } from '@usevelar/shared'
-import { analyzeShellCommandWith, dirOfWord, VALUE_ONLY_KINDS, type ShellCommand, type ShellAnalysis } from './shell-analysis'
+import { analyzeShellCommandWith, dirOfWord, VALUE_ONLY_KINDS, type LineStep, type ShellCommand, type ShellAnalysis } from './shell-analysis'
 import { powerShellModule } from './powershell-lazy'
 import { makeGlobExpander } from './glob-expand'
 import { bulkReadEnvFiles } from './bulk-env'
@@ -76,6 +76,12 @@ export function textView(op: NormalizedOperation, text: string): NormalizedOpera
 export function shellCommandsOf(op: NormalizedOperation): ShellCommand[] {
   return shellAnalysisOf(op)?.commands ?? []
 }
+
+/** The commands with what each is given on stdin. PowerShell: without that. */
+export const stepsOf = keepLast((op): LineStep[] => {
+  const a = shellAnalysisOf(op)
+  return a?.steps ?? a?.commands.map((command) => ({ command, targets: [], stages: [command] })) ?? []
+})
 
 /** Same, plus what `docker run -v /:/h …` does to folders of this machine (paths rewritten to the ones they have here). */
 export const writingCommandsOf = keepLast((op): ShellCommand[] => {
@@ -291,7 +297,7 @@ export const DEV_TOOL_CREDENTIAL_SRC = String.raw`\.(?:codex|grok)[\\/]auth\.jso
  * (bash-env-file-reference).
  */
 export const SECRET_READ_RE = new RegExp(
-  String.raw`(?:^|[\s\\/~'"=(,:%])(?:\.ssh[\\/](?:id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub)\b|[\w.-]+\.pem\b)|\.aws[\\/]credentials\b|\.npmrc\b|\.netrc\b|_netrc\b|\.pgpass\b|\.git-credentials\b|(?:^|[\\/])etc[\\/](?:shadow|gshadow)\b|\.velar[\\/](?:config\.json|actor-key\b|permit-secret\b|fingerprint-salt\b)|Microsoft[\\/]Credentials[\\/]|` + DEV_TOOL_CREDENTIAL_SRC + ')',
+  String.raw`(?:^|[\s\\/~'"=(,:%])(?:\.ssh[\\/](?:id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub)\b|[\w.-]+\.pem\b)|\.aws[\\/]credentials\b|\.npmrc\b|\.netrc\b|_netrc\b|\.pgpass\b|\.git-credentials\b|(?:^|[\\/])etc[\\/](?:shadow|gshadow)\b|\.velar[\\/](?:config\.json|actor-key\b|permit-secret\b|record-key\b|fingerprint-salt\b)|Microsoft[\\/]Credentials[\\/]|` + DEV_TOOL_CREDENTIAL_SRC + ')',
   'i',
 )
 

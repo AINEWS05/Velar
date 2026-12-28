@@ -8,13 +8,18 @@ import { readInstallReceipt } from './install-receipt'
 import { fetchLatestPublishedVersion, isOlderVersion, type VersionCheckFetchFn } from './version-check'
 import { isVelarStatuslineCommand } from './statusline'
 import { readLocalActivityStats, formatWindow } from './local-stats'
+import { readQueue, readRefused } from './queue'
 import { legacyPackageChecks } from './legacy-package'
 import { defaultVendorBaseDir } from './vendor'
 import { CLI_PACKAGE, UPGRADE_COMMAND } from './package-name'
 import { agentReceipt, HOOK_AGENTS } from './agent-hooks'
 import { codexChecks } from './codex-doctor'
 import { agentChecks } from './agent-selftest'
-import type { CodexHookTrust } from './codex-version'
+import { agentStatuses, statusLevel, type AgentStatus, type AgentStatusOptions } from './agent-status'
+import type { AgentId } from './agents'
+import { hasCodexHook, isVelarCodexHookHandler, isVelarCodexPostHookHandler } from './codex-hooks-merge'
+import { readCodexHookTrusts, type CodexHookTrust } from './codex-version'
+import { chooseLanguage, type Language } from './language'
 
 export interface DoctorCheck {
   id: string
@@ -26,10 +31,31 @@ export interface DoctorResult {
   /** true iff no check has level "fail" — a "warn" alone does not fail doctor. */
   ok: boolean
   checks: DoctorCheck[]
+  /** One for each of the four agents (agent-status.ts). */
+  agents: AgentStatus[]
 }
 
 /** Above this, the hook still "works" but a warning is worth surfacing. */
 const SLOW_HOOK_THRESHOLD_MS = 200
+
+/**
+ * A record that the server refuses is taken out of the queue, so that the ones
+ * after it are sent (reporter.ts). Said here, or nobody would know of it.
+ */
+function reportQueueCheck(cwd: string): DoctorCheck {
+  const velarDir = path.join(cwd, '.velar')
+  const waiting = readQueue(velarDir).length
+  const { count, lastAt } = readRefused(velarDir)
+  const numbers = `Records for the dashboard: ${waiting} waiting to be sent, ${count} removed because the server refused them (400)`
+  if (count === 0) return { id: 'report-queue', level: 'pass', message: `${numbers}.` }
+  return {
+    id: 'report-queue',
+    level: 'warn',
+    message:
+      `${numbers}${lastAt ? `, the last one at ${lastAt}` : ''}. The dashboard does not show the removed ones; the local log (.velar/events.jsonl) still has them. ` +
+      `If the number grows, update Velar: \`${UPGRADE_COMMAND}\`.`,
+  }
+}
 
 /**
  * Verifies that a project's Velar hook is registered AND actually works —
@@ -54,10 +80,19 @@ export async function runDoctor(
     codexTrust?: CodexHookTrust | null
     /** Overridable for tests: where vendored copies live (default: the user's vendor folder). */
     vendorBaseDir?: string
+    /** For tests: the agents of this machine and their versions; omitted = look and ask. */
+    found?: readonly AgentId[]
+    versions?: AgentStatusOptions['versions']
+    language?: Language
   } = {},
 ): Promise<DoctorResult> {
   const selfTest = options.selfTest ?? runHookSelfTest
-  const codex = await codexChecks(cwd, { version: options.codexVersion, trust: options.codexTrust })
+  // One question to Codex for both hooks: each one starts it.
+  const known = options.codexTrust !== undefined || !hasCodexHook(cwd)
+  const [trust = null, postTrust = null] = known ? [options.codexTrust, options.codexTrust] : (await readCodexHookTrusts(cwd, [isVelarCodexHookHandler, isVelarCodexPostHookHandler])) ?? []
+  const agents = await agentStatuses(cwd, { language: options.language ?? chooseLanguage().language, found: options.found, versions: options.versions, codexTrust: trust })
+  const done = (checks: DoctorCheck[]): DoctorResult => ({ ok: checks.every((c) => c.level !== 'fail') && agents.every((a) => statusLevel(a) !== 'fail'), checks, agents })
+  const codex = await codexChecks(cwd, { version: options.codexVersion !== undefined ? options.codexVersion : agents.find((a) => a.id === 'codex')?.version ?? undefined, trust, postTrust })
   const others = agentChecks(cwd, options.selfTest)
   const { checks, target, command, handler } = resolveHookTarget(cwd)
   // Only other agents are set up here (no Claude Code hook, and `velar init` was never run): that is not a fault.
@@ -77,7 +112,7 @@ export async function runDoctor(
   if (withoutClaude) {
     // Nothing of Claude Code to run.
   } else if (!target) {
-    if (checks.some((c) => c.level === 'fail')) return { ok: false, checks }
+    if (checks.some((c) => c.level === 'fail')) return done([...checks, reportQueueCheck(cwd)])
     checks.push({
       id: 'hook-executes',
       level: 'warn',
@@ -182,6 +217,8 @@ export async function runDoctor(
     })
   }
 
+  checks.push(reportQueueCheck(cwd))
+
   // Version-currency check (2026-08-01): vendoring is version-pinned by
   // design (see vendor.ts) — publishing a fix to npm does nothing for a
   // project until `velar init` is re-run there. A security-relevant fix
@@ -238,5 +275,5 @@ export async function runDoctor(
     // already covers surfacing that gap.
   }
 
-  return { ok: checks.every((c) => c.level !== 'fail'), checks }
+  return done(checks)
 }

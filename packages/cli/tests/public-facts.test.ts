@@ -32,6 +32,7 @@ const TEXTS = [...PACKAGES.flatMap((p) => [`packages/${p}/README.md`, `packages/
 
 type Texts = Record<string, string>
 const texts: Texts = Object.fromEntries(TEXTS.map((f) => [f, f.endsWith('package.json') ? json(f).description : read(f)]))
+const pick = (fromSite: boolean): Texts => Object.fromEntries(Object.entries(texts).filter(([f]) => SITE.includes(f) === fromSite))
 
 // ── support ─────────────────────────────────────────────────────────────────
 
@@ -70,16 +71,22 @@ function wrongSupport(all: Texts, manifest: readonly AdapterCapability[]): strin
 const understood = (text: string, a: AdapterCapability) => statements(text).filter((s) => NAMES[a.id].test(s) && STATED.some(([status, re]) => status === a.status && re.test(s))).length
 
 /**
- * What the site says otherwise. 0.6.0 was made while the site was being changed
- * on another branch, so its copy of the manifest was left alone
- * (docs/plan/0.6.0-progress.md). When the site has the new manifest, the test
- * below fails until this list is empty.
+ * What the site says otherwise. The site belongs to another branch while 0.7.0
+ * is made, and shows what is published, so its copy of the manifest was left
+ * alone (docs/plan/vendors-progress.md). When the site has the new manifest,
+ * the test below fails until this list is empty. Until then the pages of the
+ * site are held against the copy of the site.
  */
-const SITE_BEHIND: string[] = ['codex', 'copilot', 'cursor', 'grok-build']
+const SITE_BEHIND: string[] = ['codex', 'copilot', 'grok-build']
+const siteManifest = async () => ((await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'apps/web/lib/velar-api/capability-manifest.ts')).href)) as { CAPABILITY_MANIFEST: readonly AdapterCapability[] }).CAPABILITY_MANIFEST
 
 describe('support', () => {
   it('is stated as in the capability manifest', () => {
-    expect(wrongSupport(texts, CAPABILITY_MANIFEST)).toEqual([])
+    expect(wrongSupport(pick(false), CAPABILITY_MANIFEST)).toEqual([])
+  })
+
+  it.skipIf(!isMonorepo)('is stated on the pages of the site as in its copy of the manifest', async () => {
+    expect(wrongSupport(pick(true), await siteManifest())).toEqual([])
   })
 
   it('is stated for every agent in the public README, the list of limits and the npm description', () => {
@@ -98,10 +105,10 @@ describe('support', () => {
   })
 
   it.skipIf(!isMonorepo)('is the same on the site, but for what is known to be behind', async () => {
-    const site = (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'apps/web/lib/velar-api/capability-manifest.ts')).href)) as { CAPABILITY_MANIFEST: readonly AdapterCapability[] }
+    const site = await siteManifest()
     const entry = (all: readonly AdapterCapability[], id: string) => JSON.stringify(all.find((a) => a.id === id))
-    const ids = new Set([...CAPABILITY_MANIFEST, ...site.CAPABILITY_MANIFEST].map((a) => a.id))
-    expect([...ids].filter((id) => entry(site.CAPABILITY_MANIFEST, id) !== entry(CAPABILITY_MANIFEST, id)).sort()).toEqual(SITE_BEHIND)
+    const ids = new Set([...CAPABILITY_MANIFEST, ...site].map((a) => a.id))
+    expect([...ids].filter((id) => entry(site, id) !== entry(CAPABILITY_MANIFEST, id)).sort()).toEqual(SITE_BEHIND)
   })
 })
 

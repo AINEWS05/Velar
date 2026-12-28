@@ -3,6 +3,9 @@ import { RULES, type Rule, type RuleCategory } from './rules'
 import { FULL_TEXT, NORMALIZED_VIEWS, VIEW_OF, PS_TOLERANT_VIEWS, shellAnalysisOf, textView } from './shell-rules'
 import { commandWithoutData } from './data-text'
 import { withoutCarriedText } from './carried-text'
+import { builtCommands, COUNTS_FOR_BUILT } from './built-command'
+import { readsEnvByWildcard, switchesOff } from './on-demand'
+import { WRITTEN_AS } from './push-line'
 import type { PowerShellAnalysis } from './powershell-analysis'
 
 export type { Rule, RuleCategory } from './rules'
@@ -11,6 +14,8 @@ export { analyzeShellCommand, analyzeShellCommandWith } from './shell-analysis'
 import { powerShellModule } from './powershell-lazy'
 /** @internal Tests that run these sources (not dist) through vitest hand over the analyzer with this — see powershell-lazy.ts. */
 export { providePowerShellModule } from './powershell-lazy'
+/** @internal The same for the parts in on-demand.ts. */
+export { provideOnDemandModules } from './on-demand'
 /** PowerShell analysis (loaded on first call — see powershell-lazy.ts). */
 export function analyzePowerShellCommand(...args: Parameters<typeof import('./powershell-analysis').analyzePowerShellCommand>): PowerShellAnalysis {
   return powerShellModule().analyzePowerShellCommand(...args)
@@ -62,7 +67,9 @@ function firstMatch(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
  * In both, the texts that are only data are left out (2026-12-25): a search
  * term, a commit message, a heredoc that only goes into a file. See
  * data-text.ts. A line that is stopped is judged once more without the texts
- * it only prints, compares or leaves out: see carried-text.ts.
+ * it only prints, compares or leaves out: see carried-text.ts. A line that is
+ * not stopped, and writes and runs a script, is judged once more for the
+ * commands which that script puts together: see built-command.ts.
  */
 export function evaluate(operation: NormalizedOperation, rules: Rule[] = RULES): RuleMatch {
   const isCommand = (operation.operationType === 'bash' || operation.operationType === 'git' || operation.operationType === 'deploy') && !!operation.command
@@ -73,6 +80,19 @@ export function evaluate(operation: NormalizedOperation, rules: Rule[] = RULES):
 function evaluateOne(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
   const isCommand = (operation.operationType === 'bash' || operation.operationType === 'git' || operation.operationType === 'deploy') && !!operation.command
   if (!isCommand) return firstMatch(operation, rules)
+  const result = evaluateCommand(operation, rules)
+  if (result.riskLevel === 'critical') return result
+  for (const command of builtCommands(operation.command as string, shellAnalysisOf(operation))) {
+    const started: NormalizedOperation = { operationType: 'bash', command, cwd: operation.cwd, shellDialect: 'bash' }
+    const built = evaluateCommand(started, rules)
+    if (built.riskLevel !== 'critical') continue
+    // Of the rules about files, only what the command itself says: a script mostly works in a folder of its own.
+    if (COUNTS_FOR_BUILT.has(built.ruleId) || (built.ruleId === 'velar-self-protection' && switchesOff(started)) || (built.ruleId === 'bash-env-file-reference' && readsEnvByWildcard(started))) return built
+  }
+  return result
+}
+
+function evaluateCommand(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
   const text = commandWithoutData(operation)
   const analysis = shellAnalysisOf(operation)
   const result = evaluateViews(operation, text, analysis?.withoutData ?? analysis?.normalized ?? (operation.command as string), rules)
@@ -84,11 +104,14 @@ function evaluateOne(operation: NormalizedOperation, rules: Rule[]): RuleMatch {
 
 /** The stricter result of the command as written (`text`) and as the shell will see it (`normalized`). */
 function evaluateViews(operation: NormalizedOperation, text: string, normalized: string, rules: Rule[]): RuleMatch {
-  const primary = firstMatch(text === operation.command ? operation : textView(operation, text), rules)
+  const asWritten = text === operation.command ? operation : textView(operation, text)
+  WRITTEN_AS.set(asWritten, { text, normalized })
+  const primary = firstMatch(asWritten, rules)
   if (primary.riskLevel === 'critical' || normalized === text) return primary
   const view: NormalizedOperation = { ...operation, command: normalized }
   NORMALIZED_VIEWS.add(view)
   VIEW_OF.set(view, operation)
+  WRITTEN_AS.set(view, { text, normalized })
   FULL_TEXT.set(view, shellAnalysisOf(operation)?.normalized ?? normalized)
   const alt = firstMatch(view, rules)
   return RANK[alt.riskLevel] > RANK[primary.riskLevel] ? alt : primary

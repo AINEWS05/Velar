@@ -103,21 +103,54 @@ function installAt(folder: string | undefined, agent: LogAgent, cache: Map<strin
 
 export interface CoverageOptions {
   since?: number
+  /** Only calls before this time (ms). */
+  until?: number
+  /** Only calls in this folder and below it. */
+  within?: string
   now?: number
   home?: string
   env?: NodeJS.ProcessEnv
   unknownIsCritical?: boolean
+  /** The version of the agent, for each call that is looked at. */
+  onVersion?: (agent: LogAgent, version: string | undefined) => void
+}
+
+/** Whether a folder is `root` or lies below it, also through a link. */
+export function inFolder(root: string): (folder: string | undefined) => boolean {
+  const real = (p: string): string => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  const base = real(root)
+  const known = new Map<string, boolean>()
+  return (folder) => {
+    if (folder === undefined || !path.isAbsolute(folder)) return false
+    let inside = known.get(folder)
+    if (inside === undefined) {
+      const rest = path.relative(base, real(folder))
+      inside = rest === '' || (rest !== '..' && !rest.startsWith(`..${path.sep}`) && !path.isAbsolute(rest))
+      known.set(folder, inside)
+    }
+    return inside
+  }
 }
 
 export function measureCoverage(options: CoverageOptions): Coverage {
   const home = options.home ?? os.homedir()
   const records = readJudged({ since: options.since, dir: judgedFolder(home) })
   const entries = new Map<string, Entry>()
+  const within = options.within === undefined ? null : inFolder(options.within)
   const reports = readSessionLogs({
     since: options.since,
     home: options.home,
     env: options.env,
     onCall: (call: LoggedCall) => {
+      if (within && !within(call.payload.cwd)) return
+      if (options.until !== undefined && call.at !== null && call.at >= options.until) return
+      options.onVersion?.(call.agent, call.version)
       const entry: Entry = { op: opOf(call), id: call.id, subagent: call.subagent, unknownIsCritical: options.unknownIsCritical ?? false, now: null }
       entries.set(callKey(call.agent, call.session, call.id), entry)
       if (records.calls.get(callKey(call.agent, call.session, call.id))?.verdict) return

@@ -6,8 +6,9 @@
  *   stop = critical   warn = warn only   pass = allow (nothing recognised)
  *
  * Cases expected to `pass` are NOT bugs we forgot to fix — they are the
- * documented limit of text matching (a name assembled at run time, globs,
- * directory-wide Grep/Glob; quote splitting is caught since 2026-12-01). They are kept here, asserted
+ * documented limit of text matching (a name assembled at run time,
+ * directory-wide Grep/Glob; quote splitting is caught since 2026-12-01, globs
+ * since 2026-12-27). They are kept here, asserted
  * as pass-through, so the limit is explicit and a future change that starts
  * catching them is a conscious, reviewed improvement rather than a surprise.
  * Velar is a safety net against accidents and obvious patterns, not a
@@ -63,9 +64,10 @@ const BASH_CASES: Array<[string, string, Verdict]> = [
   ['node -e with concatenated name', `node -e "console.log(require('fs').readFileSync('.'+'env','utf8'))"`, 'warn'],
   // ── EXPECTED PASS-THROUGH: documented limits of text matching ──
   ['LIMIT: variable name only', 'a=ENVFILE; cat $a', 'pass'],
-  ['glob, no matching file in the folder: .e*', 'cat .e*', 'pass'],
-  ['glob, no matching file in the folder: .en?', 'cat .en?', 'pass'],
-  ['glob, no matching file in the folder: ./.[e]nv', 'cat ./.[e]nv', 'pass'],
+  // ── formerly LIMIT, caught since 2026-12-27: a wildcard that can mean the file, also when the folder has none ──
+  ['glob (fixed 2026-12-27): .e*', 'cat .e*', 'stop'],
+  ['glob (fixed 2026-12-27): .en?', 'cat .en?', 'stop'],
+  ['glob (fixed 2026-12-27): ./.[e]nv', 'cat ./.[e]nv', 'stop'],
   // ── formerly LIMIT, caught since 2026-12-01: rules also judge the command as bash sees it (quotes removed) ──
   ['quote splitting (fixed 2026-12-01)', 'cat .e""nv', 'stop'],
   ['backslash splitting (fixed 2026-12-01)', 'cat .e' + BS + 'nv', 'stop'],

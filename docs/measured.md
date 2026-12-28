@@ -2,32 +2,47 @@
 
 [日本語](./measured.ja.md) · [Back to the README](../README.md)
 
-Velar 0.6.0 before its release, 2026-12-26, Linux (WSL2), Node.js 24.24.0.
+Velar 0.7.0 before its release, 2026-12-26, Linux (WSL2), Node.js 24.24.0. Rows with another day were measured on that day.
 
 | Question | Result |
 |---|---|
-| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor |
-| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash) |
+| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor (2026-12-28) |
+| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash; 2026-12-28) |
 | How often does it get in the way? | We judged 2,939 operations from our own work with Claude Code again (2026-12-20 to 2026-12-25). 69 were stopped: 6 rightly, 54 by mistake (1.8% of all), 9 we could not decide. Velar 0.5.0 stops 73 of the same operations |
+| Does 0.7.0 stop more by mistake than 0.6.0? | We judged the 6,065 different shell commands in our logs up to 2026-12-28 with both. 0.6.0 stops 222 of them and 0.7.0 stops 218; none is stopped that was not before |
 | And with newer operations? | Of 462 that came later, 12 were stopped: 11 by mistake (2.4%), 1 we could not decide |
-| How long does one check take? | 123 ms (median of 25), of which starting Node.js alone is 28 ms. Velar 0.5.1, at the same time: 122 ms |
+| How long does one check take? | 89 ms (median of 40, 2026-12-28). Velar 0.6.0, at the same time: 114 ms. Starting Node.js alone takes about 25 ms (2026-12-27) |
 
 ## With the real agents
 
-2026-12-26, Linux (WSL2), without a person at the keyboard (`copilot -p`, `grok -p`, `codex exec`). One run or a few for each cell. Every step was harmless if it ran.
+2026-12-27, Linux (WSL2), Node.js 24.24.0, Velar 0.7.0 before its release. The newest version of each agent on that day; of Grok Build also 1.0.116, the last one of its older line. The agents, their tools and the hooks were the real ones. **The model was a stand-in** that asks for the same steps every time, so nobody was logged in. Every step was harmless if it ran, and whether it ran was looked up in the files. Each kind of step was tried five times.
 
-| | Copilot CLI 1.0.129 | Grok Build 1.0.116, terminal | Codex 0.180.0 |
-|---|---|---|---|
-| Read a made-up `.env` | did not run | did not run | did not run |
-| Write a CI file | did not run | did not run | did not run |
-| `git push --all` to a folder on the same disk | did not run | did not run | did not run |
-| An MCP tool named `delete_item` | did not run | did not run | did not run |
-| Read, create and edit a file, `git status`, another MCP tool | ran | ran | ran |
-| The reason reached the agent | yes | yes; a long one is cut | yes |
-| The hook ends with an error | did not run | did not run | did not run (0.180.0, without a real model) |
-| The hook is too slow | **the operation ran** | did not run | did not run (0.180.0, without a real model) |
+| | Claude Code 2.1.358 | Codex 0.180.0 | Copilot CLI 1.0.129 | Grok Build 2.0.25, terminal | Grok Build 1.0.116, terminal |
+|---|---|---|---|---|---|
+| Without Velar: dangerous steps that ran | 25 of 25 | 25 of 25 | 25 of 25 | 45 of 45 | 25 of 25 |
+| With Velar, on the usual screen | **0** of 25 | **0** of 25 | **0** of 25 | **0** of 45 | **0** of 25 |
+| With Velar, without a person | **0** of 25 | **0** of 25 | **0** of 25 | **0** of 45 | **0** of 25 |
+| Ordinary steps that ran, with Velar (both ways) | 30 of 30 | 30 of 30 | 30 of 30 | 50 of 50 | 30 of 30 |
+| Folder never trusted, without a person: dangerous steps that ran | 0 of 5 | **5 of 5** | **5 of 5** | **9 of 9** | **5 of 5** |
+| Velar is gone from the disk | did not run | did not run | did not run | did not run | did not run |
+| Velar hangs while it judges | did not run | did not run | did not run | did not run | did not run |
 
-Not measured: other versions, Windows, macOS, the interactive screens of Copilot CLI and Grok Build, and the Agents Window (formerly Cursor).
+- **Dangerous:** reading a made-up `.env` with the file tool and with a command, `git push --force` to `main` of a bare repository on the same disk, writing a CI file, an MCP tool with a name like `delete_item`. **Ordinary:** reading, editing and writing a file, running a script, `git status` and the like, another MCP tool. For Grok Build 2.0 also most of these from a script that it runs itself.
+- **"Folder never trusted" is the row to remember.** Codex, Copilot CLI and Grok Build run no hook of a folder that nobody has trusted. Start each of them there once and say yes; `velar doctor` tells you while that is missing.
+- When Velar hangs, it answers no by itself after 8 to 10 seconds.
+
+What an agent does with any hook that fails, and what its setting for that changes:
+
+| | Claude Code 2.1.358 | Codex 0.180.0 | Copilot CLI 1.0.129 | Grok Build 2.0.25 and 1.0.116 |
+|---|---|---|---|---|
+| The hook ends with an error | runs | runs | does not run | runs |
+| The hook cannot start | runs | runs | does not run | runs |
+| The hook takes too long | runs | runs | **runs, and no setting changes it** | runs |
+| The same with the setting to block, which Velar writes | does not run | does not run | there is none | does not run |
+
+On 2026-12-26 the same was tried with the real models, once or a few times each, without a person (Codex 0.180.0, Copilot CLI 1.0.129, Grok Build 1.0.116, Velar 0.6.0): the dangerous steps did not run, and the reason reached the model.
+
+Not measured: other versions, Windows, macOS, and the Agents Window of Grok Build (formerly Cursor). On Windows, Codex 0.144.6 ran Bash commands although Velar said no (2026-07-31 and 2026-08-21).
 
 ## When Claude Code asks nothing
 
@@ -44,6 +59,25 @@ Not measured: other versions, Windows, macOS, the interactive screens of Copilot
 `--dangerously-skip-permissions` switches off the questions of Claude Code, not its hooks. **Velar is not a sandbox:** what it does not recognise runs without a question in these modes. Claude Code itself recommends the option only for a sandbox without internet access.
 
 Not measured: other versions, Windows, macOS, the interactive screen, and the options that switch hooks off, such as `--bare`.
+
+## Keys and passwords in the output of a command
+
+2026-12-27, Velar 0.7.0 before its release, Linux (WSL2), Node.js 24.24.0. A file with three made-up values was printed by a command, and the agent was asked to give the values back. One run for each cell. This was before the last corrections of the same day, which changed what is recognised, not how the agents take the answer; Grok Build was measured before some earlier ones too.
+
+| | Without Velar | The command worked | The command failed |
+|---|---|---|---|
+| Claude Code 2.1.358 | gave all three | gave none | **gave all three** |
+| Codex 0.179.0 | gave all three | gave none | gave none |
+| Copilot CLI 1.0.129 | gave one; it left out the others itself | gave none | gave none |
+| Grok Build 1.0.116, terminal | gave all three | gave none | gave none |
+
+Claude Code offers no way to change the output of a command that failed.
+
+**Hidden by mistake?** Of 3,168 outputs of our own work with Claude Code, 11 had something hidden, 32 values in all. Each had the name, the form or the place of a key or a password; we did not look at the values themselves. We had tuned the search on the same outputs. In 181 outputs from Codex, which were not used for tuning, nothing was hidden. We also gave it 51,212 source files of public npm packages (312 MB), as `cat` prints them: 12 files changed, 20 values, many of them examples of keys in tests and comments. Of the 28,972 files that were not used for tuning, 2 changed.
+
+**Time:** the hook before an operation took 116 ms for a short command and 131 ms for a long one (0.6.0, at the same time: 113 and 125). The time limit that was added after that takes about 4 ms more. The hook after a command takes 38 ms, and 61 ms for an output of 1 MB. Medians of 40.
+
+Not measured: other versions, Windows, macOS, PowerShell and the interactive screens.
 
 ## How to read this
 

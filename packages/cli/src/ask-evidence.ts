@@ -8,6 +8,8 @@ import { keyedDigest } from './param-digest'
 /**
  * Evidence for "Velar asked the human" (Claude Code `permissionDecision:
  * "ask"`) — see packages/shared/src/ask-evidence.ts for the wire contract.
+ * Only asks of versions before 2026-12-25 are left to resolve: the hook no
+ * longer asks.
  *
  * Flow:
  *   PreToolUse (ask)        → recordPendingAsk()  .velar/pending-asks.json

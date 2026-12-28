@@ -1,10 +1,11 @@
 import { z } from 'zod'
 
 /**
- * Ask evidence v1 (2026-12-01).
+ * Ask evidence v1 (2026-12-01). Only for what versions before 2026-12-25
+ * asked: Velar no longer hands a decision to anyone.
  *
- * When Velar hands a decision to the host's own confirm prompt (Claude Code
- * PreToolUse `permissionDecision: "ask"`), the human decides — Velar does
+ * When such a version handed a decision to the host's own confirm prompt (Claude Code
+ * PreToolUse `permissionDecision: "ask"`), the human decided — Velar does
  * not see the answer. What it CAN see is whether the tool then ran:
  * Claude Code fires PostToolUse "immediately after a tool completes
  * successfully" and PostToolUseFailure when it fails

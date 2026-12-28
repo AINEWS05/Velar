@@ -1,5 +1,5 @@
 import type { FileWrite, ShellAnalysis, ShellCommand, DynamicFinding, InlineCode, AnalyzeOptions, NameCondition, WordOrigin } from './shell-analysis'
-import { analyzeShellCommandWith, commandBasename, inlinePrograms, insideProject, joinDir, outputOriginOf, readsProgram, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR, WHOLE_WORD_ORIGINS } from './shell-analysis'
+import { AGENT_VARIABLE_RE, analyzeShellCommandWith, commandBasename, inlinePrograms, insideProject, joinDir, outputOriginOf, readsProgram, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR, WHOLE_WORD_ORIGINS } from './shell-analysis'
 import { dataWords, listingOf } from './listing'
 
 /**
@@ -831,13 +831,17 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
     return b.positional.slice(idx, idx + 1)
   }
   const values = (...names: string[]) => names.flatMap((n) => [...get(n), ...pos(n)])
+  /** See ShellCommand.wild. */
+  const wild = new Set<string>()
   const paths = (names: string[], wildcard: boolean) =>
     values(...names)
       .filter((v): v is string => v !== null)
       .flatMap((v) => {
         const n = normalizePsPath(v)
         const ex = wildcard && /[*?[]/.test(v) && opts.expandGlob && !ctx.cwdChanged ? opts.expandGlob(n) : null
-        return ex && ex.length > 0 ? [n, ...ex.filter((x) => x !== n)] : [n]
+        if (ex && ex.length > 0) return [n, ...ex.filter((x) => x !== n)]
+        if (wildcard && /[*?[]/.test(v)) wild.add(n)
+        return [n]
       })
   /** Unknown words that name login files or the contents of the home folder (`Get-Content $(ls -a | grep env)`). */
   const listed = (): WordOrigin[] => unknownArgs(args).filter((o) => o === 'secret-files' || o === 'home-files')
@@ -850,6 +854,13 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
       cmd.feed = listingOf(before)
     }
     if (ctx.dir !== undefined) cmd.dir = ctx.dir
+    const wildAt = cmd.argv.flatMap((w, k) => (k > 0 && wild.has(w) ? [k] : []))
+    if (wildAt.length > 0) cmd.wild = wildAt
+    // `$env:CODEX_HOME = 'C:\x'; codex exec …`. PowerShell does not tell upper case from lower case here.
+    for (const [k, v] of ctx.vars) {
+      const variable = k.startsWith('env:') ? k.slice(4).toUpperCase() : ''
+      if (AGENT_VARIABLE_RE.test(variable)) (cmd.places ??= {})[variable] = v ?? '$' + variable
+    }
     out.commands.push(cmd)
     out.normalized.push([cname, ...argv].join(' '))
   }

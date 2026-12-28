@@ -18,12 +18,13 @@ The hash that stands for you is made with a random key that stays on your machin
 ## Commands that use the network
 
 - **`login`** opens usevelar.com in your browser and asks it whether you have approved the connection. It sends the name of your computer only if you write one yourself, with `--device-name`.
-- **`doctor`** asks the npm registry for the newest version.
+- **`doctor`** asks the npm registry for the newest version. It also says how many records wait to be sent, and how many the server refused.
 - **`npx`** itself downloads the package from npm the first time, and asks before it does.
 
-`init`, `replay`, `demo`, `explain` and `coverage` use no network. To see the records in the Velar dashboard, run `npx @usevelar/cli login`; stopping operations works without it.
+`init`, `replay`, `demo`, `explain`, `coverage` and `report` use no network. To see the records in the Velar dashboard, run `npx @usevelar/cli login`; stopping operations works without it.
 
 ## What is kept on your machine
 
-- `.velar/` in your project and `~/.velar/`: the settings, a log of the decisions, the random keys, and a copy of the CLI that the hook runs.
+- `.velar/` in your project and `~/.velar/`: the settings, a log of the decisions, the records that wait to be sent, the ids of those that the server refused, the random keys, and a copy of the CLI that the hook runs.
 - From 0.5.1, `~/.velar/judged/`: time, agent, ids and verdict of each operation, and nothing of the operation itself. `coverage` needs it. It is deleted after 30 days.
+- From 0.7.0, a note of each key or password that was hidden in the output of a command: time, agent, kind and number, and never the value. It is not sent. The pages that `report` makes are only on your machine too.

@@ -21,9 +21,9 @@ import path from 'node:path'
 export interface WindowCounts {
   /** riskLevel === 'critical': Velar judged the operation should not run unattended. */
   critical: number
-  /** critical, approvalMethod terminal / slack / timeout (not a temp-allow reuse): a person was asked. */
+  /** critical, approvalMethod terminal / slack / timeout (not a temp-allow reuse): a person was asked. Only in logs from before 2026-12-25. */
   askedHuman: number
-  /** critical, decision blocked, approvalMethod none: stopped without asking (no terminal, Codex, Cursor, unreadable input). */
+  /** critical, decision blocked, approvalMethod none: stopped without asking. All that Velar does today. */
   blockedWithoutAsking: number
   /** decision temp_allowed: an earlier Slack approval was reused; nobody was asked this time. */
   tempAllowReused: number
@@ -100,10 +100,11 @@ export function readLocalActivityStats(velarDir: string, now: number = Date.now(
   return stats
 }
 
-/** One window for `velar doctor`: "N judged critical (M asked a person, …)". */
+/** One window for `velar doctor`: "N judged critical (M stopped without asking)". What only older versions did is named when the log has it. */
 export function formatWindow(w: WindowCounts): string {
-  const parts = [`${w.askedHuman} asked a person`, `${w.blockedWithoutAsking} stopped without asking`]
-  if (w.tempAllowReused > 0) parts.push(`${w.tempAllowReused} temp-allow reused`)
-  if (w.hostAsked > 0) parts.push(`${w.hostAsked} sent to the agent's own confirm prompt`)
+  const parts = [`${w.blockedWithoutAsking} stopped without asking`]
+  if (w.askedHuman > 0) parts.push(`${w.askedHuman} asked a person (older versions)`)
+  if (w.tempAllowReused > 0) parts.push(`${w.tempAllowReused} temp-allow reused (older versions)`)
+  if (w.hostAsked > 0) parts.push(`${w.hostAsked} sent to the agent's own confirm prompt (older versions)`)
   return `${w.critical} judged critical (${parts.join(', ')})`
 }

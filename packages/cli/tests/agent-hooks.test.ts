@@ -36,7 +36,10 @@ const write = (agent: HookAgent, value: unknown) => {
   fs.writeFileSync(agentFile(dir, agent), typeof value === 'string' ? value : JSON.stringify(value))
 }
 const claudeInit = () => runInit(dir, { ...options(), claudeCodeVersion: '2.1.358' })
-const claudeCommand = () => (JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.local.json'), 'utf8')) as Json).hooks.PreToolUse[0].hooks[0].command as string
+const claudeHooks = () => (JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.local.json'), 'utf8')) as Json).hooks as Json
+const claudeCommand = () => claudeHooks().PreToolUse[0].hooks[0].command as string
+/** Before an operation, and after a command. */
+const claudeCommands = () => [claudeCommand(), ...['PostToolUse', 'PostToolUseFailure'].map((e) => claudeHooks()[e][0].hooks[0].command as string)]
 /** Handlers of any agent file, flat. */
 const commands = (agent: HookAgent): string[] =>
   Object.values(read(agent).hooks as Json).flat().flatMap((e: Json) => (e.hooks ?? [e]) as Json[]).map((h) => (h.bash ?? h.command) as string)
@@ -83,8 +86,8 @@ describe('installing', () => {
   ] as const)('%s: an older one is replaced, not doubled', (agent, old) => {
     write(agent, old)
     expect(runAgentInit(dir, agent, options()).state).toBe('upgraded')
-    expect(commands(agent)).toHaveLength(1)
-    expect(commands(agent)[0]).not.toContain('0.5.9')
+    expect(commands(agent)).toHaveLength(agent === 'grok' ? 3 : 2)
+    expect(commands(agent).join()).not.toContain('0.5.9')
   })
 
   it.each(['{ not json', '[]', { hooks: [] }, { hooks: { preToolUse: {} } }])('leaves a file alone that it cannot read: %j', (text) => {
@@ -99,7 +102,7 @@ describe('one call for each operation', () => {
   it.skipIf(process.platform === 'win32')('grok: the command is the one in the settings of Claude Code, which Grok Build then runs once', () => {
     claudeInit()
     runAgentInit(dir, 'grok', options())
-    expect(commands('grok')).toEqual([claudeCommand()])
+    expect(commands('grok')).toEqual(claudeCommands())
   })
 
   it('copilot: `velar init` takes its entry out, because Copilot CLI would run both', () => {
@@ -132,7 +135,7 @@ describe('one call for each operation', () => {
     await agentInitCommand(dir, agent, [], { ...options(), configDir: vendorBaseDir })
     expect(claudeCommand()).toContain('0.0.0-test')
     if (agent === 'copilot') expect(findAgentHook(dir, 'copilot')).toBeNull()
-    else if (process.platform !== 'win32') expect(commands('grok')).toEqual([claudeCommand()])
+    else if (process.platform !== 'win32') expect(commands('grok')).toEqual(claudeCommands())
   })
 })
 
@@ -155,10 +158,10 @@ describe('found in the review of 0.6.0', () => {
   })
 
   it('the time limit that is printed is the one of the hook that runs', async () => {
-    expect(await initLines('copilot')).toContain('longer than 60 seconds')
+    expect(await initLines('copilot')).toContain('after 60 seconds')
     claudeInit()
     const beside = await initLines('copilot')
-    expect(beside).toContain('longer than 30 seconds')
+    expect(beside).toContain('after 30 seconds')
     expect(beside).not.toContain('60 seconds')
   })
 

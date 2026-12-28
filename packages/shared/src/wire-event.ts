@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { WIRE_SCHEMA_VERSION } from './versions'
 
 /**
  * Phase 2 — the wire contract between the Velar CLI and apps/api.
@@ -16,7 +17,7 @@ import { z } from 'zod'
  * reporter. This file does not redefine or import that local type.
  */
 
-export const WIRE_SCHEMA_VERSION = 1 as const
+export { WIRE_SCHEMA_VERSION }
 
 export const wireOperationTypeSchema = z.enum(['file_read', 'file_write', 'bash', 'git', 'deploy', 'mcp_tool_call', 'unclassified'])
 export const wireRiskLevelSchema = z.enum(['allow', 'warn', 'critical'])

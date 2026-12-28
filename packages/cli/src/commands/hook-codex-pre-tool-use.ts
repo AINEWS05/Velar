@@ -3,6 +3,7 @@ import { evaluate } from '@usevelar/rules'
 import type { Decision } from '@usevelar/shared'
 import { classifyCodexPayload } from '../adapters/codex-classify'
 import { startJudging } from '../judged-log'
+import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { reportEvent, REPORT_BUDGET_MS, type FetchFn } from '../reporter'
@@ -63,7 +64,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   const projectName = path.basename(projectCwd) || 'unknown-project'
   const agentName = 'codex'
   const velarDir = path.join(projectCwd, '.velar')
-  const isSelfTest = process.env.VELAR_HOOK_SELF_TEST === '1'
+  const isSelfTest = isSelfTestCall(payload)
 
   const config = options.config !== undefined ? options.config : loadConfig()
   const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null

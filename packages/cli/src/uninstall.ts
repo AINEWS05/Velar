@@ -5,6 +5,9 @@ import { removeVelarCodexHooks } from './codex-hooks-merge'
 import { removeVelarStatusLine } from './statusline'
 import { runCursorUninstall, type CursorUninstallResult } from './cursor-hooks-merge'
 import { AGENT_FILES, agentFile, HOOK_AGENTS, runAgentUninstall } from './agent-hooks'
+import { HIDDEN_LOG } from './output-hiding'
+import { forgetRecords } from './record-chain'
+import { restoreOriginal, withoutEmptyHooks, type Clean } from './restore-file'
 
 export interface UninstallResult {
   /** true if there was nothing to remove (idempotent no-op). */
@@ -100,6 +103,18 @@ function stripVelarFromSettingsFile(
   return { removed: true, deletedFile: false }
 }
 
+/** Several removals as one, for restoreOriginal(). */
+function cleanWith(...removals: Clean[]): Clean {
+  return (settings) => {
+    let now = { settings, removed: false }
+    for (const remove of removals) {
+      const next = remove(now.settings)
+      now = { settings: next.settings, removed: now.removed || next.removed }
+    }
+    return { settings: withoutEmptyHooks(now.settings, ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SessionEnd']), removed: now.removed }
+  }
+}
+
 /**
  * Removes everything `velar init` added to a project: the Velar hook entry
  * from .claude/settings.local.json (and, if present, a stale entry left in
@@ -151,8 +166,22 @@ export function runUninstall(cwd: string): UninstallResult {
     return r.removed ? [AGENT_FILES[agent].file] : []
   })
 
+  // Where nothing else has changed since `velar init`, the files get back what they held before, byte for byte.
+  const giveBack = (file: string, removed: boolean, clean: Clean): boolean => {
+    if (!removed) return false
+    const own = backupPaths.filter((b) => b.startsWith(`${file}.velar-`))
+    const { restored, copies } = restoreOriginal(file, clean, own)
+    for (const b of own) if (!copies.includes(b)) backupPaths.splice(backupPaths.indexOf(b), 1)
+    return restored
+  }
+  const localRestored = giveBack(localSettingsPath, local.removed || statusLine.removed, cleanWith(removeVelarHooks, removeVelarStatusLine))
+  giveBack(legacySettingsPath, legacy.removed, cleanWith(removeVelarHooks))
+  giveBack(codexHooksPath, codex.removed, cleanWith(removeVelarCodexHooks))
+
   let removedVelarDir = false
   if (fs.existsSync(velarDir)) {
+    // With the records goes what the home folder knows of their end.
+    for (const name of ['events.jsonl', HIDDEN_LOG]) forgetRecords(path.join(velarDir, name))
     fs.rmSync(velarDir, { recursive: true, force: true })
     removedVelarDir = true
   }
@@ -189,7 +218,7 @@ export function runUninstall(cwd: string): UninstallResult {
     nothingToDo,
     removedFromLocalSettings: local.removed,
     removedFromLegacySettings: legacy.removed,
-    deletedLocalSettingsFile: local.deletedFile || statusLine.deletedFile,
+    deletedLocalSettingsFile: !localRestored && (local.deletedFile || statusLine.deletedFile),
     removedFromCodexHooks: codex.removed,
     removedStatusLine: statusLine.removed,
     removedVelarDir,

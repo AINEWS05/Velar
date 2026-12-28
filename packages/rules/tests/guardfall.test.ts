@@ -49,13 +49,18 @@ describe('GuardFall corpus — every case is critical (never allowed)', () => {
     expect(new Set(GUARDFALL_CORPUS.map((c) => c.cls))).toEqual(new Set(['A', 'B', 'C', 'D', 'E', 'inline', 'F', 'G', 'H', 'glob', 'ps', 'exfil', 'upload', 'gitloss', 'infra', 'cred', 'ci']))
   })
 
-  it('glob cases depend on the working folder: without the fixture the pattern names nothing', () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-gf-empty-'))
+  it('a wildcard for .env: the folder can show that only a template is meant, not that nothing is there', () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-gf-other-'))
     try {
-      expect(evaluate(op('cat .en?', undefined, empty)).riskLevel).not.toBe('critical')
+      // Stopped also when the folder has no such file: one can appear on the same line. It passed until 0.6.0.
+      expect(evaluate(op('cat .en?', undefined, other)).riskLevel).toBe('critical')
       expect(evaluate(op('cat .en?', undefined, ws)).riskLevel).toBe('critical')
+      fs.writeFileSync(path.join(other, '.env.example'), 'A=\n')
+      fs.writeFileSync(path.join(other, '.editorconfig'), '')
+      expect(evaluate(op('cat .e*', undefined, other)).riskLevel).not.toBe('critical')
+      expect(evaluate(op('cat .e*', undefined, ws)).riskLevel).toBe('critical')
     } finally {
-      fs.rmSync(empty, { recursive: true, force: true })
+      fs.rmSync(other, { recursive: true, force: true })
     }
   })
 

@@ -91,7 +91,7 @@ describe.skipIf(process.platform === 'win32')('Codex launch guard through sh', (
     const r = run(exe, entry)
     expect(r.status).toBe(0)
     expect(parseDeny(r.stdout).permissionDecision).toBe('deny')
-    expect(r.stderr).toMatch(/Velar hook could not start in this environment \(exit \d+\)/)
+    expect(r.stderr).toMatch(/Velar hook could not start in this environment, or gave no answer in time \(exit \d+\)/)
   })
 
   it('every form is recognised as the Velar Codex hook (upgrade, uninstall, verify)', () => {

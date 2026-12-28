@@ -137,7 +137,7 @@ describe('the record of judged calls', () => {
   it('Velar testing itself leaves nothing', () => {
     process.env.VELAR_HOOK_SELF_TEST = '1'
     try {
-      startJudging('claude-code', { session_id: 's', tool_use_id: 'i' })('allow')
+      startJudging('claude-code', { session_id: 'velar-self-test', tool_use_id: 'i' })('allow')
     } finally {
       delete process.env.VELAR_HOOK_SELF_TEST
     }

@@ -2,6 +2,43 @@
 
 All notable changes to `@usevelar/rules` (published as `@velar-dev/rules` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.0 (2026-12-28)
+
+Version aligned with `@usevelar/cli` 0.7.0. The rules are the same 71; eight of them see more.
+
+### Now stopped
+
+- **Databases:** `dropdb`, `db.dropDatabase()` given to `mongosh`, `redis-cli FLUSHALL`, `redis-cli FLUSHDB` on another server, `prisma db push --accept-data-loss`, `supabase db reset` with `--linked` or `--remote`, `firebase firestore:delete --all-collections`, `wrangler d1 delete`.
+- **Apps and buckets:** `heroku apps:destroy`, `fly apps destroy`, `gsutil rm -r`, `gsutil rb`.
+- **Shared history and packages:** `git push origin --delete main` (or `:main`), `npm unpublish`.
+- The same through `npx`, `pnpm exec`, `yarn` and `bunx`, over `ssh` and `kubectl exec`, and in PowerShell.
+- **Commands that a script puts together,** when the script is written and run on one line: `execSync(['terraform', 'destroy'].join(' '))`, `execSync('terraform ' + verb)` in a loop, `subprocess.run(['terraform', 'destroy'])`. A shell script that is written and run on one line is judged as the command line it is.
+
+- **Reading `~/.velar/record-key`,** the key for the marks in the local log (`velar-self-protection`).
+
+### An agent can no longer take Velar away
+
+**Up to 0.6.0 an AI agent could run `velar uninstall`, and nothing stopped it.** The rule that protects Velar only looked for the names of its files. The first three groups below all went through in 0.6.0.
+
+- **Removing it** (`velar-self-protection`): `velar uninstall`, also through `npx`, `npm exec`, `pnpm`, `pnpm dlx`, `yarn`, `yarn dlx`, `bunx`, `node …/@usevelar/cli/dist/index.js`, with a version, with the name or the word put together from variables, and in a script that is written and run on one line. A person removes Velar, in a terminal. `velar uninstall --help` is stopped as well: which version would run is not on the line, and up to 0.6.0 it removed Velar.
+- **Making it weaker:** `init` of an older version (`npx @usevelar/cli@0.3.0 init`), or of one that cannot be told (a range, a file, an address), and installing an older one into the project. **Everything under the old name `@velar-dev/cli` counts as older,** also without a version and with `@latest`: that package ends at 0.4.7. The reason names today's package, `@usevelar/cli`. `init`, `doctor`, `login` and `report` of `@usevelar/cli` without a version and with `@latest` run as before.
+- **Starting another agent without its hooks:** `claude --bare`, `--safe-mode`, `--restricted`, `--setting-sources` without `local`, `--settings` with a file or with `disableAllHooks`; `codex --disable hooks`, `-c features.hooks=false`, `--ignore-user-config`, `--worktree`; another `CODEX_HOME`, `COPILOT_HOME`, `GROK_HOME` or home folder; variables that load a program before the hook. Each was measured with the agents themselves, but for one: `docs/adapters/starts.md` (Japanese). Starting them in the usual way runs.
+- **Reading `.env` through a wildcard** (`bash-env-file-reference`): `cat .en*`, `cat .e*`, `cat .[e]nv`, `head ./.en?`, `cat ~/.e*`, `cd app && cat .e*`. Up to 0.6.0 this was only seen when the file was in the folder where the agent stood. `cat *.md`, `ls .e*` and `cat .env.example` run, and so does a wildcard that means only `.env.example` in this folder.
+
+### Still running
+
+- Rebuilding a database of one's own: `dropdb -h localhost shop`, `dropdb shop_test`, `dropdb shop && createdb shop`, `redis-cli -h localhost FLUSHALL`, `supabase db reset`, a database in a container of this machine.
+- `redis-cli -n 1 FLUSHDB`, which names no server: `redis-cli` then connects to `127.0.0.1:6379`, and no variable or settings file changes that. `FLUSHALL` without a server is stopped, because it empties the databases of other projects too, and so is `valkey-cli FLUSHDB`, which takes the server from `VALKEYCLI_HOST`. The sources are in [what Velar stops](https://github.com/AINEWS05/Velar/blob/main/docs/what-it-stops.md#which-redis-is-it).
+- Deleting a branch of one's own work, one object in a bucket (a warning), `npm unpublish --dry-run`.
+- 6,065 different shell commands of our own, judged by 0.6.0 and by this version on 2026-12-28 (Linux, WSL2): 222 and 218 stopped. None is stopped that was not before. The four that now run are the ones of the next section.
+
+### Fewer stops by mistake
+
+- **A push is no longer taken for a force push because of other lines.** `rm -f x` on one line, the word "main" in a sentence on another, and `git push origin $commit:refs/heads/pictures/x` on a third were read as a force push to main. The flag and the branch now count only on the line of the push, or in what the text gives to the variables on it. `F=--force` on one line and `git push $F origin main` on the next is stopped as before. So is what cannot be read: arguments of a function, `read`, PowerShell, a forced push that names no branch after `git checkout main`.
+- **A push of a commit that another command prints runs when the branch is written out:** `git push origin $C:refs/heads/my-branch` after `C=$(git rev-parse HEAD)`. It was stopped as `shell-unresolvable`. It still is when the branch is main or master or not written out (`$C:$B`, `$C` alone), with `+`, with a force flag or `--delete`, for a tag, and when the remote is the output of a command.
+
+Not seen, and listed in `KNOWN_LIMITS`: a server that was set earlier with `PGHOST` or in a file (L41), a container (L42), a script that puts a command together from something that is not in it (L43), a deletion inside a file or a library call (L44), an agent that is started in another folder or on another machine (L45), its options in a variable that is not on the line (L46), a removal in a script written earlier (L47; the command itself refuses there, see the CHANGELOG of `@usevelar/cli`), an agent from before it had hooks (L48), a copy of Velar under another name (L49), and a program that picks `.env` from a list of files (L50).
+
 ## 0.6.0 (2026-12-26)
 
 Version aligned with `@usevelar/cli` 0.6.0. The rules are the same 71.

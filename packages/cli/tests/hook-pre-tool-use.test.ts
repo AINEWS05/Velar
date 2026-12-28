@@ -128,6 +128,7 @@ describe('hookPreToolUseCommand — local log content redaction', () => {
     expect(Object.keys(event).sort()).toEqual([
       'agentName',
       'approvalMethod',
+      'chain',
       'decision',
       'fileBasename',
       'isSubagent',
@@ -201,6 +202,8 @@ describe('hookPreToolUseCommand — unreadable input is denied, never judged (ho
 })
 
 describe('hookPreToolUseCommand — VELAR_HOOK_SELF_TEST=1 (used by `velar init`/`velar doctor`)', () => {
+  /** As Velar sends it. */
+  const own = (payload: object) => ({ ...payload, session_id: 'velar-self-test' })
   const originalFlag = process.env.VELAR_HOOK_SELF_TEST
 
   afterEach(() => {
@@ -211,7 +214,7 @@ describe('hookPreToolUseCommand — VELAR_HOOK_SELF_TEST=1 (used by `velar init`
   it('still returns the correct decision but writes nothing to the local event log', async () => {
     process.env.VELAR_HOOK_SELF_TEST = '1'
     const code = await hookPreToolUseCommand({
-      input: stdinFrom(envExampleReadPayload),
+      input: stdinFrom(own(envExampleReadPayload)),
       cwd: tmpDir,
       config: null,
     })
@@ -225,7 +228,7 @@ describe('hookPreToolUseCommand — VELAR_HOOK_SELF_TEST=1 (used by `velar init`
       throw new Error('fetch should never be called during a self-test')
     }
     const code = await hookPreToolUseCommand({
-      input: stdinFrom(envExampleReadPayload),
+      input: stdinFrom(own(envExampleReadPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
       fetchImpl,
@@ -236,7 +239,7 @@ describe('hookPreToolUseCommand — VELAR_HOOK_SELF_TEST=1 (used by `velar init`
   it('answers a critical-risk payload with exit 2 and sends nothing', async () => {
     process.env.VELAR_HOOK_SELF_TEST = '1'
     const code = await hookPreToolUseCommand({
-      input: stdinFrom(envProductionReadPayload),
+      input: stdinFrom(own(envProductionReadPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
       fetchImpl: async () => {

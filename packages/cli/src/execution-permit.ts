@@ -40,7 +40,7 @@ export interface IssuePermitParams {
   homeDir?: string
 }
 
-/** Issues a new one-time execution permit, signed with this machine's local HMAC key (see permit-secret.ts). */
+/** Not used by any hook: from 0.5.0 Velar asks nobody for approval. Issues a new one-time execution permit, signed with this machine's local HMAC key (see permit-secret.ts). */
 export function issueExecutionPermit(params: IssuePermitParams): ExecutionPermit {
   const now = params.now ?? Date.now()
   const ttlMs = params.ttlMs ?? 5 * 60_000

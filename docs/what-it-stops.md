@@ -6,11 +6,26 @@
 |---|---|---|
 | Code leaving | `git remote add`, `git push <remote> --all`, `git push backup --tags`, a push to a URL, `gh repo create --public`, a git bundle, zip or `.git` sent with `curl` / `scp` / `rsync` | `git push`, `git push origin --tags`, `gh repo create --private`, `git fetch` |
 | Work lost | `rm -rf ~`, `git push --force origin main`, `git reset --hard` with uncommitted changes, `git branch -D` when the commits are nowhere else | `rm -rf node_modules dist`, `git reset --hard` with nothing to lose |
-| Secrets | `cat .env`, `cat ~/.aws/credentials`, an API key written into a command, a container that gets your whole home folder | `cat .env.example`, `grep -rn "\.env" src`, a container that gets the project folder |
-| Production | `npm publish`, `vercel --prod`, `terraform destroy`, `DROP TABLE` | `npm test`, `npm install`, `docker compose up` |
+| Secrets | `cat .env`, `cat .en*`, `cat ~/.aws/credentials`, an API key written into a command, a container that gets your whole home folder | `cat .env.example`, `grep -rn "\.env" src`, a container that gets the project folder |
+| Production | `npm publish`, `npm unpublish`, `vercel --prod`, `terraform destroy`, `heroku apps:destroy` | `npm test`, `npm install`, `docker compose up` |
+| Databases | `DROP TABLE`, `dropdb shop`, `redis-cli FLUSHALL`, `supabase db reset --linked` | `dropdb -h localhost shop`, `dropdb shop_test`, `redis-cli -n 1 FLUSHDB`, `supabase db reset` |
+| Velar itself (0.7.0) | `velar uninstall` run by an AI, `npx @usevelar/cli@0.3.0 init`, `npx @velar-dev/cli init` (the old name), `claude --bare`, `codex --disable hooks` | `velar doctor`, `npx @usevelar/cli@latest init`, starting an agent in the usual way |
 | Unknown code | `curl … \| sh`, also when the line is written to a file and started from there, writing to CI files such as `.github/workflows/ci.yml` | writing such a line into a document, reading a CI file, `git add`, `git commit` |
 
 All 71 rules, with the reason of each, are in the [CLI README](../packages/cli/README.md#rules-71). To ask about one command: `npx @usevelar/cli explain "<command>"` (0.5.1 or later).
+
+## Which Redis is it?
+
+`redis-cli -n 1 FLUSHDB` names no server, and goes through since it reaches your own machine: "By default, `redis-cli` connects to the server at the address 127.0.0.1 with port 6379" ([Redis documentation](https://redis.io/docs/latest/develop/tools/cli/)). No environment variable and no settings file changes that; we looked in its [source](https://github.com/redis/redis/blob/unstable/src/redis-cli.c) on 2026-12-28. PostgreSQL is different: `PGHOST` can send `dropdb shop` elsewhere, so that is stopped.
+
+Still stopped:
+
+- `redis-cli FLUSHALL` without a server. It empties [all databases](https://redis.io/docs/latest/commands/flushall/) of that Redis, those of your other projects too, and the file it is saved in. `redis-cli -h localhost FLUSHALL` goes through.
+- `FLUSHDB` on another server (`-h cache.example.com`, `-u redis://…`, over `ssh`), or when the server is in a variable (`-h "$REDIS_HOST"`).
+- `valkey-cli FLUSHDB` without a server. [`valkey-cli`](https://valkey.io/topics/cli/) takes it from `VALKEYCLI_HOST`.
+- `FLUSHDB` given on standard input, where a `CONNECT` can go to another server first.
+
+Not seen: a tunnel or a forwarded port on `127.0.0.1` that leads to another machine, and options in a variable (`redis-cli $OPTS FLUSHDB`).
 
 ## Why it was made
 

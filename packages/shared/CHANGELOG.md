@@ -2,6 +2,11 @@
 
 All notable changes to `@usevelar/shared` (published as `@velar-dev/shared` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.0 (2026-12-28)
+
+- `CAPABILITY_MANIFEST`: Codex, GitHub Copilot CLI and Grok Build in the terminal are `GA`. Measured on 2026-12-27 with Codex 0.180.0, Copilot CLI 1.0.129 and Grok Build 2.0.25, on Linux (WSL2). What `GA` needs is written above the list.
+- The description of the package no longer says "pre-execution approval": from 0.5.0 Velar asks nobody. No type and no schema changed.
+
 ## 0.6.0 (2026-12-26)
 
 - The list of supported agents (`CAPABILITY_MANIFEST`) has entries for GitHub Copilot CLI and for Grok Build in the terminal, both in preview, with the version and system they were measured with. The entry `cursor` now stands for the Agents Window alone.

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { LIFECYCLE_EVENT_VERSION } from './versions'
 
 /**
  * Phase 4a-2 — Lifecycle Event v1.
@@ -20,7 +21,7 @@ import { z } from 'zod'
  * local-only population at all.
  */
 
-export const LIFECYCLE_EVENT_VERSION = 1 as const
+export { LIFECYCLE_EVENT_VERSION }
 
 export const lifecycleEventTypeSchema = z.enum([
   'init_success',

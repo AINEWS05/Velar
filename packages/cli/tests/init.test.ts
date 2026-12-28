@@ -47,7 +47,7 @@ afterEach(() => {
 })
 
 describe('initCommand', () => {
-  const init = (argv: string[] = []) => initCommand(tmpDir, argv, { configDir, vendorBaseDir, vendorCliRoot: realCliRoot })
+  const init = (argv: string[] = []) => initCommand(tmpDir, argv, { configDir, vendorBaseDir, vendorCliRoot: realCliRoot, agents: ['claude-code'] })
 
   it('protects the project and ends with how to connect to the dashboard', async () => {
     expect(await init()).toBe(0)

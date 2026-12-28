@@ -40,6 +40,8 @@ export interface LoggedCall {
   /** The call as the hook would get it. */
   payload: { tool_name: string; tool_input: Record<string, unknown>; cwd?: string; agent_id?: string }
   subagent: boolean
+  /** Of the agent, as its log says. */
+  version?: string
 }
 
 export interface LogReport {
@@ -171,7 +173,7 @@ function readClaudeRow(row: Row, o: Reading): void {
       if (c.type !== 'tool_use' || !id || !tool) continue
       const agentId = text(row.agentId)
       const subagent = row.isSidechain === true || agentId !== undefined
-      o.call({ agent: 'claude-code', session: text(row.sessionId) ?? '', id, at: time(row.timestamp), subagent, payload: { tool_name: tool, tool_input: record(c.input), cwd: text(row.cwd), ...(subagent ? { agent_id: agentId ?? 'subagent' } : {}) } })
+      o.call({ agent: 'claude-code', session: text(row.sessionId) ?? '', id, at: time(row.timestamp), subagent, version: text(row.version), payload: { tool_name: tool, tool_input: record(c.input), cwd: text(row.cwd), ...(subagent ? { agent_id: agentId ?? 'subagent' } : {}) } })
     }
   } else if (row.type === 'user') {
     for (const c of content.map(record)) {
@@ -188,6 +190,7 @@ function readClaudeRow(row: Row, o: Reading): void {
 interface CodexFile {
   session: string
   cwd?: string
+  version?: string
   subagent: boolean
   /** The log has a record of each command that was started. */
   started: boolean
@@ -241,6 +244,7 @@ function readCodexRow(row: Row, file: CodexFile, o: Reading): void {
   if (row.type === 'session_meta') {
     file.session = text(p.id) ?? file.session
     file.cwd = text(p.cwd) ?? file.cwd
+    file.version = text(p.cli_version) ?? file.version
     file.subagent = p.thread_source === 'subagent' || record(p.source).subagent !== undefined
     return
   }
@@ -254,6 +258,7 @@ function readCodexRow(row: Row, file: CodexFile, o: Reading): void {
     id,
     at: time(row.timestamp),
     subagent: file.subagent,
+    version: file.version,
     payload: { tool_name: tool, tool_input: input, cwd },
   })
   if (row.type === 'event_msg' && p.type === 'item_completed') {

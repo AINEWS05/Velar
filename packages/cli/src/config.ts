@@ -20,7 +20,7 @@ export interface VelarConfig {
    * separate field per rule. Default `'warn'` when unset: never silently
    * allowed, but not every unrecognized tool interrupts the user either. An
    * org that wants stricter enforcement can set this to `'critical'` (every
-   * unrecognized tool call then requires approval) — provisioned from the
+   * unrecognized tool call is then stopped) — provisioned from the
    * dashboard's org settings and synced into this file at `velar
    * login`/`velar init` time, same as `token`/`orgId`; not fetched on the
    * hook's hot path.

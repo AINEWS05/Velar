@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { notInAnAgent } from './fixtures/not-in-an-agent'
 
 const CLI_ENTRY = path.resolve(__dirname, '../dist/index.js')
 
@@ -54,7 +55,7 @@ function runCli(args: string[], cwd: string, home: string) {
   return spawnSync(process.execPath, [CLI_ENTRY, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: { ...notInAnAgent(), HOME: home, USERPROFILE: home },
     timeout: 30_000,
   })
 }

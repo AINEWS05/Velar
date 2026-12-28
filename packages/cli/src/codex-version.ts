@@ -68,17 +68,25 @@ export function trustFromHooksList(result: unknown, isOurs: (hook: { command?: u
  * it will run this project's hook. Starts no conversation and changes no
  * setting.
  */
-export function readCodexHookTrust(
-  cwd: string,
-  isOurs: (hook: { command?: unknown }) => boolean,
-  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv; spawn?: typeof spawnCommand } = {},
-): Promise<CodexHookTrust | null> {
+export async function readCodexHookTrust(cwd: string, isOurs: IsOurs, options: AskOptions = {}): Promise<CodexHookTrust | null> {
+  return (await readCodexHookTrusts(cwd, [isOurs], options))?.[0] ?? null
+}
+
+type IsOurs = (hook: { command?: unknown }) => boolean
+interface AskOptions {
+  timeoutMs?: number
+  env?: NodeJS.ProcessEnv
+  spawn?: typeof spawnCommand
+}
+
+/** The same for several hooks with one question. null = Codex could not be asked at all. */
+export function readCodexHookTrusts(cwd: string, which: IsOurs[], options: AskOptions = {}): Promise<Array<CodexHookTrust | null> | null> {
   const dir = path.resolve(cwd)
   return new Promise((resolve) => {
     const child = (options.spawn ?? spawnCommand)('codex', ['app-server'], { cwd: dir, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'ignore'] })
     if (!child || !child.stdin || !child.stdout) return resolve(null)
     let done = false
-    const finish = (r: CodexHookTrust | null) => {
+    const finish = (r: Array<CodexHookTrust | null> | null) => {
       if (done) return
       done = true
       clearTimeout(timer)
@@ -108,7 +116,7 @@ export function readCodexHookTrust(
         if (m.id === 0) {
           send({ method: 'initialized' })
           send({ id: 1, method: 'hooks/list', params: { cwds: [dir] } })
-        } else if (m.id === 1) return finish(trustFromHooksList(m.result, isOurs))
+        } else if (m.id === 1) return finish(which.map((isOurs) => trustFromHooksList(m.result, isOurs)))
       }
     })
     send({ id: 0, method: 'initialize', params: { clientInfo: { name: 'velar', version: '0' } } })

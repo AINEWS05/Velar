@@ -1,7 +1,9 @@
 import path from 'node:path'
 import { AGENT_FILES, agentTarget, COPILOT_DEFAULT_TIMEOUT, COPILOT_HOOK_TIMEOUT, copilotHooksOff, findAgentHook, findClaudeHookFile, runAgentInit, runAgentUninstall, settleAgentHooks, type AgentInitOptions, type HookAgent } from '../agent-hooks'
 import { agentSelfTest, hooksOffMessage } from '../agent-selftest'
+import { statusOf, type AgentId } from '../agents'
 import { COPILOT_MEASURED, GROK_MEASURED } from '@usevelar/shared'
+import { ANSWER_WITHIN_MS } from '../hook-time-limit'
 import type { HookSelfTestTarget } from '../hook-selftest'
 import { resolveHookTarget } from '../hook-target'
 import { setUpLanguage } from '../language'
@@ -34,15 +36,17 @@ export function agentTestCommand(cwd: string, agent: HookAgent): number {
   return ok ? 0 : 1
 }
 
+const statusNote = (id: AgentId): string => (statusOf(id) === 'GA' ? '' : 'Preview. ')
+
 /** `seconds`: how long Copilot CLI waits for the hook that it runs here. */
 const notesFor = (agent: HookAgent, seconds: number): string[] => ({
   copilot: [
-    `Preview. Measured with ${COPILOT_MEASURED}, \`copilot -p\`: a stopped operation does not run. Other versions and systems are not measured.`,
+    `${statusNote('copilot')}Measured with ${COPILOT_MEASURED}: a stopped operation does not run. Other versions and systems are not measured.`,
     'Copilot CLI runs this hook only after you have trusted the folder (`copilot` asks at the first start).',
-    `If the hook takes longer than ${seconds} seconds, Copilot CLI runs the operation. Velar cannot change that. If the hook fails in another way, the operation is blocked.`,
+    `Copilot CLI runs the operation when a hook has not answered after ${seconds} seconds. Velar's hook gives itself ${ANSWER_WITHIN_MS / 1000} seconds and then blocks. If the hook fails in another way, the operation is blocked too.`,
   ],
   grok: [
-    `Preview. Measured with ${GROK_MEASURED}, \`grok -p\`: a stopped operation does not run. Other versions and systems are not measured.`,
+    `${statusNote('grok-build')}Measured with ${GROK_MEASURED}: a stopped operation does not run. Other versions and systems are not measured.`,
     'Grok Build runs this hook only after you have trusted the folder: start `grok` here and run /hooks-trust.',
     'If the hook fails or takes too long, the operation is blocked (failClosed).',
     'This is for the terminal version. For the Agents Window (formerly Cursor), `velar init --target cursor` writes .cursor/hooks.json. That one is not measured.',

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ACTION_ENVELOPE_VERSION } from './versions'
 
 /**
  * Phase 4a-2 — Action Envelope v1.
@@ -29,11 +30,11 @@ import { z } from 'zod'
  *    exist on this side of the hook boundary.
  *  - `expiry`/`nonce` exist for the approval-flow and (future, 4a-6)
  *    one-time-execution-permit machinery — `nonce` is per-envelope random,
- *    `expiry` is the approval timeout deadline when one is in flight (null
- *    otherwise).
+ *    `expiry` was the approval deadline in 0.4.x and earlier, and is null
+ *    from 0.5.0 on, which asks nobody.
  */
 
-export const ACTION_ENVELOPE_VERSION = 1 as const
+export { ACTION_ENVELOPE_VERSION }
 
 export const actionEnvelopeActionTypeSchema = z.enum(['file_read', 'file_write', 'bash', 'git', 'deploy', 'mcp_tool_call', 'unclassified'])
 export const actionEnvelopeRiskLevelSchema = z.enum(['allow', 'warn', 'critical'])
@@ -102,7 +103,7 @@ export const actionEnvelopeSchema = z
     /** @usevelar/rules' package version at evaluation time. */
     policyVersion: z.string().min(1).max(64),
     requestedAt: z.string(),
-    /** Approval timeout deadline (ISO) when a Slack approval is in flight; null otherwise. */
+    /** 0.4.x and earlier: the deadline (ISO) of a Slack approval. Always null from 0.5.0 on: nobody is asked. */
     expiry: z.string().nullable(),
     nonce: z.string().min(1).max(128),
     decision: actionEnvelopeDecisionSchema,

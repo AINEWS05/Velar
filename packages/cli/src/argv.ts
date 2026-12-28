@@ -5,3 +5,15 @@ export function parseFlag(argv: string[], name: string): string | undefined {
   const eq = argv.find((a) => a.startsWith(`--${name}=`))
   return eq ? eq.slice(name.length + 3) : undefined
 }
+
+const isHelp = (w: string | undefined): boolean => w === '--help' || w === '-h'
+
+/**
+ * `--help` or `-h` anywhere on the line: then nothing is done but showing the
+ * help. Of `velar explain ls --help` it belongs to the command that is judged.
+ */
+export function asksForHelp(argv: string[]): boolean {
+  if (argv[0] === 'explain') return isHelp(argv[argv[1] === '--json' ? 2 : 1])
+  const end = argv.indexOf('--')
+  return (end === -1 ? argv : argv.slice(0, end)).some(isHelp)
+}

@@ -96,10 +96,24 @@ function writtenHookFields(files: string[]): HookFieldSupport {
   return { onFailure: handlers.some((h) => h?.[HANDLER_ON_FAILURE_KEY] === 'block'), shellField: handlers.some((h) => h?.[HANDLER_SHELL_KEY] !== undefined) }
 }
 
-/** The observation-only hook that records whether an asked command ran (ask-evidence.ts). */
-const VELAR_POST_HOOK_COMMAND_SUFFIX = 'hook post-tool-use'
+/** The hook of Claude Code in this file says itself that a failure blocks. Grok Build reads that too. */
+export function claudeHookBlocksOnFailure(file: string): boolean {
+  try {
+    return writtenHookFields([file]).onFailure
+  } catch {
+    return false
+  }
+}
+
+/** A command of Velar's, and not one of another tool that ends in the same words. */
+function ownCommandRe(hook: string): RegExp {
+  return new RegExp(`(?:${VENDORED_CLI_ENTRY_RE.source}` + String.raw`|(?:^|[\s"\\/])velar(?:\.cmd|\.exe)?)"? hook ${hook}(?:; exit \$LASTEXITCODE)?$`)
+}
+
+/** The hook after a command: replaces keys and passwords in its output (output-hiding.ts), and records whether a command that an older version asked about ran (ask-evidence.ts). */
+const VELAR_POST_HOOK_COMMAND_RE = ownCommandRe('post-tool-use')
 export function isVelarPostHookCommand(command: unknown): command is string {
-  return typeof command === 'string' && command.trim().endsWith(VELAR_POST_HOOK_COMMAND_SUFFIX)
+  return typeof command === 'string' && VELAR_POST_HOOK_COMMAND_RE.test(command.trim())
 }
 
 /** Events the post hook is registered for, with the shell tools as matcher (https://code.claude.com/docs/en/hooks — PostToolUse "Runs immediately after a tool completes successfully"; PostToolUseFailure for failures). */
@@ -107,7 +121,7 @@ export const VELAR_POST_HOOK_EVENTS = ['PostToolUse', 'PostToolUseFailure'] as c
 export const VELAR_POST_HOOK_MATCHER = 'Bash|PowerShell'
 
 /** Says at the end of a session how many operations Velar did not see (commands/hook-session-end.ts, 0.5.1). */
-const VELAR_SESSION_END_COMMAND_RE = new RegExp(`(?:${VENDORED_CLI_ENTRY_RE.source}` + String.raw`|(?:^|[\s"\\/])velar(?:\.cmd|\.exe)?)"? hook session-end(?:; exit \$LASTEXITCODE)?$`)
+const VELAR_SESSION_END_COMMAND_RE = ownCommandRe('session-end')
 export const VELAR_SESSION_END_EVENT = 'SessionEnd'
 /** Seconds. Claude Code gives the hooks of this event 1.5 together unless one asks for more; a long log takes longer the first time. */
 const SESSION_END_TIMEOUT = 5
@@ -128,8 +142,8 @@ export function ensureVelarPostHooks(hooks: Record<string, unknown>, postCommand
   return VELAR_POST_HOOK_EVENTS.map((ev) => ensureObservingHook(hooks, ev, VELAR_POST_HOOK_MATCHER, postHandler, isVelarPostHookCommand)).some(Boolean)
 }
 
-/** One group of Velar's for a hook that only looks on. `matcher` undefined: the event has none. */
-function ensureObservingHook(hooks: Record<string, unknown>, ev: string, matcher: string | undefined, handler: Record<string, unknown>, isOwn: (command: unknown) => boolean): boolean {
+/** One group of Velar's for a hook that stops nothing. `matcher` undefined: the event has none. */
+export function ensureObservingHook(hooks: Record<string, unknown>, ev: string, matcher: string | undefined, handler: Record<string, unknown>, isOwn: (command: unknown) => boolean): boolean {
   const groups = Array.isArray(hooks[ev]) ? [...(hooks[ev] as unknown[])] : []
   const isExact = (g: unknown) => {
     const o = g as Record<string, unknown> | null
@@ -149,8 +163,8 @@ function ensureObservingHook(hooks: Record<string, unknown>, ev: string, matcher
       return kept.length === (o.hooks as unknown[]).length ? g : kept.length === 0 ? null : { ...o, hooks: kept }
     })
     .filter((g) => g !== null)
-  // No launch guard and no onFailure: these hooks only record or report, and
-  // a failure to start must not stop the user's work.
+  // No launch guard and no onFailure: the operation has already run, and a
+  // failure to start must not stop the user's work.
   hooks[ev] = [...others, { ...(matcher === undefined ? {} : { matcher }), hooks: [{ ...handler }] }]
   return true
 }

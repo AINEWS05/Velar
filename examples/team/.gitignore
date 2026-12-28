@@ -2,4 +2,7 @@ node_modules/
 
 # Made by `velar init` on each machine
 .claude/settings.local.json
+.codex/hooks.json
+.github/copilot/settings.local.json
+.grok/hooks/velar.json
 .velar/

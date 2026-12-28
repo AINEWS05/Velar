@@ -29,6 +29,8 @@ export interface InstallReceipt {
   backupPath?: string
   /** Since when the hooks installed here note which calls they judged (judged-log.ts, 0.5.1+). Kept when `velar init` runs again; absent = written by an older version. */
   judgedLogSince?: string
+  /** Since when the hook has been as it is now (0.7.0). What was recorded before does not show that this one runs: Codex skips a changed hook until it is trusted again. */
+  hookSince?: string
 }
 
 function receiptPath(velarDir: string, fileName: string = 'install-receipt.json'): string {
@@ -37,9 +39,11 @@ function receiptPath(velarDir: string, fileName: string = 'install-receipt.json'
 
 export function writeInstallReceipt(velarDir: string, receipt: InstallReceipt, fileName?: string): string {
   const filePath = receiptPath(velarDir, fileName)
-  const judgedLogSince = readInstallReceipt(velarDir, fileName)?.judgedLogSince ?? receipt.installedAt
+  const before = readInstallReceipt(velarDir, fileName)
+  const judgedLogSince = before?.judgedLogSince ?? receipt.installedAt
+  const hookSince = receipt.hookSince ?? (before?.hookCommand === receipt.hookCommand ? before.hookSince ?? before.installedAt : receipt.installedAt)
   fs.mkdirSync(velarDir, { recursive: true })
-  fs.writeFileSync(filePath, JSON.stringify({ ...receipt, judgedLogSince }, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(filePath, JSON.stringify({ ...receipt, judgedLogSince, hookSince }, null, 2) + '\n', 'utf8')
   return filePath
 }
 

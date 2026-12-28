@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 /**
- * Phase 4a-6 — One-time execution permit.
+ * Phase 4a-6 — One-time execution permit. No hook issues or reads one: from
+ * 0.5.0 Velar asks nobody for approval.
  *
  * A cryptographically signed, single-use grant that authorizes exactly one
  * previously-approved operation to proceed — not "this rule, for N minutes"

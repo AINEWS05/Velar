@@ -1,7 +1,7 @@
 {
   "name": "@usevelar/cli",
-  "version": "0.6.0",
-  "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code; Codex CLI (preview); GitHub Copilot CLI (preview); Grok Build (preview); Agents Window, formerly Cursor (planned).",
+  "version": "0.7.0",
+  "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code, Codex CLI, GitHub Copilot CLI and Grok Build; Agents Window, formerly Cursor (planned).",
   "license": "MIT",
   "author": "Velar",
   "homepage": "https://github.com/AINEWS05/Velar#readme",

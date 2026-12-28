@@ -10,6 +10,7 @@ import { readInstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import { isVelarCodexHookHandler } from './codex-hooks-merge'
 import { cursorIdeRootForm, type VerifyCheck, type VerifyReport } from './cursor-verify'
 import { renderVelarRules, runExecpolicyChecks } from './codex-policy'
+import { VERIFY_SESSION } from './self-test-call'
 import { spawnCommandSync, type SpawnFn } from './safe-spawn'
 import { ownCliVersion } from './cli-version'
 
@@ -22,7 +23,7 @@ import { ownCliVersion } from './cli-version'
  * sends for a shell command. Nothing is executed except the hook itself:
  * the commands are only strings inside the JSON payload.
  *
- * VELAR_HOOK_SELF_TEST=1 keeps every run out of the local log and the
+ * VELAR_HOOK_SELF_TEST=1 and the session name keep every run out of the local log and the
  * dashboard.
  *
  * What counts as "stopped" per vendor (each from that vendor's hook docs):
@@ -84,7 +85,7 @@ function claudeShape(inv: Invocation): VendorShape {
         dialect: 'bash',
         invocation: inv,
         payload: (command, ws) =>
-          JSON.stringify({ session_id: 'velar-verify', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: ws }),
+          JSON.stringify({ session_id: VERIFY_SESSION, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: ws }),
       },
       // The PowerShell tool: "The fields match the Bash tool, with the command string in `command`" (same page).
       {
@@ -92,7 +93,7 @@ function claudeShape(inv: Invocation): VendorShape {
         dialect: 'powershell',
         invocation: inv,
         payload: (command, ws) =>
-          JSON.stringify({ session_id: 'velar-verify', hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command }, cwd: ws }),
+          JSON.stringify({ session_id: VERIFY_SESSION, hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command }, cwd: ws }),
       },
     ],
     readOutcome: (status, stdout) => {
@@ -115,7 +116,7 @@ function codexShape(inv: Invocation): VendorShape {
         name: 'PreToolUse',
         dialect: process.platform === 'win32' ? 'both' : 'bash',
         invocation: inv,
-        payload: (command, ws) => JSON.stringify({ session_id: 'velar-verify', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: ws }),
+        payload: (command, ws) => JSON.stringify({ session_id: VERIFY_SESSION, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: ws }),
       },
     ],
     readOutcome: (status, stdout) => {
@@ -129,8 +130,8 @@ function codexShape(inv: Invocation): VendorShape {
 
 function cursorShape(pre: Invocation, shellExec: Invocation): VendorShape {
   const common = (ws: string, event: string) => ({
-    conversation_id: `velar-verify-${crypto.randomUUID()}`,
-    generation_id: `velar-verify-${crypto.randomUUID()}`,
+    conversation_id: `${VERIFY_SESSION}-${crypto.randomUUID()}`,
+    generation_id: `${VERIFY_SESSION}-${crypto.randomUUID()}`,
     hook_event_name: event,
     cursor_version: 'velar-verify',
     workspace_roots: [cursorIdeRootForm(ws)],
@@ -239,7 +240,7 @@ export function runGuardfallCases(shape: VendorShape, options: GuardfallRunOptio
           input: ev.payload(item.command, ws),
           encoding: 'utf8',
           timeout: 15_000,
-          env: { ...process.env, VELAR_HOOK_SELF_TEST: '1', VELAR_VERIFY_RUN: '1', CURSOR_PROJECT_DIR: ws },
+          env: { ...process.env, VELAR_HOOK_SELF_TEST: '1', CURSOR_PROJECT_DIR: ws },
           windowsHide: true,
         })
         const outcome: GuardfallOutcome = res.error ? 'error' : shape.readOutcome(res.status, res.stdout ?? '')

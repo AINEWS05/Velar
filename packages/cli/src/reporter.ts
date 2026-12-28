@@ -1,7 +1,7 @@
 import type { ActionEnvelope } from '@usevelar/shared'
 import { withKeyedActor } from './actor-key'
 import { flushLifecycleQueue } from './lifecycle'
-import { appendToQueue, readQueue, removeFromQueue } from './queue'
+import { appendToQueue, readQueue, recordRefused, removeFromQueue } from './queue'
 
 export interface ReporterConfig {
   apiBaseUrl: string
@@ -22,8 +22,16 @@ const SEND_TIMEOUT_MS = 1500
  */
 export const REPORT_BUDGET_MS = 3000
 
+/**
+ * `refused`: the server answered 400. It read the record and does not take this
+ * one, today or tomorrow. Everything else that is no success is `failed`: the
+ * login (401, 403), too many requests (429), the server itself (5xx), no
+ * connection. The same record may be taken later.
+ */
+export type SendResult = 'sent' | 'refused' | 'failed'
+
 /** One bounded-timeout attempt to send a single event. Never throws. */
-export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, fetchImpl: FetchFn = fetch): Promise<boolean> {
+export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, fetchImpl: FetchFn = fetch): Promise<SendResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
   try {
@@ -33,9 +41,10 @@ export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, f
       body: JSON.stringify(withKeyedActor(event)),
       signal: controller.signal,
     })
-    return res.ok
+    if (res.ok) return 'sent'
+    return res.status === 400 ? 'refused' : 'failed'
   } catch {
-    return false
+    return 'failed'
   } finally {
     clearTimeout(timer)
   }
@@ -62,9 +71,9 @@ export async function reportEvent(
 ): Promise<void> {
   appendToQueue(velarDir, event, warn)
   if (!config) return
-  const { sent, stopped } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
+  const { sent, refused, stopped } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
   // Not when the API just failed to answer.
-  if (sent > 0 || !stopped) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
+  if (sent + refused > 0 || !stopped) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
 }
 
 /**
@@ -75,21 +84,32 @@ export async function reportEvent(
  * the server never takes them with this token, and they used to hold up every
  * event after them (2026-12-25). They stay queued and go out after a login to
  * that organization; the size limit of the queue drops the oldest first.
+ *
+ * A record that the server refuses (400) is taken out of the queue and counted
+ * for `velar doctor`. It used to stay in front, and nothing after it was ever
+ * sent (2026-12-27). The local log still has it.
  */
 export async function flushQueue(
   velarDir: string,
   config: ReporterConfig,
   fetchImpl: FetchFn = fetch,
   deadlineMs?: number,
-): Promise<{ sent: number; remaining: number; stopped: boolean }> {
+): Promise<{ sent: number; refused: number; remaining: number; stopped: boolean }> {
   let sent = 0
+  let refused = 0
   let stopped = false
   for (const item of readQueue(velarDir)) {
     if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
-    stopped = (deadlineMs !== undefined && Date.now() >= deadlineMs) || !(await sendEvent(config, item, fetchImpl))
-    if (stopped) break
+    const result = deadlineMs !== undefined && Date.now() >= deadlineMs ? 'failed' : await sendEvent(config, item, fetchImpl)
+    if (result === 'failed') {
+      stopped = true
+      break
+    }
+    if (result === 'refused') {
+      recordRefused(velarDir, item.actionId)
+      refused += 1
+    } else sent += 1
     removeFromQueue(velarDir, item.actionId)
-    sent += 1
   }
-  return { sent, remaining: readQueue(velarDir).length, stopped }
+  return { sent, refused, remaining: readQueue(velarDir).length, stopped }
 }

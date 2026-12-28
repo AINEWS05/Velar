@@ -8,6 +8,7 @@ import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarC
 import { reportEvent, type FetchFn } from '../reporter'
 import { buildActionEnvelope } from '../wire-mapper'
 import { denyMessage } from '../deny-message'
+import { isSelfTestCall } from '../self-test-call'
 import { chooseLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
 import { recordCursorShape } from '../cursor-debug'
@@ -162,10 +163,10 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   const projectName = path.basename(projectDir) || 'unknown-project'
   const velarDir = path.join(projectDir, '.velar')
   const agentName = 'cursor'
-  const isSelfTest = env.VELAR_HOOK_SELF_TEST === '1'
-  // A `velar verify --live` workspace carries .velar/verify-run, because
-  // whether Cursor passes the agent's environment through to hooks is 未確認.
-  const isVerifyRun = env.VELAR_VERIFY_RUN === '1' || fs.existsSync(path.join(velarDir, 'verify-run'))
+  const isSelfTest = isSelfTestCall(payload, env)
+  // The throwaway folder of `velar verify` carries .velar/verify-run (markVerifyRun
+  // in cursor-verify.ts). Not a variable: an agent can be started with one.
+  const isVerifyRun = fs.existsSync(path.join(velarDir, 'verify-run'))
   if (!isSelfTest) recordCursorShape(velarDir, event ?? String(eventArg ?? ''), payload, now(), { ...stdinMeta, parsed })
 
   const config = options.config !== undefined ? options.config : loadConfig()
@@ -269,7 +270,7 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   else if (decision === 'warned') warn(`⚠ Velar: operation flagged as warn (${ruleId}) — not blocked.\n`)
 
   // Dashboard reporting happens after the answer and can never change it.
-  // `velar verify` runs (VELAR_VERIFY_RUN) stay local: their log IS the
+  // `velar verify` runs stay local: their log IS the
   // evidence, and a throwaway workspace must not reach the dashboard.
   if (logged && !isVerifyRun) {
     try {

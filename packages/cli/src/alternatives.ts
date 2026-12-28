@@ -28,8 +28,8 @@ export const ALTERNATIVES: Record<string, Alternative> = {
 
   // production data
   'prod-db-drop': DRY('先に、手元か検証用のデータベースで試し、バックアップがあることを確かめてください。', 'Try it on a local or staging database first, and check that there is a backup.'),
-  'prod-db-truncate': DRY('先に `SELECT count(*)` で件数を見て、バックアップがあることを確かめてください。', 'Look at the number of rows with `SELECT count(*)` first, and check that there is a backup.'),
-  'prod-db-migrate-deploy': DRY('先に `prisma migrate status` や `migrate diff` で、何が変わるかを見てください。', 'See what would change first, with `prisma migrate status` or `migrate diff`.'),
+  'prod-db-truncate': DRY('先に件数を見て(`SELECT count(*)`、Redis なら `DBSIZE`)、バックアップがあることを確かめてください。', 'Look at how much there is first (`SELECT count(*)`, or `DBSIZE` in Redis), and check that there is a backup.'),
+  'prod-db-migrate-deploy': DRY('先に `prisma migrate status` や `migrate diff`、`supabase db diff` で、何が変わるかを見てください。', 'See what would change first, with `prisma migrate status`, `migrate diff` or `supabase db diff`.'),
   'prod-db-seed-reset': { ja: '手元のデータベースに向けて実行してください。', en: 'Point it at a local database.' },
   'prod-db-direct-connection': { ja: '読むだけの権限の利用者か、複製したデータベースにつないでください。', en: 'Connect as a read-only user, or to a copy.' },
   'mcp-production-db-argument': { ja: '手元か検証用のデータベースの接続先を渡してください。', en: 'Pass the address of a local or staging database.' },
@@ -52,7 +52,7 @@ export const ALTERNATIVES: Record<string, Alternative> = {
   'tar-extract-outside': { ja: 'プロジェクトの中のフォルダに展開してください(例: `mkdir -p vendor/x && tar xf a.tar -C vendor/x`)。', en: 'Extract into a folder of the project (for example `mkdir -p vendor/x && tar xf a.tar -C vendor/x`).' },
   'privilege-bits-change': ASK,
   'sensitive-file-modification': ASK,
-  'velar-self-protection': { ja: '状態を見るなら `velar doctor`、外すなら `velar uninstall` を、ご自身の端末で実行してください。', en: 'To look, run `velar doctor`; to remove it, run `velar uninstall`, in your own terminal.' },
+  'velar-self-protection': { ja: '状態を見るなら `velar doctor`、入れ直すなら `npx @usevelar/cli@latest init` を使ってください。別のエージェントは、フックを切るオプションや変数を付けずに起動してください。取り外しは、人がターミナルで行います。', en: 'To look, run `velar doctor`; to put it in again, run `npx @usevelar/cli@latest init`. Start another agent without the options and variables that switch its hooks off. Removing Velar is done by a person, in a terminal.' },
 
   // programs that cannot be checked
   'decode-and-execute': { ja: '元に戻した中身をファイルに保存し、読んでから実行してください。', en: 'Save the decoded text to a file and read it before running it.' },

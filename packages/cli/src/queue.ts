@@ -64,6 +64,40 @@ export function removeFromQueue(velarDir: string, actionId: string): void {
   writeQueue(velarDir, remaining)
 }
 
+const refusedPath = (velarDir: string): string => path.join(velarDir, 'queue', 'refused.jsonl')
+
+/** Counts a record that the server refused: its id and the time, nothing of what is in it. Never throws. */
+export function recordRefused(velarDir: string, actionId: string): void {
+  try {
+    fs.appendFileSync(refusedPath(velarDir), JSON.stringify({ actionId, at: new Date().toISOString() }) + '\n', 'utf8')
+  } catch {
+    // The count is information only.
+  }
+}
+
+/** How many records were refused, and when the last one. Two hooks that sent the same one at the same time count once. */
+export function readRefused(velarDir: string): { count: number; lastAt: string | null } {
+  const ids = new Set<string>()
+  let lastAt: string | null = null
+  let lines: string[] = []
+  try {
+    lines = fs.readFileSync(refusedPath(velarDir), 'utf8').split('\n')
+  } catch {
+    // None yet.
+  }
+  for (const line of lines) {
+    try {
+      const { actionId, at } = JSON.parse(line) as { actionId?: unknown; at?: unknown }
+      if (typeof actionId !== 'string') continue
+      ids.add(actionId)
+      if (typeof at === 'string' && !Number.isNaN(Date.parse(at))) lastAt = at
+    } catch {
+      // An empty or broken line.
+    }
+  }
+  return { count: ids.size, lastAt }
+}
+
 function enforceQueueLimit(velarDir: string, warn: (msg: string) => void): void {
   const items = readQueue(velarDir)
   if (items.length > QUEUE_MAX) {

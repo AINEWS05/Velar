@@ -3,10 +3,11 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { ownCliVersion } from './cli-version'
 import { denyOutput } from './hook-host'
-import { buildGuardedHookCommand, hookLaunchFailureMessage } from './hook-launch'
+import { buildGuardedHookCommand, buildPlainHookCommand, hookLaunchFailureMessage } from './hook-launch'
 import type { HookSelfTestTarget } from './hook-selftest'
 import { readInstallReceipt, removeInstallReceipt, writeInstallReceipt, type InstallReceipt } from './install-receipt'
-import { isVelarHookCommand, readJsonObjectIfValid } from './settings-merge'
+import { restoreOriginal, withoutEmptyHooks, type Clean } from './restore-file'
+import { isVelarHookCommand, isVelarPostHookCommand, readJsonObjectIfValid } from './settings-merge'
 import { buildHookInvocation, vendorCli } from './vendor'
 
 /**
@@ -30,12 +31,14 @@ interface AgentFile {
   /** From the project's root. */
   file: string
   event: string
+  /** After a command: keys and passwords in its output (output-hiding.ts). Grok Build has one of its own for a command that failed, and takes another text there too. */
+  postEvents: string[]
   receipt: string
 }
 
 export const AGENT_FILES: Record<HookAgent, AgentFile> = {
-  copilot: { label: 'GitHub Copilot CLI', file: '.github/copilot/settings.local.json', event: 'preToolUse', receipt: 'copilot-install-receipt.json' },
-  grok: { label: 'Grok Build', file: '.grok/hooks/velar.json', event: 'PreToolUse', receipt: 'grok-install-receipt.json' },
+  copilot: { label: 'GitHub Copilot CLI', file: '.github/copilot/settings.local.json', event: 'preToolUse', postEvents: ['postToolUse'], receipt: 'copilot-install-receipt.json' },
+  grok: { label: 'Grok Build', file: '.grok/hooks/velar.json', event: 'PreToolUse', postEvents: ['PostToolUse', 'PostToolUseFailure'], receipt: 'grok-install-receipt.json' },
 }
 export const HOOK_AGENTS = Object.keys(AGENT_FILES) as HookAgent[]
 export const isHookAgent = (v: string | undefined): v is HookAgent => v !== undefined && (HOOK_AGENTS as string[]).includes(v)
@@ -46,6 +49,8 @@ export const COPILOT_HOOK_TIMEOUT = 60
 export const COPILOT_DEFAULT_TIMEOUT = 30
 /** Seconds. The default is 5, which a slow start can miss. With `failClosed`, running out of time blocks. */
 export const GROK_HOOK_TIMEOUT = 30
+/** The shells of Copilot CLI, and what reads on from one that is running. */
+const COPILOT_SHELL_TOOLS = '(?:(?:read|write)_)?(?:bash|powershell)'
 
 type Json = Record<string, unknown>
 const isRecord = (v: unknown): v is Json => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -54,7 +59,7 @@ export const agentFile = (cwd: string, agent: HookAgent): string => path.join(cw
 
 /** Copilot CLI takes one command for bash and one for PowerShell, straight under the event. */
 const commandOf = (h: unknown): unknown => (isRecord(h) ? (h.bash ?? h.command ?? h.powershell) : undefined)
-const isOurs = (h: unknown): boolean => isVelarHookCommand(commandOf(h))
+const isOurs = (h: unknown): boolean => isVelarHookCommand(commandOf(h)) || isVelarPostHookCommand(commandOf(h))
 /** An entry of an event: a handler itself, or a group that holds handlers. */
 const handlersOf = (entry: unknown): unknown[] => (isRecord(entry) && Array.isArray(entry.hooks) ? entry.hooks : [entry])
 
@@ -88,16 +93,32 @@ export function findClaudeHookFile(cwd: string): string | null {
   return null
 }
 
-function entryFor(agent: HookAgent, entryPath: string, platform: NodeJS.Platform): { command: string; entry: Json } {
+function entryFor(agent: HookAgent, entryPath: string, platform: NodeJS.Platform): { command: string; entry: Json; postEntry: Json } {
   const node = process.execPath
   if (agent === 'grok') {
     // On Windows Grok Build chooses the shell itself (PowerShell or Git Bash), so there is no guard in the syntax of one of them; `failClosed` blocks there.
     const command = platform === 'win32' ? buildHookInvocation(entryPath).command : buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash')
-    return { command, entry: { hooks: [{ type: 'command', command, timeout: GROK_HOOK_TIMEOUT, failClosed: true }] } }
+    // After a command there is nothing left to block. The same words as in `.claude`, so that Grok Build runs it once.
+    const after = platform === 'win32' ? buildHookInvocation(entryPath, 'post-tool-use').command : buildPlainHookCommand(node, entryPath, 'post-tool-use', 'bash')
+    return {
+      command,
+      entry: { hooks: [{ type: 'command', command, timeout: GROK_HOOK_TIMEOUT, failClosed: true }] },
+      postEntry: { matcher: 'Bash', hooks: [{ type: 'command', command: after, timeout: GROK_HOOK_TIMEOUT }] },
+    }
   }
   const deny = denyOutput('copilot-cli', hookLaunchFailureMessage('?')) as string
   const bash = buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash', deny)
-  return { command: bash, entry: { type: 'command', bash, powershell: buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'powershell', deny), timeoutSec: COPILOT_HOOK_TIMEOUT } }
+  return {
+    command: bash,
+    entry: { type: 'command', bash, powershell: buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'powershell', deny), timeoutSec: COPILOT_HOOK_TIMEOUT },
+    postEntry: {
+      type: 'command',
+      matcher: COPILOT_SHELL_TOOLS,
+      bash: buildPlainHookCommand(node, entryPath, 'post-tool-use', 'bash'),
+      powershell: buildPlainHookCommand(node, entryPath, 'post-tool-use', 'powershell'),
+      timeoutSec: COPILOT_HOOK_TIMEOUT,
+    },
+  }
 }
 
 export interface AgentInitResult {
@@ -117,18 +138,22 @@ const backupName = (file: string) => `${file}.velar-backup-${new Date().toISOStr
 
 /** Adds Velar's hook to the agent's file, or brings it up to date. Everything else in the file stays. Throws for a file that is not a JSON object. */
 export function runAgentInit(cwd: string, agent: HookAgent, options: AgentInitOptions = {}): AgentInitResult {
-  const { event, receipt } = AGENT_FILES[agent]
+  const { event, postEvents, receipt } = AGENT_FILES[agent]
   const file = agentFile(cwd, agent)
   const existing = readJsonObjectIfValid(file)
   const settings: Json = existing?.parsed ?? {}
-  if (settings.hooks !== undefined && (!isRecord(settings.hooks) || (settings.hooks[event] !== undefined && !Array.isArray(settings.hooks[event])))) {
+  const { hooks: written } = settings
+  if (written !== undefined && (!isRecord(written) || [event, ...postEvents].some((e) => written[e] !== undefined && !Array.isArray(written[e])))) {
     throw new Error(`既存の ${file} の hooks が読めない形です。変更していません。 / The hooks in ${file} have an unexpected form. Nothing was changed.`)
   }
   const vendor = vendorCli({ vendorBaseDir: options.vendorBaseDir, cliRoot: options.vendorCliRoot })
-  const { command, entry } = entryFor(agent, vendor.entryPath, options.platform ?? process.platform)
+  const { command, entry, postEntry } = entryFor(agent, vendor.entryPath, options.platform ?? process.platform)
   const before = entriesOf(settings, event)
   const had = before.some((e) => handlersOf(e).some(isOurs))
-  const next = { ...settings, hooks: { ...(settings.hooks as Json | undefined), [event]: [...withoutOurs(before), entry] } }
+  const next = {
+    ...settings,
+    hooks: { ...written, [event]: [...withoutOurs(before), entry], ...Object.fromEntries(postEvents.map((e) => [e, [...withoutOurs(entriesOf(settings, e)), postEntry]])) },
+  }
   const state = existing && isDeepStrictEqual(next, settings) ? 'already' : had ? 'upgraded' : 'installed'
 
   let backupPath: string | undefined
@@ -179,26 +204,34 @@ export interface AgentUninstallResult {
 
 /** Takes Velar's hook out again: the file goes when nothing else is in it, and so do folders that are then empty. */
 export function runAgentUninstall(cwd: string, agent: HookAgent): AgentUninstallResult {
-  const { event, receipt, file: relative } = AGENT_FILES[agent]
+  const { event, postEvents, receipt, file: relative } = AGENT_FILES[agent]
   const file = agentFile(cwd, agent)
   const result: AgentUninstallResult = { removed: false, file, deletedFile: false }
   const existing = readJsonObjectIfValid(file)
-  const before = existing ? entriesOf(existing.parsed, event) : []
-  const kept = withoutOurs(before)
-  if (existing && (kept.length !== before.length || !isDeepStrictEqual(kept, before))) {
+  const clean: Clean = (settings) => {
+    const events = [event, ...postEvents]
+    const changed = events.flatMap((e): Array<[string, unknown[]]> => {
+      const before = entriesOf(settings, e)
+      const kept = withoutOurs(before)
+      return isDeepStrictEqual(kept, before) ? [] : [[e, kept]]
+    })
+    const next = changed.length === 0 ? settings : { ...settings, hooks: { ...(settings.hooks as Json), ...Object.fromEntries(changed) } }
+    return { settings: withoutEmptyHooks(next, events), removed: changed.length > 0 }
+  }
+  const cleaned = existing && clean(existing.parsed)
+  if (existing && cleaned?.removed) {
     result.removed = true
-    const { [event]: _event, ...otherEvents } = existing.parsed.hooks as Json
-    const hooks = kept.length > 0 ? { ...otherEvents, [event]: kept } : otherEvents
-    const { hooks: _hooks, ...rest } = existing.parsed
-    const next = Object.keys(hooks).length > 0 ? { ...rest, hooks } : rest
-    if (Object.keys(next).length === 0) {
+    if (Object.keys(cleaned.settings).length === 0) {
       fs.rmSync(file)
       result.deletedFile = true
     } else {
       result.backupPath = backupName(file)
       fs.writeFileSync(result.backupPath, existing.raw, 'utf8')
-      fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n', 'utf8')
+      fs.writeFileSync(file, JSON.stringify(cleaned.settings, null, 2) + '\n', 'utf8')
     }
+    const { restored, copies } = restoreOriginal(file, clean, result.backupPath ? [result.backupPath] : [])
+    if (restored) result.deletedFile = false
+    result.backupPath = copies[0]
   }
   if (result.deletedFile) {
     for (let dir = path.dirname(relative); dir !== '.'; dir = path.dirname(dir)) {

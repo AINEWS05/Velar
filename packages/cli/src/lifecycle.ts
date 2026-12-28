@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { LIFECYCLE_EVENT_VERSION } from '@usevelar/shared'
+// Not from the package as a whole: see log.ts.
+import { LIFECYCLE_EVENT_VERSION } from '@usevelar/shared/dist/versions'
 import type { LifecycleEvent } from '@usevelar/shared'
 import { computeActor, withKeyedActor } from './actor-key'
 import { computeProjectPseudonym } from './wire-mapper'

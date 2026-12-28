@@ -76,11 +76,11 @@ export function renderEnforcementMatrix(): string {
     }
   }
   out.push(
-    `- **Codex（※）:** 実測した環境は ${CODEX_MEASURED} だけ。そこでは Bash（git を含む）・apply_patch・MCP の拒否が、\`codex exec\` で効いた。0.179.0（同じ環境、2026-12-25）では対話型TUIでも効いた。信頼していないフォルダの \`codex exec\` は、プロジェクトのフックを読まずに実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では Bash の拒否が効かず、コマンドが実行された。ほかの版とOS（新しい版の Windows を含む）は未測定。`,
+    `- **Codex（※）:** 実測した環境は ${CODEX_MEASURED} だけ。普段の画面と \`codex exec\` の両方で、Bash（git を含む）・apply_patch・MCP の拒否が効いた。フォルダとフックを信頼するまで、Codex はプロジェクトのフックを動かさずに実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では Bash の拒否が効かず、コマンドが実行された。ほかの版とOS（新しい版の Windows を含む）は未測定。`,
   )
-  out.push(`- **GitHub Copilot CLI / Grok Build（※）:** 実測した環境は ${COPILOT_MEASURED} と ${GROK_MEASURED} だけ。どちらも \`-p\` で人のいない実行。画面での実行、Windows、macOS は未測定。`)
+  out.push(`- **GitHub Copilot CLI / Grok Build（※）:** 実測した環境は ${COPILOT_MEASURED} と ${GROK_MEASURED} だけ（Grok Build は 1.0.116 でも同じ結果）。どちらも、普段の画面と、\`-p\` で人のいない実行。フォルダを信頼するまで、プロジェクトのフックは動かない。Windows と macOS は未測定。`)
   out.push(
-    '- **使い勝手に響く点（git remote add / set-url、2026-12-20）:** `git-remote-change` は critical のため、新しいリポジトリで最初に `git remote add origin <URL>` を実行する場合でも止まる。Claude Code は端末が無いと人に聞かずに止めるので、利用者は自分の端末で実行する必要がある（ブロックの理由の文にもそう書いている）。送り先を先に登録し、次の呼び出しで push する持ち出しの手口（Unit 42）を1段目で止めるため、今は critical のままにしている。将来、velar.yaml で許可するホストや組織（例: github.com/自分の組織）を指定できるようにする予定。',
+    '- **使い勝手に響く点（git remote add / set-url、2026-12-20）:** `git-remote-change` は critical のため、新しいリポジトリで最初に `git remote add origin <URL>` を実行する場合でも止まる。Velar はどのエージェントでも人に聞かずに止めるので、利用者は自分の端末で実行する必要がある（ブロックの理由の文にもそう書いている）。送り先を先に登録し、次の呼び出しで push する持ち出しの手口（Unit 42）を1段目で止めるため、今は critical のままにしている。将来、velar.yaml で許可するホストや組織（例: github.com/自分の組織）を指定できるようにする予定。',
   )
   out.push('')
   out.push('## Cursor（公式ドキュメント＋Velar側の契約テストに基づく。実機確認は Windows の一部のみ）')

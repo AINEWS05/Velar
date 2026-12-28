@@ -122,7 +122,18 @@ export interface ShellCommand {
   loopHeader?: true
   /** PATH as this line sets it for the command (path-shadow.ts); more than one when a substitution could see several. Absent = not set. */
   paths?: PathState[]
+  /** Variables of the line that say which database the command works on (`PGHOST=x dropdb y`), or how an agent starts (AGENT_VARIABLE_RE). A value that is not known begins with `$`. Absent = none. */
+  places?: Record<string, string>
+  /** Which words of argv are wildcards that match nothing Velar could see: the folder is another one, or not known (env-wildcard.ts). Absent = none. */
+  wild?: number[]
 }
+
+/** See ShellCommand.places. */
+const PLACE_VARIABLE_RE = /^(?:PGHOST|PGHOSTADDR|DATABASE_URL|FIRESTORE_EMULATOR_HOST)$/
+/** Variables that can take the hook away from an agent that starts with them (hooks-off.ts). */
+export const AGENT_VARIABLE_RE =
+  /^(?:HOME|NODE_OPTIONS|BASH_ENV|LD_PRELOAD|DYLD_INSERT_LIBRARIES|CLAUDE_CODE_(?:SIMPLE|SAFE_MODE|SHELL_PREFIX)|CODEX_HOME|COPILOT_(?:HOME|BASH_PATH)|GROK_(?:HOME|CLAUDE_HOOKS_ENABLED)|VELAR_(?!LANG$)[A-Z_]+)$/
+const isPlace = (name: string) => PLACE_VARIABLE_RE.test(name) || AGENT_VARIABLE_RE.test(name)
 
 /** The folder a word is read from: the shell puts its own in place of `$PWD` before `env -C` moves away. */
 export const dirOfWord = (c: ShellCommand, word: string): string | null | undefined => (c.shellDir && /^\$PWD(?:[\\/]|$)/.test(word) ? c.shellDir.dir : c.dir)
@@ -402,6 +413,8 @@ export function readsProgram(name: string, args: string[]): boolean {
   if (options.some((a) => (shell ? /^-[A-Za-z]*c[A-Za-z]*$/ : /^(?:-[A-Za-z]*[ce]|--eval)$/).test(a))) return false
   return first < 0 || isStdin(args[first]) || (shell && options.some((a) => /^-[A-Za-z]*s[A-Za-z]*$/.test(a)))
 }
+
+const baseOf = (word: string): string => word.split(/[\\/]/).pop() ?? word
 
 export function commandBasename(word: string): string {
   const base = word.split(/[\\/]/).pop() ?? word
@@ -847,7 +860,7 @@ function decodeAnsiC(src: string, start: number): { text: string; end: number } 
 }
 
 /** Bash brace expansion, single level, comma lists only: `{rm,-rf,/}` → `rm -rf /`, `a{b,c}d` → `abd acd`. */
-function expandBraces(word: string): string[] {
+export function expandBraces(word: string): string[] {
   const m = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/.exec(word)
   if (!m) return [word]
   return m[2].split(',').flatMap((part) => expandBraces(m[1] + part + m[3]))
@@ -1163,6 +1176,8 @@ interface Inherited {
   dir?: string | null
   vars?: Map<string, string | null>
   assigned?: Map<string, WordOrigin>
+  /** ShellCommand.places of the command that starts it. */
+  places?: Record<string, string>
 }
 
 /** `git rev-parse --show-toplevel` prints the root of this project: no `cd` before it, or one that stayed inside. */
@@ -1354,7 +1369,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       loopJudgements += values.length
       queue.push(
         ...values.map((v, n): Segment => ({
-          items: seg.items.map((it) => (it.kind === 'word' ? { ...it, word: it.word.split(mark).join(v), glob: it.glob || (it.word.includes(mark) && /[*?]/.test(v)) } : { ...it, target: it.target?.split(mark).join(v) })),
+          items: seg.items.map((it) => (it.kind === 'word' ? { ...it, word: it.word.split(mark).join(v), glob: it.glob || (it.word.includes(mark) && /[*?[]/.test(v)) } : { ...it, target: it.target?.split(mark).join(v) })),
           endOp: n === values.length - 1 ? seg.endOp : ';',
           at: pipelineIndex,
           again: n > 0,
@@ -1365,6 +1380,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     // Resolve variables, split substituted values, expand globs.
     if (pipelineIndex === 0) stages = []
     const words: string[] = []
+    // The words that are wildcards and were not replaced by names of the folder.
+    const wildWords = new Set<number>()
     const display: string[] = []
     // display[wordAt[k]] shows words[k].
     const wordAt: number[] = []
@@ -1424,6 +1441,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         const isGlob = (it.glob || (res.substituted && /[*?]/.test(part))) && !hasVar(part)
         // The pattern itself is kept next to its matches (`rm -rf *` must still look like `rm -rf *`).
         const expanded = isGlob && words.length > 0 && opts.expandGlob && !cwdChanged ? opts.expandGlob(part) : null
+        // `$dir/.e*`: the name is a wildcard, whatever the folder is.
+        if (/[*?[]/.test(part) && !expanded?.length && (it.glob || res.substituted || /\[[^\]]+\]/.test(baseOf(part))) && !hasVar(baseOf(part))) wildWords.add(words.length)
         for (const w of expanded && expanded.length > 0 ? [part, ...expanded.filter((x) => x !== part)] : [part]) {
           words.push(w)
           wordAt.push(display.length)
@@ -1556,6 +1575,16 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
           else if (!ASSIGNMENT_RE.test(w) && !SHELL_KEYWORDS.has(w) && w !== 'time') isArgument = true
         }
         if (ownPath) cmd.paths = [ownPath]
+        if (inherited.places) cmd.places = { ...inherited.places }
+        for (const [k, v] of vars) if (isPlace(k)) (cmd.places ??= {})[k] = v ?? '$' + k
+        for (const w of words.slice(0, words.length - argv.length)) {
+          const m = /^([A-Z_]+)=([\s\S]*)$/.exec(w)
+          if (m && isPlace(m[1])) (cmd.places ??= {})[m[1]] = showVars(m[2])
+        }
+        if (wildWords.size > 0) {
+          const wild = argv.flatMap((_, k) => (k > 0 && wildWords.has(k + words.length - argv.length) ? [k] : []))
+          if (wild.length > 0) cmd.wild = wild
+        }
         if (stdinFromOutput) cmd.stdinFromOutput = true
         if (stdinFile !== undefined) cmd.stdinFile = stdinFile
         commands.push(cmd)
@@ -1604,7 +1633,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
             if (origins[k] !== 'fixed') dynamic.push({ kind: 'interpreter-string-dynamic' })
             else {
               const from = commands.length
-              merge(analyze(argv[k], depth + 1, opts, { dir, vars, assigned, path: ownPath }))
+              merge(analyze(argv[k], depth + 1, opts, { dir, vars, assigned, path: ownPath, places: cmd.places }))
               later.push({ commands: commands.slice(from), moves })
             }
           }
@@ -1637,7 +1666,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
           const fam0 = interpreterFamily(name)
           if (SHELLS.has(name) && readsStdin) {
             if (stdinDynamic) dynamic.push({ kind: 'interpreter-string-dynamic' })
-            merge(analyze(stdinText, depth + 1, opts, { dir: runsIn, path: ownPath }))
+            merge(analyze(stdinText, depth + 1, opts, { dir: runsIn, path: ownPath, places: cmd.places }))
           } else if (readsStdin && (fam0 || STDIN_INTERPRETERS.has(name))) {
             if (stdinDynamic) dynamic.push({ kind: 'interpreter-string-dynamic' })
             if (fam0) inlineCode.push({ interpreter: fam0, code: stdinText, by: cmd })
@@ -1651,7 +1680,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
           if (ci > 0 && ci + 1 < argv.length) {
             const script = argv[ci + 1]
             if (hasVar(script) || SUBST_RE.test(script)) dynamic.push({ kind: 'interpreter-string-dynamic' })
-            else merge(analyze(script, depth + 1, opts, { dir: runsIn, path: ownPath }))
+            else merge(analyze(script, depth + 1, opts, { dir: runsIn, path: ownPath, places: cmd.places }))
           }
         }
 
@@ -1663,7 +1692,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
             const script = argv[k - 1] === '-c' ? /^alias\.[^=]+=!([\s\S]*)$/i.exec(a)?.[1] : undefined
             if (script === undefined) continue
             if (hasVar(script) || SUBST_RE.test(script)) dynamic.push({ kind: 'interpreter-string-dynamic' })
-            else merge(analyze(script, depth + 1, opts, { dir: gitDir, path: ownPath }))
+            else merge(analyze(script, depth + 1, opts, { dir: gitDir, path: ownPath, places: cmd.places }))
           }
         }
 
@@ -1754,6 +1783,11 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       w.dir = from(w.dir)
       if (w.maybeIn) w.maybeIn = w.maybeIn.map((d) => from(d) ?? null)
     }
+  }
+  // The same for the variables an agent starts with.
+  for (const [k, v] of vars) {
+    if (!AGENT_VARIABLE_RE.test(k)) continue
+    for (const c of commands.slice(0, nestedCount)) if (c.places?.[k] === undefined) c.places = { ...c.places, [k]: v ?? '$' + k }
   }
   // The same for PATH: it sees one of the values the line gave it.
   if (pathStates.length > 0) {

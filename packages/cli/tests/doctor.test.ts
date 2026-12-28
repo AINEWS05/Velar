@@ -413,8 +413,26 @@ describe('runDoctor — local-activity check (2026-09-05)', () => {
     const check = result.checks.find((c) => c.id === 'local-activity')
     expect(check?.level).toBe('pass')
     expect(check?.message).toContain('not proof the agent stopped')
-    expect(check?.message).toContain('last 24h 2 judged critical (1 asked a person, 1 stopped without asking)')
+    expect(check?.message).toContain('last 24h 2 judged critical (1 stopped without asking, 1 asked a person (older versions))')
     expect(check?.message).not.toMatch(/asked for approval/)
+  })
+})
+
+describe('runDoctor — records for the dashboard (2026-12-27)', () => {
+  const check = async () => (await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })).checks.find((c) => c.id === 'report-queue')
+
+  it('says how many wait and how many the server refused', async () => {
+    writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
+    writeMatchingReceipt(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
+    expect(await check()).toEqual({ id: 'report-queue', level: 'pass', message: 'Records for the dashboard: 0 waiting to be sent, 0 removed because the server refused them (400).' })
+
+    const queue = path.join(tmpDir, '.velar', 'queue')
+    fs.mkdirSync(queue, { recursive: true })
+    fs.writeFileSync(path.join(queue, 'pending.jsonl'), '{"actionId":"w1"}\n{"actionId":"w2"}\n{"actionId":"w3"}\n')
+    fs.writeFileSync(path.join(queue, 'refused.jsonl'), '{"actionId":"a","at":"2026-12-27T01:00:00.000Z"}\n{"actionId":"b","at":"2026-12-27T02:00:00.000Z"}\n')
+    const found = await check()
+    expect(found?.level).toBe('warn')
+    expect(found?.message).toContain('3 waiting to be sent, 2 removed because the server refused them (400), the last one at 2026-12-27T02:00:00.000Z.')
   })
 })
 

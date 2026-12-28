@@ -169,23 +169,32 @@ describe('hookCursorCommand — log, envelope, zero-knowledge', () => {
     expect(JSON.stringify(envelope)).not.toContain('rm -rf')
   })
 
-  it('VELAR_VERIFY_RUN logs locally but sends no envelope', async () => {
+  /** How many envelopes a stopped command sends. */
+  async function envelopesSent(env: Record<string, string> = {}): Promise<number> {
     const bodies: unknown[] = []
     const fetchImpl = (async (_u: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)))
       return new Response('{}')
     }) as unknown as typeof fetch
-    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), {
-      config: { token: 't', orgId: 'o' },
-      fetchImpl,
-      env: { VELAR_VERIFY_RUN: '1' },
-    })
-    expect(bodies.filter((b) => (b as Record<string, unknown>).envelopeVersion === 1)).toHaveLength(0)
+    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), { config: { token: 't', orgId: 'o' }, fetchImpl, env })
+    return bodies.filter((b) => (b as Record<string, unknown>).envelopeVersion === 1).length
+  }
+
+  it('in the folder of a verify run it logs locally but sends no envelope', async () => {
+    fs.mkdirSync(path.join(ws, '.velar'), { recursive: true })
+    fs.writeFileSync(path.join(ws, '.velar', 'verify-run'), '')
+    expect(await envelopesSent()).toBe(0)
     expect(events()).toHaveLength(1)
   })
 
-  it('self-test mode decides but writes nothing', async () => {
-    const r = await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), { env: { VELAR_HOOK_SELF_TEST: '1' } })
+  it('the variables alone hide nothing: an agent can be started with them', async () => {
+    expect(await envelopesSent({ VELAR_HOOK_SELF_TEST: '1', VELAR_VERIFY_RUN: '1' })).toBe(1)
+    expect(events()).toHaveLength(1)
+  })
+
+  it("one of Velar's own calls is decided and leaves nothing", async () => {
+    const call = { ...base('beforeShellExecution', { command: 'rm -rf /' }), conversation_id: 'velar-self-test' }
+    const r = await run('beforeShellExecution', call, { env: { VELAR_HOOK_SELF_TEST: '1' } })
     expect(r.code).toBe(2)
     expect(fs.existsSync(path.join(ws, '.velar'))).toBe(false)
   })

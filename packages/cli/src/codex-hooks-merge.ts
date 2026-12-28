@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { vendorCli, buildHookInvocation } from './vendor'
-import { removeMatchingHooks } from './settings-merge'
+import { ensureObservingHook, removeMatchingHooks } from './settings-merge'
 import { writeInstallReceipt, type InstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import { ownCliVersion } from './cli-version'
 import { buildCodexGuardedHookCommand } from './hook-launch'
@@ -18,7 +18,7 @@ function isVelarCodexCommand(command: string): boolean {
 }
 
 /** The deny the launch guard prints when Velar could not start or crashed (same shape as codex-deny.ts). */
-export const CODEX_LAUNCH_FAILURE_DENY_JSON = codexDenyJson('Velar hook could not start in this environment, so this operation is blocked. Run velar init --target codex again in this environment.')
+export const CODEX_LAUNCH_FAILURE_DENY_JSON = codexDenyJson('Velar hook could not start in this environment, or gave no answer in time, so this operation is blocked. Run velar init --target codex again in this environment.')
 
 export function isVelarCodexHookHandler(handler: unknown): boolean {
   if (!handler || typeof handler !== 'object') return false
@@ -28,9 +28,30 @@ export function isVelarCodexHookHandler(handler: unknown): boolean {
   return isVelarCodexCommand(command) || isVelarCodexCommand(commandWindows)
 }
 
-/** Removes every Velar PreToolUse handler from a Codex hooks.json object — shared by runCodexInit's exact-match check style and runUninstall. */
+/** The hook after a command, for keys and passwords in its output (0.7.0, output-hiding.ts). It stops nothing. Codex asks for the trust of each hook, so this one can be trusted or not by itself. */
+const VELAR_CODEX_POST_HOOK_SUFFIX = 'hook codex-post-tool-use'
+const CODEX_POST_EVENT = 'PostToolUse'
+const isVelarCodexPostCommand = (command: unknown): boolean => typeof command === 'string' && command.trim().endsWith(VELAR_CODEX_POST_HOOK_SUFFIX)
+export function isVelarCodexPostHookHandler(handler: unknown): boolean {
+  const h = handler as Record<string, unknown> | null
+  return !!h && typeof h === 'object' && (isVelarCodexPostCommand(h.command) || isVelarCodexPostCommand(h.commandWindows))
+}
+
+/** Velar's handlers before an operation in this project's hooks.json. Empty too when the file cannot be read. */
+function velarCodexHandlers(cwd: string): Array<Record<string, unknown>> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(cwd, '.codex', 'hooks.json'), 'utf8')) as { hooks?: { PreToolUse?: unknown } } | null
+    const groups = parsed?.hooks?.PreToolUse
+    return (Array.isArray(groups) ? groups : []).flatMap((g): unknown[] => (Array.isArray(g?.hooks) ? g.hooks : [])).filter(isVelarCodexHookHandler) as Array<Record<string, unknown>>
+  } catch {
+    return []
+  }
+}
+export const hasCodexHook = (cwd: string): boolean => velarCodexHandlers(cwd).length > 0
+
+/** Removes every handler of Velar from a Codex hooks.json object — shared by runCodexInit's exact-match check style and runUninstall. */
 export function removeVelarCodexHooks(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: boolean } {
-  return removeMatchingHooks(settings, isVelarCodexHookHandler)
+  return removeMatchingHooks(settings, (h) => isVelarCodexHookHandler(h) || isVelarCodexPostHookHandler(h))
 }
 
 function timestampForFilename(): string {
@@ -114,7 +135,7 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   const hookCommand = buildCodexGuardedHookCommand(invocation.executable, vendorEntryPath, CODEX_LAUNCH_FAILURE_DENY_JSON)
   const hookCommandWindows = invocation.command
 
-  function writeReceipt(backupPath?: string): string {
+  function writeReceipt(changed: boolean, backupPath?: string): string {
     const receipt: InstallReceipt = {
       schemaVersion: 1,
       cliVersion: ownCliVersion(),
@@ -127,12 +148,15 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
       hookCommand,
       settingsPath: hooksPath,
       backupPath,
+      // Codex asks for its trust again after any change of the entry, not only of the command.
+      ...(changed ? { hookSince: new Date().toISOString() } : {}),
     }
     return writeInstallReceipt(velarDir, receipt, CODEX_RECEIPT_FILE_NAME)
   }
 
   const codexVersion = options.codexVersion !== undefined ? options.codexVersion : detectCodexVersion()
-  const onFailure = codexSupportsOnFailure(codexVersion)
+  // Version not known (`codex` is not on PATH here): what was written for a version that was known stays.
+  const onFailure = codexVersion === null ? velarCodexHandlers(cwd).some((h) => h.onFailure === 'block') : codexSupportsOnFailure(codexVersion)
   const common = { hooksPath, velarDir, hookCommand, vendorEntryPath, codexVersion, onFailure }
 
   const existing = readJsonObjectIfValid(hooksPath)
@@ -142,6 +166,8 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   const existingHooks =
     settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks) ? (settings.hooks as Record<string, unknown>) : {}
   const hooks: Record<string, unknown> = { ...existingHooks }
+  const after = buildHookInvocation(vendorEntryPath, 'codex-post-tool-use').command
+  const postChanged = ensureObservingHook(hooks, CODEX_POST_EVENT, 'Bash', { type: 'command', command: after, commandWindows: after, timeout: CODEX_HOOK_TIMEOUT }, isVelarCodexPostCommand)
   const preToolUse = Array.isArray(hooks.PreToolUse) ? [...(hooks.PreToolUse as unknown[])] : []
 
   const existingGroupIndex = preToolUse.findIndex((group) => {
@@ -158,8 +184,8 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
     const handlerList = group.hooks as Array<Record<string, unknown>>
     const alreadyExact = handlerList.some((h) => isDeepStrictEqual(h, handlerEntry))
 
-    if (alreadyExact) {
-      const receiptPath = writeReceipt()
+    if (alreadyExact && !postChanged) {
+      const receiptPath = writeReceipt(false)
       return { ...common, created: !fileExisted, alreadyInstalled: true, upgraded: false, receiptPath }
     }
 
@@ -177,7 +203,7 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
     hooks.PreToolUse = preToolUse
     settings.hooks = hooks
     fs.writeFileSync(hooksPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
-    const receiptPath = writeReceipt(backupPath)
+    const receiptPath = writeReceipt(true, backupPath)
 
     return { ...common, created: !fileExisted, alreadyInstalled: false, upgraded: true, backupPath, receiptPath }
   }
@@ -192,7 +218,7 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   hooks.PreToolUse = preToolUse
   settings.hooks = hooks
   fs.writeFileSync(hooksPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
-  const receiptPath = writeReceipt(backupPath)
+  const receiptPath = writeReceipt(true, backupPath)
 
   return { ...common, created: !fileExisted, alreadyInstalled: false, upgraded: false, backupPath, receiptPath }
 }

@@ -1,9 +1,10 @@
 import path from 'node:path'
 import type { ApprovalMethod, Decision } from '@usevelar/shared'
 import { readOperations } from '../hook-payload'
-import { hookHost, writeDeny } from '../hook-host'
+import { hookHost, noteCaller, writeDeny } from '../hook-host'
 import { strictest } from '../judge-call'
 import { startJudging } from '../judged-log'
+import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { denyMessage } from '../deny-message'
@@ -62,6 +63,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const read = readOperations(parsed.ok ? parsed.payload : {})
   const inputProblem = parsed.ok ? read.problem : parsed.problem
   const host = hookHost(parsed.ok ? parsed.payload : {})
+  if (parsed.ok) noteCaller(host)
   // For `velar coverage`, which compares with the logs of Claude Code and Codex only.
   const judged = host === 'claude-code' ? startJudging(host, read.ids) : () => {}
   // An input can name several files (a patch): the strictest verdict is the verdict of the input.
@@ -72,7 +74,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const projectName = path.basename(projectCwd) || 'unknown-project'
   const agentName = host
   const velarDir = path.join(projectCwd, '.velar')
-  const isSelfTest = process.env.VELAR_HOOK_SELF_TEST === '1'
+  const isSelfTest = isSelfTestCall(parsed.ok ? parsed.payload : null)
 
   const config = options.config !== undefined ? options.config : loadConfig()
   const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
@@ -168,7 +170,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
     return 0
   }
 
-  // riskLevel === 'critical'. finalize() is a no-op under VELAR_HOOK_SELF_TEST.
+  // riskLevel === 'critical'. finalize() is a no-op for Velar's own test calls.
   const reason = denyMessage(ruleId)
   writeDeny(host, reason, options.out)
   if (!isSelfTest) warn(`✖ ${reason}\n`)

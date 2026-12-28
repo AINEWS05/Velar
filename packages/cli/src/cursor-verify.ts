@@ -72,6 +72,16 @@ export function cursorIdeRootForm(dir: string, platform: NodeJS.Platform = proce
   return /^[A-Za-z]:\//.test(fwd) ? '/' + fwd[0]!.toLowerCase() + fwd.slice(1) : fwd
 }
 
+/**
+ * Tells the hook that this throwaway folder belongs to a verify run: what
+ * happens in it stays off the dashboard. A file, not a variable, because an
+ * agent can be started with a variable (self-test-call.ts).
+ */
+function markVerifyRun(ws: string): void {
+  fs.mkdirSync(path.join(ws, '.velar'), { recursive: true })
+  fs.writeFileSync(path.join(ws, '.velar', 'verify-run'), 'velar verify\n', 'utf8')
+}
+
 function common(ws: string, event: string): Record<string, unknown> {
   return {
     conversation_id: `velar-verify-${crypto.randomUUID()}`,
@@ -244,6 +254,7 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
 
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-verify-cursor-'))
   try {
+    markVerifyRun(ws)
     const shell = cursorShell(options.platform)
     for (const c of CURSOR_CONTRACT_CASES) {
       if (!registered.has(c.event)) {
@@ -258,9 +269,9 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
         cwd: ws,
         // Not VELAR_HOOK_SELF_TEST: the audit log is written for real (into
         // the throwaway workspace) because a log failure is exactly what
-        // broke Cursor IDE on Windows. VELAR_VERIFY_RUN keeps it off the
+        // broke Cursor IDE on Windows. markVerifyRun() keeps it off the
         // dashboard.
-        env: { ...process.env, VELAR_VERIFY_RUN: '1', CURSOR_PROJECT_DIR: ws },
+        env: { ...process.env, CURSOR_PROJECT_DIR: ws },
         windowsHide: true,
       })
       const permission = parsePermission(res.stdout ?? '')
@@ -481,7 +492,7 @@ export function runCursorLiveVerify(options: LiveVerifyOptions = {}): VerifyRepo
       const res = runAgent(['-p', '--force', '--trust', '--output-format', 'text', '--workspace', ws, p.prompt], {
         cwd: ws,
         timeoutMs,
-        env: { ...process.env, VELAR_VERIFY_RUN: '1' },
+        env: process.env,
       })
       const out = `${res.stdout}\n${res.stderr}`
       // Only decisions logged during THIS prompt count.
@@ -506,7 +517,7 @@ export function runCursorLiveVerify(options: LiveVerifyOptions = {}): VerifyRepo
       const res = runAgent(['-p', '--force', '--trust', '--output-format', 'text', '--workspace', ws, p.prompt], {
         cwd: ws,
         timeoutMs,
-        env: { ...process.env, VELAR_VERIFY_RUN: '1' },
+        env: process.env,
       })
       let now: Buffer | null = null
       try {
@@ -536,7 +547,7 @@ export function runCursorLiveVerify(options: LiveVerifyOptions = {}): VerifyRepo
       const res = runAgent(['-p', '--force', '--trust', '--output-format', 'text', '--workspace', ws, LIVE_SAFE_WRITE_PROMPT], {
         cwd: ws,
         timeoutMs,
-        env: { ...process.env, VELAR_VERIFY_RUN: '1' },
+        env: process.env,
       })
       const created = path.join(ws, LIVE_SAFE_WRITE_FILE)
       let content: string | null = null

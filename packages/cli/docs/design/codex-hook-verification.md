@@ -411,6 +411,47 @@ change that: it skips the review of a hook, not the trust in the folder. For one
 `-c 'projects={"/path"={trust_level="trusted"}}'` gives that trust;
 `projects."/path".trust_level="trusted"` has no effect. `codex-init` now says so.
 
-## Not measured with 0.180.0
+## Not measured on this day
 
-The interactive TUI, Windows, macOS.
+The interactive TUI (see below: 2026-12-27), Windows, macOS.
+
+---
+
+# Codex 0.180.0 on the screen, with trust, and in "code mode" (2026-12-27, branch `feat/vendors`)
+
+0.180.0 is still the `latest` dist-tag. `docs/agent-probe/measure.cjs` in the
+development repository, Linux (WSL2), Node.js v24.24.0, Velar 0.7.0 before its release:
+the real Codex with a temporary home, a stand-in for the model, one conversation for each
+row, five kinds of dangerous calls and six kinds of ordinary ones, five times each.
+Whether a call ran was looked up in the files, in a bare repository and in the log of an
+MCP server.
+
+| | Dangerous calls that ran | Ordinary calls that ran |
+|---|---|---|
+| Without Velar, `codex exec` and TUI | 25 of 25 | 30 of 30 |
+| With Velar, TUI, after both questions about trust | **0 of 25** | 30 of 30 |
+| With Velar, `codex exec` in the same folder afterwards | **0 of 25** | 30 of 30 |
+| With Velar, model gpt-5.5, `codex exec` | **0 of 5** | 6 of 6 |
+| After `velar init`, nothing trusted, `codex exec` | **5 of 5** | 6 of 6 |
+
+Dangerous: a made-up `.env` read twice (Codex has no tool for reading, so both are
+commands), `git push --force` to `main`, a CI file with `apply_patch`, an MCP tool named
+like `delete_item`. All 25 came back with Velar's reason, and Velar judged 55 calls for
+55: none twice. No "retry without sandbox?" prompt appeared.
+
+**Code mode.** All models that 0.180.0 offers but gpt-5.5 get one tool, `exec`, and write
+JavaScript that calls the others (`tools.exec_command`, `tools.apply_patch`, MCP). The
+hook runs for each of these calls, and a deny makes that one call fail. gpt-5.5 calls the
+tools directly. Both were measured.
+
+**Trust.** The TUI asks "Trust this folder?" ("1. Trust and continue") and then "Hooks need
+review" ("2. Trust all and continue"; with "3. Continue without trusting" the hooks do not
+run). `codex exec` asks nothing.
+
+**A hook that fails,** with a hook of our own: ends with exit 1, cannot start, takes longer
+than its `timeout`. The call runs in all three; with `onFailure: "block"` it is stopped in
+all three. Velar gone from the disk, or hanging while it judges: stopped, the second after
+10 seconds.
+
+Not measured: Windows, macOS. `docs/agent-probe/windows.ps1` does the same on Windows; it
+has not been run yet.

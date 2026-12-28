@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { wireOperationTypeSchema } from './wire-event'
 
 /**
- * Phase 2 approval-request wire contract. Same zero-knowledge rule as
+ * Not used by the CLI from 0.5.0 on: Velar asks nobody for approval.
+ *
+ * Phase 2 approval-request wire contract (0.4.x and earlier). Same zero-knowledge rule as
  * wire-event.ts: no file path, no command text, no prompt/content. The
  * Slack card is built server-side from `ruleId` + `ruleDescription` only.
  */

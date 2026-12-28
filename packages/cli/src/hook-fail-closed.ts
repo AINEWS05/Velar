@@ -27,6 +27,8 @@ export interface GuardedProcess {
 export interface HookFailClosedGuard {
   /** Records the hook's own decision: 0 allows; anything else is a deny (exit 2). Only this can lower the exit code. */
   settle(exitCode: number): void
+  /** Denies and ends the process now, unless it has decided (hook-time-limit.ts). */
+  stop(why: string): void
 }
 
 export function failClosedSignals(platform: NodeJS.Platform): NodeJS.Signals[] {
@@ -52,6 +54,11 @@ export interface HookFailClosedOptions {
    * exits 0 (as that host expects). false keeps exit 2.
    */
   emitDeny?: (reason: string) => boolean
+  /**
+   * For hosts that take exit code 2 but show the model only what is on stdout
+   * (Copilot CLI, Grok Build: hook-host.ts). The exit code stays 2.
+   */
+  tell?: (reason: string) => void
 }
 
 export function installHookFailClosed(
@@ -65,6 +72,7 @@ export function installHookFailClosed(
 
   /** The exit code for a deny: 0 when the deny was written as output (Codex), otherwise 2. */
   function denyCode(reason: string): number {
+    options.tell?.(reason)
     return options.emitDeny && options.emitDeny(reason) ? 0 : HOOK_DENY_EXIT_CODE
   }
 
@@ -99,6 +107,9 @@ export function installHookFailClosed(
       settled = true
       // Exit 1 is a non-blocking error to Claude Code — never let a hook end on it.
       proc.exitCode = exitCode === 0 ? 0 : denyCode('Velar blocked this operation.')
+    },
+    stop(why: string) {
+      if (!settled) denyAndExit(why)
     },
   }
 }

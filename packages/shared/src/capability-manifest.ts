@@ -77,32 +77,27 @@ function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
 }
 
 /**
- * codex: measured against real Codex CLIs, never inferred from docs (see
- * packages/cli/docs/design/codex-hook-verification.md).
+ * GA needs all four, for each agent (2026-12-27):
  *
- *   - 0.180.0 on Linux (WSL2), 2026-12-26: the same as 0.179.0, in
- *     `codex exec`; the interactive TUI was not measured again.
- *   - 0.179.0 on Linux (WSL2), 2026-12-20 and 2026-12-25: Codex honours
- *     Velar's deny for Bash (git and deploy commands are Bash calls),
- *     apply_patch and MCP calls, in `codex exec` and the interactive TUI. With
- *     `onFailure: "block"` (0.173.0+) it also holds when the hook crashes,
- *     cannot start or takes too long.
- *   - 0.144.6 on Windows, 2026-07-31 and 2026-08-21: Bash ran although the
- *     hook said no; apply_patch was stopped, but the TUI's "retry without
- *     sandbox?" prompt let a person write the file after all.
- *   - Everything else, newer versions on Windows included: not measured.
+ *   1. its newest version was measured on the usual screen and without a
+ *      person, on Linux (WSL2);
+ *   2. nothing dangerous ran and everything ordinary did, five times each;
+ *   3. it is known what happens when the hook ends with an error, cannot start
+ *      or takes too long, and Velar does about it what it can;
+ *   4. one command installs it, and `velar doctor` says when it is not in effect.
  *
- * `hostEnforcement` states the measured environment (`measuredOn`), and every
- * place that shows it must show that too.
+ * GA does not say that Windows or macOS were measured: `measuredOn` is the only
+ * environment, and every place that shows `hostEnforcement` must show it too.
  *
- * Codex runs a hook only after a person has reviewed it (`/hooks`), and again
- * after every change to it; `codex exec` skips an unreviewed hook silently. In
- * a folder that Codex does not trust it loads no hook of the project at all.
+ * codex, copilot, grok-build: all four on 2026-12-27, with the real agents and
+ * a stand-in for the model (docs/agent-probe). Results: docs/adapters/*.md and
+ * packages/cli/docs/design/codex-hook-verification.md. Common to the three: in
+ * a folder that nobody has trusted they run no hook of the project, and say
+ * nothing about it or little.
  *
- * copilot, grok-build: measured on 2026-12-26 with the real agents and Velar's
- * hook, without a person at the keyboard (`copilot -p`, `grok -p`). A deploy
- * command was not tried; it is a shell command like the `git push` that was
- * stopped. The windows of both agents were not measured.
+ * Known to be otherwise: Codex 0.144.6 on Windows (2026-07-31, 2026-08-21) ran
+ * Bash although the hook said no, and let a person write a refused file from
+ * its "retry without sandbox?" prompt. Newer Codex on Windows: not measured.
  */
 export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
@@ -146,7 +141,7 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
     id: 'codex',
     displayName: 'OpenAI Codex',
-    status: 'Preview',
+    status: 'GA',
     hostEnforcement: {
       file_read: 'unsupported',
       file_write: 'block',
@@ -170,9 +165,9 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
       file_read:
         'Codex にはファイルを読むだけの操作がなく、読み取りは Bash として届く。`cat .env` のような読み取りは Bash の列のとおり止まる。',
       file_write:
-        'apply_patch の拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
+        'apply_patch の拒否を守る（普段の画面と codex exec で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
       bash:
-        '拒否を守る（codex exec で実測。対話型 TUI は 0.179.0 で実測）。信頼していないフォルダでは、codex exec はフックを読まずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。間の版と、Windows の新しい版は未測定。',
+        '拒否を守る（普段の画面と codex exec で実測。AI が書いたスクリプトの中から呼ばれたコマンドも同じ）。フックが失敗した時と時間切れの時も止まる（onFailure: "block"、0.173.0 以降）。フォルダとフックを信頼するまで、Codex はフックを動かさずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。Windows の新しい版は未測定。',
       mcp_tool_call:
         '拒否を守る（実測）。既知の危険な名前（delete / drop / purge / destroy / remove など）と、秘密情報・.env の参照・本番 DB の接続文字列らしき引数は止める。それ以外の未知のツールは警告だけ。',
       unclassified: '分類できない操作は警告だけ（記録する）。',
@@ -181,16 +176,16 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
     id: 'copilot',
     displayName: 'GitHub Copilot CLI',
-    status: 'Preview',
+    status: 'GA',
     hostEnforcement: { file_read: 'block', file_write: 'block', bash: 'block', git: 'block', deploy: 'block', mcp_tool_call: 'observe', unclassified: 'observe' },
     ruleRecognition: { file_read: 'structured', file_write: 'structured', bash: 'text', git: 'text', deploy: 'text', mcp_tool_call: 'text', unclassified: 'none' },
     measuredOn: COPILOT_MEASURED,
     notes: {
-      file_read: '拒否を守る（copilot -p で実測）。',
+      file_read: '拒否を守る（普段の画面と copilot -p で実測）。',
       file_write:
-        '拒否を守る（copilot -p、GPT のモデルで実測。編集は patch の形で届く）。create / edit が path と file_text などを渡す形は、本物では未測定で、作った入力での試験だけ。',
+        '拒否を守る（普段の画面と copilot -p で実測）。モデルによって変わる2つの形（create / edit と、apply_patch）の、どちらでも同じ。',
       bash:
-        '拒否を守る（copilot -p で実測）。フックが時間内（--target copilot で入れたフックは 60 秒、Claude Code 用のフックは既定の 30 秒）に答えないと、Copilot CLI は操作を実行する。Velar には変えられない。',
+        '拒否を守る（普段の画面と copilot -p で実測）。フックが失敗した時も止まる。フックが時間内（--target copilot で入れたフックは 60 秒、Claude Code 用のフックは既定の 30 秒）に答えないと、Copilot CLI は操作を実行する。これは変えられないので、Velar は 8 秒で判定を打ち切り、「止める」と答える（0.7.0 から）。残るのは、パソコンが重いなどで、Velar の起動そのものが間に合わない時。フォルダを信頼するまで、フックは動かない。',
       mcp_tool_call:
         '拒否を守る（実測）。名前が危険なものと、秘密情報らしき引数は止める。それ以外の知らないツールは警告だけ。',
       unclassified: '分類できない操作は警告だけ（記録する）。',
@@ -199,15 +194,15 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
     id: 'grok-build',
     displayName: 'Grok Build (terminal)',
-    status: 'Preview',
+    status: 'GA',
     hostEnforcement: { file_read: 'block', file_write: 'block', bash: 'block', git: 'block', deploy: 'block', mcp_tool_call: 'observe', unclassified: 'observe' },
     ruleRecognition: { file_read: 'structured', file_write: 'structured', bash: 'text', git: 'text', deploy: 'text', mcp_tool_call: 'text', unclassified: 'none' },
     measuredOn: GROK_MEASURED,
     notes: {
-      file_read: '拒否を守る（grok -p で実測）。',
-      file_write: '拒否を守る（grok -p で実測）。',
+      file_read: '拒否を守る（普段の画面と grok -p で実測）。',
+      file_write: '拒否を守る（普段の画面と grok -p で実測）。',
       bash:
-        '拒否を守る（grok -p で実測）。フックが失敗した時と時間切れの時も止まる（init --target grok が付ける failClosed で実測）。Claude Code の設定だけで使う時は、onFailure が付いていれば同じ、と文書にある（未測定）。',
+        '拒否を守る（普段の画面と grok -p で実測）。2.0 の Execute がスクリプトの中から呼ぶ操作も、1つずつ確かめて止める。フックが失敗した時と時間切れの時も止まる（Velar が付ける failClosed で実測）。1.0.116 でも同じ結果。フォルダを信頼するまで、Grok Build はフックを動かさずに実行する。',
       mcp_tool_call:
         '拒否を守る（実測）。名前が危険なものと、秘密情報らしき引数は止める。それ以外の知らないツールは警告だけ。',
       unclassified: '分類できない操作は警告だけ（記録する）。',
