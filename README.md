@@ -57,14 +57,14 @@ From 0.5.1. None of them runs the commands it talks about, and nothing is sent.
 | Agent | State | |
 |---|---|---|
 | Claude Code | Supported | A stopped operation does not run |
-| Codex CLI | Supported | Measured with 0.180.0 on Linux (WSL2). On Windows an old version ran stopped commands anyway; newer ones are not measured there |
+| Codex CLI | Supported | Measured with 0.180.0 on Linux (WSL2). **On Windows, Velar 0.7.1 or later is needed**; only commands in `codex exec` are measured there |
 | GitHub Copilot CLI | Supported | Measured with 1.0.129 on Linux (WSL2) |
 | Grok Build, in the terminal | Supported | Measured with 2.0.25 and 1.0.116 on Linux (WSL2) |
 | Grok Build Agents Window (formerly Cursor) | Planned | Not measured |
 
 **In a folder that you have not trusted, Codex, Copilot CLI and Grok Build do not run the hook, and dangerous operations run too; `velar doctor` shows whether it is in effect.**
 
-"Supported": what Velar stops did not run, five times each, on the usual screen and without a person, and ordinary work went through. For Codex, Copilot CLI and Grok Build, other versions and systems are not measured. [What was measured](./docs/measured.md#with-the-real-agents), [limits](./docs/limits.md#agents)
+"Supported": what Velar stops did not run, five times each, on the usual screen and without a person, and ordinary work went through. For Codex, Copilot CLI and Grok Build, this was measured on Linux (WSL2); what the table does not name is not measured. [What was measured](./docs/measured.md#with-the-real-agents), [limits](./docs/limits.md#agents)
 
 `npx @usevelar/cli init` finds the ones you have and sets them all up (0.7.0). **Codex, Copilot CLI and Grok Build then need one step from you:** start each of them in the project and say that you trust the folder. Until then they run everything unchecked. This shows for each whether it is in effect:
 

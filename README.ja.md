@@ -57,14 +57,14 @@ npx @usevelar/cli explain "git push --force origin main"   # 当たるルール�
 | エージェント | 状態 | |
 |---|---|---|
 | Claude Code | 対応 | 止めた操作は実行されない |
-| Codex CLI | 対応 | 0.180.0 の Linux(WSL2)で実測。Windows では、古い版が、止めたコマンドを実行した。新しい版は未測定 |
+| Codex CLI | 対応 | 0.180.0 の Linux(WSL2)で実測。**Windows では、Velar 0.7.1 以降が要る。** Windows で測ったのは `codex exec` のコマンドだけ |
 | GitHub Copilot CLI | 対応 | 1.0.129 の Linux(WSL2)で実測 |
 | Grok Build(端末) | 対応 | 2.0.25 と 1.0.116 の Linux(WSL2)で実測 |
 | Grok Build の画面版(旧 Cursor) | 準備中 | 未測定 |
 
 **信頼していないフォルダでは、Codex、Copilot CLI、Grok Build はフックを動かさず、危険な操作もそのまま動くので、効いているかを `velar doctor` で確かめてください。**
 
-「対応」は、普段の画面と人のいない実行のそれぞれで、Velar が止めた操作が5回とも動かず、普段の操作は全部動いた、という意味です。Codex、Copilot CLI、Grok Build は、ほかの版と OS では未測定です。[測ったこと](./docs/measured.ja.md#本物のエージェントで)、[できないこと](./docs/limits.ja.md#エージェントごとの違い)
+「対応」は、普段の画面と人のいない実行のそれぞれで、Velar が止めた操作が5回とも動かず、普段の操作は全部動いた、という意味です。Codex、Copilot CLI、Grok Build でこう測ったのは Linux(WSL2)で、表に無いものは未測定です。[測ったこと](./docs/measured.ja.md#本物のエージェントで)、[できないこと](./docs/limits.ja.md#エージェントごとの違い)
 
 `npx @usevelar/cli init` は、入っているものを見つけて、全部に入れます(0.7.0)。**Codex、Copilot CLI、Grok Build では、あと1つだけ、することがあります。** プロジェクトの中でそれぞれを起動し、フォルダを信頼してください。それまでは、何も確かめずに操作を動かします。効いているかは、エージェントごとに1行で出ます。
 
