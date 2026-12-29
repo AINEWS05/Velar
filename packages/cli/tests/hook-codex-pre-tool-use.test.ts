@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -240,19 +240,18 @@ describe('hookCodexPreToolUseCommand — VELAR_HOOK_SELF_TEST=1', () => {
     expect(fs.existsSync(path.join(tmpDir, '.velar', 'events.jsonl'))).toBe(false)
   })
 
-  it('never calls fetch even when a config/token is present', async () => {
+  it('sends nothing even when a config/token is present', async () => {
     tmpDir = freshTmpDir()
     process.env.VELAR_HOOK_SELF_TEST = '1'
-    const fetchImpl = async (): Promise<Response> => {
-      throw new Error('fetch should never be called during a self-test')
-    }
+    const startSender = vi.fn()
     const code = await hookCodexPreToolUseCommand({
       input: stdinFrom(own(applyPatchEnvPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
-      fetchImpl,
+      startSender,
       emitDeny: () => true,
     })
     expect(code).toBe(0)
+    expect(startSender).not.toHaveBeenCalled()
   })
 })

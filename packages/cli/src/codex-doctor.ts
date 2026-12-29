@@ -67,7 +67,7 @@ async function outputHookCheck(cwd: string, known: CodexHookTrust | null | undef
 }
 
 /** `velar doctor` for a project with Velar's Codex hook; nothing for any other project. */
-export async function codexChecks(cwd: string, known: { version?: string | null; trust?: CodexHookTrust | null; postTrust?: CodexHookTrust | null } = {}): Promise<DoctorCheck[]> {
+export async function codexChecks(cwd: string, known: { version?: string | null; trust?: CodexHookTrust | null; postTrust?: CodexHookTrust | null; platform?: NodeJS.Platform } = {}): Promise<DoctorCheck[]> {
   const handler = codexHandler(cwd)
   if (!handler) return []
   if (typeof handler === 'string') {
@@ -80,6 +80,15 @@ export async function codexChecks(cwd: string, known: { version?: string | null;
   const state = `onFailure: "block": ${written ? 'on' : 'off'}`
   const again = 'Run `velar codex-init` again'
   const checks: DoctorCheck[] = []
+
+  // Written by 0.7.0 and older: PowerShell takes the quoted path for a text and starts nothing (hook-launch.ts).
+  if ((known.platform ?? process.platform) === 'win32' && String(handler.commandWindows ?? handler.command).startsWith('"')) {
+    checks.push({
+      id: 'codex-hook-starts',
+      level: 'fail',
+      message: `The Velar hook cannot start on Windows: an older Velar (0.7.0 or before) wrote it. ${written ? 'Codex therefore blocks every operation.' : 'Codex therefore runs every operation unchecked.'} ${again}, then review the hook in Codex.`,
+    })
+  }
 
   if (version === null) {
     checks.push({ id: 'codex-on-failure', level: 'warn', message: `Could not read the Codex version (\`codex --version\`). ${state}. It needs Codex ${CODEX_MIN_ON_FAILURE} or later.` })

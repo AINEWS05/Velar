@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { ownCliVersion } from './cli-version'
 import { denyOutput } from './hook-host'
-import { buildGuardedHookCommand, buildPlainHookCommand, hookLaunchFailureMessage } from './hook-launch'
+import { buildGuardedHookCommand, buildPlainHookCommand } from './hook-launch'
 import type { HookSelfTestTarget } from './hook-selftest'
 import { readInstallReceipt, removeInstallReceipt, writeInstallReceipt, type InstallReceipt } from './install-receipt'
 import { restoreOriginal, withoutEmptyHooks, type Clean } from './restore-file'
@@ -106,11 +106,11 @@ function entryFor(agent: HookAgent, entryPath: string, platform: NodeJS.Platform
       postEntry: { matcher: 'Bash', hooks: [{ type: 'command', command: after, timeout: GROK_HOOK_TIMEOUT }] },
     }
   }
-  const deny = denyOutput('copilot-cli', hookLaunchFailureMessage('?')) as string
-  const bash = buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash', deny)
+  const deny = (reason: string) => denyOutput('copilot-cli', reason) as string
+  const bash = buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'bash', deny, platform)
   return {
     command: bash,
-    entry: { type: 'command', bash, powershell: buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'powershell', deny), timeoutSec: COPILOT_HOOK_TIMEOUT },
+    entry: { type: 'command', bash, powershell: buildGuardedHookCommand(node, entryPath, 'pre-tool-use', 'powershell', deny, 'win32'), timeoutSec: COPILOT_HOOK_TIMEOUT },
     postEntry: {
       type: 'command',
       matcher: COPILOT_SHELL_TOOLS,

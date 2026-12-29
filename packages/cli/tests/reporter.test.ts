@@ -2,8 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { reportEvent, sendEvent, flushQueue } from '../src/reporter'
-import { readQueue, readRefused } from '../src/queue'
+import { flushReports, sendEvent, flushQueue } from '../src/reporter'
+import { reportEvent } from '../src/report-sender'
+import { appendToQueue, readQueue, readRefused } from '../src/queue'
 import type { ActionEnvelope } from '@usevelar/shared'
 
 let tmpDir: string
@@ -79,29 +80,33 @@ describe('sendEvent', () => {
   })
 })
 
-describe('reportEvent — queue-first, never throws', () => {
-  it('queues the event even when there is no config (not logged in)', async () => {
-    await reportEvent(tmpDir, null, fakeEvent('e1'))
+describe('reportEvent — what a hook does', () => {
+  it('writes the event into the queue and starts the sender, nothing else', () => {
+    const startSender = vi.fn()
+    reportEvent(tmpDir, fakeEvent('e1'), { startSender })
     expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['e1'])
+    expect(startSender).toHaveBeenCalledExactlyOnceWith(tmpDir)
   })
 
-  it('queues then immediately removes the event on a successful send', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue({ ok: true })
-    await reportEvent(tmpDir, CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)
-    expect(readQueue(tmpDir)).toEqual([])
-  })
-
-  it('leaves the event queued when the send fails — decision is unaffected either way', async () => {
-    const fetchImpl = vi.fn().mockRejectedValue(new Error('offline'))
-    await expect(reportEvent(tmpDir, CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)).resolves.toBeUndefined()
-    expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['e1'])
+  it('never throws: a sender that cannot be started, a queue that cannot be written', () => {
+    reportEvent(tmpDir, fakeEvent('e1'), {
+      startSender: () => {
+        throw new Error('EAGAIN')
+      },
+    })
+    expect(readQueue(tmpDir)).toHaveLength(1)
+    const file = path.join(tmpDir, 'a-file')
+    fs.writeFileSync(file, '')
+    const startSender = vi.fn()
+    reportEvent(file, fakeEvent('e2'), { startSender })
+    expect(startSender).not.toHaveBeenCalled()
   })
 })
 
 describe('flushQueue', () => {
   it('sends queued events oldest-first and removes each on success', async () => {
-    await reportEvent(tmpDir, null, fakeEvent('e1'))
-    await reportEvent(tmpDir, null, fakeEvent('e2'))
+    appendToQueue(tmpDir, fakeEvent('e1'))
+    appendToQueue(tmpDir, fakeEvent('e2'))
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true })
 
     const result = await flushQueue(tmpDir, CONFIG, fetchImpl as unknown as typeof fetch)
@@ -110,9 +115,9 @@ describe('flushQueue', () => {
   })
 
   it('stops at the first failure, leaving the rest queued in order', async () => {
-    await reportEvent(tmpDir, null, fakeEvent('e1'))
-    await reportEvent(tmpDir, null, fakeEvent('e2'))
-    await reportEvent(tmpDir, null, fakeEvent('e3'))
+    appendToQueue(tmpDir, fakeEvent('e1'))
+    appendToQueue(tmpDir, fakeEvent('e2'))
+    appendToQueue(tmpDir, fakeEvent('e3'))
 
     const fetchImpl = vi
       .fn()
@@ -126,10 +131,10 @@ describe('flushQueue', () => {
 
   it('passes over what belongs to another organization, and sends it after a login to that one', async () => {
     const other = (id: string) => ({ ...fakeEvent(id), tenantId: 'org_old' })
-    await reportEvent(tmpDir, null, other('old1'))
-    await reportEvent(tmpDir, null, fakeEvent('new1'))
-    await reportEvent(tmpDir, null, other('old2'))
-    await reportEvent(tmpDir, null, fakeEvent('new2'))
+    appendToQueue(tmpDir, other('old1'))
+    appendToQueue(tmpDir, fakeEvent('new1'))
+    appendToQueue(tmpDir, other('old2'))
+    appendToQueue(tmpDir, fakeEvent('new2'))
     // The server's own answer to a record of another organization.
     const server = (org: string) =>
       vi.fn().mockImplementation(async (_url: string, init: { body: string }) =>
@@ -149,7 +154,7 @@ describe('flushQueue', () => {
     const server = (status: number, bad: string[]) =>
       vi.fn().mockImplementation(async (_url: string, init: { body: string }) => (bad.includes(JSON.parse(init.body).actionId) ? { ok: false, status, json: async () => ({ error: 'invalid_payload' }) } : { ok: true, status: 200 })) as unknown as typeof fetch
     const queue = async (...ids: string[]) => {
-      for (const id of ids) await reportEvent(tmpDir, null, fakeEvent(id))
+      for (const id of ids) appendToQueue(tmpDir, fakeEvent(id))
     }
 
     it('400: takes it out, counts it and goes on', async () => {
@@ -162,10 +167,12 @@ describe('flushQueue', () => {
       expect(kept).toEqual([['actionId', 'at'], ['actionId', 'at']])
     })
 
-    it('the next record goes out through reportEvent, and the count adds up', async () => {
-      await queue('e1')
-      await reportEvent(tmpDir, CONFIG, fakeEvent('e2'), server(400, ['e1']))
-      await reportEvent(tmpDir, CONFIG, fakeEvent('e3'), server(400, ['e3']))
+    it('the next record goes out as well, and the count adds up', async () => {
+      const soon = Date.now() + 10_000
+      await queue('e1', 'e2')
+      expect(await flushReports(tmpDir, CONFIG, server(400, ['e1']), soon)).toBe(true)
+      await queue('e3')
+      expect(await flushReports(tmpDir, CONFIG, server(400, ['e3']), soon)).toBe(true)
       expect(readQueue(tmpDir)).toEqual([])
       expect(readRefused(tmpDir).count).toBe(2)
     })

@@ -71,13 +71,11 @@ function wrongSupport(all: Texts, manifest: readonly AdapterCapability[]): strin
 const understood = (text: string, a: AdapterCapability) => statements(text).filter((s) => NAMES[a.id].test(s) && STATED.some(([status, re]) => status === a.status && re.test(s))).length
 
 /**
- * What the site says otherwise. The site belongs to another branch while 0.7.0
- * is made, and shows what is published, so its copy of the manifest was left
- * alone (docs/plan/vendors-progress.md). When the site has the new manifest,
- * the test below fails until this list is empty. Until then the pages of the
- * site are held against the copy of the site.
+ * What the site says otherwise. Empty since the site shows 0.7.0. While a
+ * version is made on another branch than the site, the agents that differ stand
+ * here, and the pages of the site are held against the copy of the site.
  */
-const SITE_BEHIND: string[] = ['codex', 'copilot', 'grok-build']
+const SITE_BEHIND: string[] = []
 const siteManifest = async () => ((await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'apps/web/lib/velar-api/capability-manifest.ts')).href)) as { CAPABILITY_MANIFEST: readonly AdapterCapability[] }).CAPABILITY_MANIFEST
 
 describe('support', () => {

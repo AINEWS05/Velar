@@ -12,6 +12,7 @@ import { evaluate } from '@usevelar/rules'
 import { Readable } from 'node:stream'
 import { hookCodexPreToolUseCommand } from '../src/commands/hook-codex-pre-tool-use'
 import { runDoctor } from '../src/doctor'
+import { noSender } from './sending'
 
 let tmp: string
 beforeEach(() => {
@@ -169,6 +170,17 @@ describe('velar doctor for Codex', () => {
     expect(await codexChecks(tmp, { version: '0.179.0', trust: 'trusted' })).toEqual([])
   })
 
+  it('Windows: says that the line of 0.7.0 and older starts nothing, and what that means', async () => {
+    const starts = async (platform: NodeJS.Platform) => (await codexChecks(project(), { version: '0.179.0', trust: 'trusted', platform })).find((c) => c.id === 'codex-hook-starts')
+    init('0.179.0')
+    expect(await starts('win32')).toBeUndefined()
+    edit((h) => (h.commandWindows = '"C:\\n\\node.exe" "C:\\v\\index.js" hook codex-pre-tool-use'))
+    expect(await starts('linux')).toBeUndefined()
+    expect(await starts('win32')).toMatchObject({ level: 'fail', message: expect.stringContaining('blocks every operation') })
+    edit((h) => delete h.onFailure)
+    expect(await starts('win32')).toMatchObject({ level: 'fail', message: expect.stringContaining('runs every operation unchecked') })
+  })
+
   it('shows the version, onFailure and the trust', async () => {
     init('0.179.0')
     const c = await run('0.179.0', 'trusted')
@@ -221,7 +233,7 @@ describe('MCP calls in Codex', () => {
       input: Readable.from([JSON.stringify({ tool_name: 'mcp__crm__export_contacts', tool_input: {}, cwd: tmp })]) as never,
       cwd: tmp,
       config: { apiBaseUrl: 'http://127.0.0.1:1', orgId: 'o', token: 't', unclassifiedToolRisk: risk } as never,
-      fetchImpl: (async () => new Response('{}')) as never,
+      startSender: noSender,
       warn: () => {},
       emitDeny: () => (denied = true),
     })

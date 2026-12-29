@@ -5,7 +5,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { codexDenyJson, emitCodexDeny, resetCodexDenyForTests } from '../src/codex-deny'
 import { buildCodexGuardedHookCommand } from '../src/hook-launch'
-import { CODEX_LAUNCH_FAILURE_DENY_JSON, isVelarCodexHookHandler } from '../src/codex-hooks-merge'
+import { isVelarCodexHookHandler } from '../src/codex-hooks-merge'
 
 /**
  * fix/codex-deny-protocol (2026-12-20): Velar's Codex deny is JSON
@@ -43,11 +43,6 @@ describe('codexDenyJson / emitCodexDeny', () => {
       }),
     ).toBe(false)
   })
-
-  it('the launch-failure deny has no single quote (it sits inside sh single quotes)', () => {
-    expect(CODEX_LAUNCH_FAILURE_DENY_JSON).not.toContain("'")
-    expect(JSON.parse(CODEX_LAUNCH_FAILURE_DENY_JSON).hookSpecificOutput.permissionDecision).toBe('deny')
-  })
 })
 
 describe.skipIf(process.platform === 'win32')('Codex launch guard through sh', () => {
@@ -64,7 +59,7 @@ describe.skipIf(process.platform === 'win32')('Codex launch guard through sh', (
   const oldDeny = script('old-deny', 'process.stderr.write("blocked\\n"); process.exit(2)')
 
   function run(executable: string, entry: string) {
-    const cmd = buildCodexGuardedHookCommand(executable, entry, CODEX_LAUNCH_FAILURE_DENY_JSON)
+    const cmd = buildCodexGuardedHookCommand(executable, entry)
     return spawnSync('sh', ['-c', cmd], { input: '{}', encoding: 'utf8' })
   }
 
@@ -91,12 +86,11 @@ describe.skipIf(process.platform === 'win32')('Codex launch guard through sh', (
     const r = run(exe, entry)
     expect(r.status).toBe(0)
     expect(parseDeny(r.stdout).permissionDecision).toBe('deny')
-    expect(r.stderr).toMatch(/Velar hook could not start in this environment, or gave no answer in time \(exit \d+\)/)
+    expect(r.stderr).toMatch(/Velar hook could not start in this environment \(exit \d+\)/)
   })
 
   it('every form is recognised as the Velar Codex hook (upgrade, uninstall, verify)', () => {
-    const guarded = buildCodexGuardedHookCommand('/n', '/v', CODEX_LAUNCH_FAILURE_DENY_JSON)
-    expect(isVelarCodexHookHandler({ command: guarded })).toBe(true)
+    for (const form of ['bash', 'powershell'] as const) expect(isVelarCodexHookHandler({ command: buildCodexGuardedHookCommand('/n', '/v', form) })).toBe(true)
     expect(isVelarCodexHookHandler({ command: '"/n" "/v" hook codex-pre-tool-use' })).toBe(true)
     expect(isVelarCodexHookHandler({ command: '"/n" "/v" hook pre-tool-use' })).toBe(false)
     expect(isVelarCodexHookHandler({ command: '"/n" "/v" hook pre-tool-use || { c=$?; exit 2; }' })).toBe(false)

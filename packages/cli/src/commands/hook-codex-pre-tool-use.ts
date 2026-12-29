@@ -5,8 +5,8 @@ import { classifyCodexPayload } from '../adapters/codex-classify'
 import { startJudging } from '../judged-log'
 import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
-import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
-import { reportEvent, REPORT_BUDGET_MS, type FetchFn } from '../reporter'
+import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
+import { reportEvent } from '../report-sender'
 import { buildActionEnvelope } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
 import { emitCodexDeny } from '../codex-deny'
@@ -23,8 +23,8 @@ export interface CodexHookOptions {
   warn?: (msg: string) => void
   /** Defaults to loadConfig() (reads ~/.velar/config.json) — override in tests. */
   config?: VelarConfig | null
-  /** Defaults to global fetch — override in tests to avoid real network calls. */
-  fetchImpl?: FetchFn
+  /** What is started once a record was written for the dashboard — override in tests. */
+  startSender?: (velarDir: string) => void
   /** Writes Codex's JSON deny to stdout (codex-deny.ts); returns false when it could not. Override in tests. */
   emitDeny?: (reason: string) => boolean
 }
@@ -40,15 +40,14 @@ export interface CodexHookOptions {
  *   deny         -> JSON `permissionDecision: "deny"` on stdout, exit 0
  *                   (exit 2 only if stdout could not be written)
  * On Linux, Codex 0.179.0 enforced this for Bash, apply_patch and MCP calls
- * in `codex exec` and the interactive TUI. Codex 0.144.6 (Windows) did not enforce Bash
- * denies (2026-07/08 notes); Windows is not measured. See
+ * in `codex exec` and the interactive TUI; on Windows, 0.144.6, 0.173.0 and
+ * 0.180.0 did for shell commands in `codex exec` (2026-12-29). See
  * packages/cli/docs/design/codex-hook-verification.md.
  */
 export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {}): Promise<number> {
   const hookStartedAt = Date.now()
   const warn = options.warn ?? ((msg: string) => process.stderr.write(msg))
   const emitDeny = options.emitDeny ?? ((reason: string) => emitCodexDeny(reason))
-  const fetchImpl = options.fetchImpl ?? fetch
 
   // Unreadable input (hook-input.ts) is denied, never judged, and logged without any detail of it.
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
@@ -67,7 +66,6 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   const isSelfTest = isSelfTestCall(payload)
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   async function finalize(params: { decision: Decision; ruleId: string; riskLevel: 'allow' | 'warn' | 'critical' }): Promise<void> {
     if (isSelfTest) return
@@ -87,7 +85,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
       await recordLifecycleMilestone(velarDir, 'first_real_critical_block', { tenantId: config?.orgId, projectName })
     }
 
-    if (config && reporterConfig) {
+    if (config) {
       const envelope = buildActionEnvelope({
         tenantId: config.orgId,
         velarDir,
@@ -102,7 +100,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
         durationMs: Date.now() - hookStartedAt,
         resultStatus: 'decided',
       })
-      await reportEvent(velarDir, reporterConfig, envelope, fetchImpl, warn, Date.now() + REPORT_BUDGET_MS)
+      reportEvent(velarDir, envelope, { warn, startSender: options.startSender })
     }
   }
 

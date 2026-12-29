@@ -45,10 +45,12 @@ describe('runCodexInit — creating hooks.json', () => {
     const handler = written.hooks.PreToolUse[0].hooks[0]
     expect(handler.command).toBe(result.hookCommand)
     // POSIX: launch guard that prints the JSON deny and exits 0 when Velar does not answer 0.
-    expect(handler.command).toMatch(/hook codex-pre-tool-use \|\| \{ c=\$\?; printf '%s\\n' '\{"hookSpecificOutput".*"permissionDecision":"deny".*\}'; echo ".*velar init.*" >&2; exit 0; \}$/)
-    // Windows: the plain call (which shell Codex uses there is not documented).
-    expect(handler.commandWindows.endsWith('hook codex-pre-tool-use')).toBe(true)
-    expect(handler.commandWindows).not.toContain('||')
+    expect(handler.command).toMatch(/hook codex-pre-tool-use \|\| \{ c=\$\?; if .*printf '%s\\n' '\{"hookSpecificOutput".*"permissionDecision":"deny".*\}'; echo ".*velar init.*" >&2; fi; exit 0; \}$/)
+    // Windows: Codex gives the line to PowerShell, where a quoted path without `&` is only a text (0.7.1).
+    expect(handler.commandWindows).toMatch(/^& "[^"]+" "[^"]+" hook codex-pre-tool-use; \$c = \$LASTEXITCODE; if \(\$c -ne 0\) .*"permissionDecision":"deny".*; exit 0$/)
+    const [after] = written.hooks.PostToolUse[0].hooks
+    expect(after.command).toMatch(/^"[^"]+" "[^"]+" hook codex-post-tool-use$/)
+    expect(after.commandWindows).toBe(`& ${after.command}`)
   })
 
   it('writes a Codex-specific install receipt, separate from the Claude one', () => {

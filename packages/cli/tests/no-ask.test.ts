@@ -9,9 +9,8 @@ import { hookPreToolUseCommand } from '../src/commands/hook-pre-tool-use'
 import { hookCodexPreToolUseCommand } from '../src/commands/hook-codex-pre-tool-use'
 import { hookCursorCommand } from '../src/commands/hook-cursor'
 import { denyMessage } from '../src/deny-message'
-import { buildActionEnvelope, computeProjectPseudonym } from '../src/wire-mapper'
-import { appendToQueue } from '../src/queue'
-import { REPORT_BUDGET_MS } from '../src/reporter'
+import { computeProjectPseudonym } from '../src/wire-mapper'
+import { noSender, sendQueued } from './sending'
 import type { VelarConfig } from '../src/config'
 
 /**
@@ -47,7 +46,6 @@ type Agent = 'claude-code' | 'codex' | 'cursor'
 const AGENTS: Agent[] = ['claude-code', 'codex', 'cursor']
 interface Extra {
   config?: VelarConfig | null
-  fetchImpl?: typeof fetch
 }
 
 function events(): Array<Record<string, unknown>> {
@@ -60,7 +58,7 @@ async function judge(agent: Agent, command: string, extra: Extra = {}): Promise<
   const warn = (t: string) => void (said += t)
   const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((t) => ((said += String(t)), true))
   const input = (p: Record<string, unknown>) => Readable.from([JSON.stringify({ cwd: ws, ...p })])
-  const common = { cwd: ws, config: null, warn, ...extra }
+  const common = { cwd: ws, config: null, warn, startSender: noSender, ...extra }
   try {
     let denied: boolean
     if (agent === 'claude-code') {
@@ -149,7 +147,8 @@ describe('an organization that connected Slack approvals gets the same answer', 
       urls.push(String(url)),
       new Response(JSON.stringify({ approvalId: 'a1', status: 'approved', slackPosted: true, approverId: 'U1', tempAllow: null }), { status: 200 })
     )) as unknown as typeof fetch
-    for (const agent of AGENTS) expect({ agent, denied: (await judge(agent, command, { config, fetchImpl })).denied }).toEqual({ agent, denied: true })
+    for (const agent of AGENTS) expect({ agent, denied: (await judge(agent, command, { config })).denied }).toEqual({ agent, denied: true })
+    await sendQueued(ws, config, fetchImpl)
     expect(urls.filter((u) => u.includes('/approvals'))).toEqual([])
     expect(urls.length).toBeGreaterThan(0) // reported, though
     expect(events().every((e) => e.approvalMethod === 'none' && e.decision === 'blocked')).toBe(true)
@@ -163,8 +162,7 @@ describe('an organization that connected Slack approvals gets the same answer', 
       path.join(ws, '.velar', 'temp-allows.json'),
       JSON.stringify([{ ruleId: 'env-file-protection', projectName, expiresAt: new Date(Date.now() + 600_000).toISOString() }, { ruleId: 'bash-env-file-reference', projectName, expiresAt: new Date(Date.now() + 600_000).toISOString() }]),
     )
-    const fetchImpl = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch
-    for (const agent of AGENTS) expect((await judge(agent, 'cat .env', { config, fetchImpl })).denied).toBe(true)
+    for (const agent of AGENTS) expect((await judge(agent, 'cat .env', { config })).denied).toBe(true)
   })
 })
 
@@ -212,23 +210,6 @@ describe('nothing that goes wrong ends as an allow', () => {
     })
   })
 
-  it('a long report queue on a slow connection does not use up the host’s time limit before the deny (Codex)', async () => {
-    const velarDir = path.join(ws, '.velar')
-    const config = { orgId: 'org_test', token: 'vlr_test', apiBaseUrl: 'https://api.test' } as VelarConfig
-    for (let i = 0; i < 40; i++) {
-      appendToQueue(
-        velarDir,
-        buildActionEnvelope({ tenantId: 'org_test', velarDir, projectName: 'p', agentName: 'codex', operation: { operationType: 'bash', command: `ls ${i}` }, matchedRuleId: 'default-allow', riskLevel: 'allow', decision: 'allowed', approvalMethod: 'none', requestedAt: Date.now(), durationMs: 1, resultStatus: 'decided' }),
-      )
-    }
-    let now = Date.now()
-    const start = now
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
-    // Every request succeeds, after one second.
-    const fetchImpl = (async () => ((now += 1000), new Response('{}', { status: 200 }))) as unknown as typeof fetch
-    expect((await judge('codex', 'rm -rf /', { config, fetchImpl })).denied).toBe(true)
-    expect(now - start).toBeLessThan(REPORT_BUDGET_MS + 5000)
-  })
 })
 
 describe('what a "command output as a value" record holds', () => {
@@ -240,12 +221,13 @@ describe('what a "command output as a value" record holds', () => {
     const fetchImpl = (async (_url: string, init?: RequestInit) => (bodies.push(String(init?.body)), new Response('{}', { status: 200 }))) as unknown as typeof fetch
     const config = { orgId: 'org_test', token: 'vlr_test', apiBaseUrl: 'https://api.test' } as VelarConfig
     for (const agent of AGENTS) {
-      const v = await judge(agent, command, { config, fetchImpl })
+      const v = await judge(agent, command, { config })
       expect(v).toMatchObject({ denied: false, rule: 'command-output-as-value' })
       expect(v.said).not.toContain(SECRET)
     }
     const log = fs.readFileSync(path.join(ws, '.velar', 'events.jsonl'), 'utf8')
     expect(events().every((e) => e.riskLevel === 'warn' && e.decision === 'warned')).toBe(true)
+    await sendQueued(ws, config, fetchImpl)
     for (const text of [log, ...bodies]) {
       expect(text).not.toContain(SECRET)
       expect(text).not.toContain('git log')

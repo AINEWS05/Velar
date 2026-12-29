@@ -7,6 +7,7 @@ import { hookCursorCommand, buildCursorResponse } from '../src/commands/hook-cur
 import { classifyCursorPayload } from '../src/adapters/cursor-classify'
 import { actionEnvelopeSchema } from '@usevelar/shared'
 import { describeCrash } from '../src/index'
+import { noSender, sendQueued } from './sending'
 
 let ws: string
 beforeEach(() => {
@@ -111,7 +112,7 @@ describe('hookCursorCommand — decisions per gated event', () => {
 
   it('unknown tools are allowed only when the org explicitly set unclassifiedToolRisk: "warn"', async () => {
     const config = { token: 't', orgId: 'org', unclassifiedToolRisk: 'warn' as const }
-    const r = await run('preToolUse', base('preToolUse', { tool_name: 'BrandNewTool', tool_input: {} }), { config, fetchImpl: async () => new Response('{}') })
+    const r = await run('preToolUse', base('preToolUse', { tool_name: 'BrandNewTool', tool_input: {} }), { config, startSender: noSender })
     expect(r.response.permission).toBe('allow')
   })
 })
@@ -156,10 +157,9 @@ describe('hookCursorCommand — log, envelope, zero-knowledge', () => {
       bodies.push(JSON.parse(String(init.body)))
       return new Response('{}', { status: 200 })
     }) as unknown as typeof fetch
-    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), {
-      config: { token: 't', orgId: 'org-1' },
-      fetchImpl,
-    })
+    const config = { token: 't', orgId: 'org-1' }
+    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), { config, startSender: noSender })
+    await sendQueued(ws, config, fetchImpl)
     const envelope = bodies.find((b) => (b as Record<string, unknown>).envelopeVersion === 1)
     expect(envelope).toBeTruthy()
     const parsed = actionEnvelopeSchema.parse(envelope)
@@ -176,7 +176,9 @@ describe('hookCursorCommand — log, envelope, zero-knowledge', () => {
       bodies.push(JSON.parse(String(init.body)))
       return new Response('{}')
     }) as unknown as typeof fetch
-    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), { config: { token: 't', orgId: 'o' }, fetchImpl, env })
+    const config = { token: 't', orgId: 'o' }
+    await run('beforeShellExecution', base('beforeShellExecution', { command: 'rm -rf /' }), { config, startSender: noSender, env })
+    await sendQueued(ws, config, fetchImpl)
     return bodies.filter((b) => (b as Record<string, unknown>).envelopeVersion === 1).length
   }
 

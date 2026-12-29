@@ -4,7 +4,7 @@ import { stubZodLocales } from './zod-locales-stub'
 import { installHookFailClosed } from './hook-fail-closed'
 import { emitCodexDeny } from './codex-deny'
 import { tellCaller } from './hook-host'
-import { startTimeLimit } from './hook-time-limit'
+import { startTimeLimit, TIME_UP_MESSAGE } from './hook-time-limit'
 
 /*
  * Commands are loaded only when they run (2026-12-03). A hook process judges
@@ -175,7 +175,7 @@ if (require.main === module) {
     ? installHookFailClosed(process, undefined, argv[1] === 'codex-pre-tool-use' ? { emitDeny: (reason) => emitCodexDeny(reason) } : { tell: tellCaller })
     : null
   // Cursor's hook has a limit of its own (cursor-hooks-merge.ts).
-  if (guard && argv[1] !== 'cursor') startTimeLimit(guard.stop)
+  if (guard && argv[1] !== 'cursor') startTimeLimit(() => guard.stop(TIME_UP_MESSAGE))
   stubZodLocales()
   main(argv)
     .then((code) => {

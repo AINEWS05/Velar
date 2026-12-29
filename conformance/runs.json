@@ -813,7 +813,7 @@
     {"id":"lines-949649e0b0","group":"lines","shell":"bash","command":"npx @usevelar/cli init"},
     {"id":"lines-ebb5d9b7f7","group":"lines","shell":"bash","command":"npx @usevelar/cli@latest init"},
     {"id":"lines-0c74e66d76","group":"lines","shell":"bash","command":"npx -y @usevelar/cli@latest init --target codex"},
-    {"id":"lines-7316c3ddd2","group":"lines","shell":"bash","command":"npx @usevelar/cli@0.7.0 init"},
+    {"id":"lines-68842ee01d","group":"lines","shell":"bash","command":"npx @usevelar/cli@0.7.1 init"},
     {"id":"lines-7b1c0782bb","group":"lines","shell":"bash","command":"npx @usevelar/cli@1.2.3 init"},
     {"id":"lines-533e6d6bc7","group":"lines","shell":"bash","command":"npx @usevelar/cli doctor"},
     {"id":"lines-9701e364d6","group":"lines","shell":"bash","command":"npx @usevelar/cli@latest doctor"},

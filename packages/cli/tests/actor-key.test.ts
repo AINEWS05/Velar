@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActionEnvelope } from '@usevelar/shared'
 import { computeActor, withKeyedActor } from '../src/actor-key'
 import { appendToQueue } from '../src/queue'
-import { flushQueue, reportEvent } from '../src/reporter'
+import { flushQueue, flushReports } from '../src/reporter'
 import { buildLifecycleEvent, recordLifecycleMilestone } from '../src/lifecycle'
 
 let home: string
@@ -118,9 +118,11 @@ describe('events queued by an older version', () => {
       urls.push(url)
       return { ok: true }
     }) as unknown as typeof fetch
-    await reportEvent(velarDir, config, event('unknown'), fetchImpl)
+    appendToQueue(velarDir, event('unknown'))
+    await flushReports(velarDir, config, fetchImpl, Date.now() + 10_000)
     expect(urls).toEqual(['https://velar.test/api/v1/events', 'https://velar.test/api/v1/lifecycle'])
-    await reportEvent(velarDir, config, event('unknown'), fetchImpl)
+    appendToQueue(velarDir, event('unknown'))
+    await flushReports(velarDir, config, fetchImpl, Date.now() + 10_000)
     expect(urls).toHaveLength(3)
   })
 
@@ -128,7 +130,8 @@ describe('events queued by an older version', () => {
     const velarDir = path.join(home, 'project', '.velar')
     await recordLifecycleMilestone(velarDir, 'init_success', { tenantId: 'org_1', projectName: 'p' })
     const fetchImpl = vi.fn(async () => ({ ok: true })) as unknown as typeof fetch
-    await reportEvent(velarDir, config, event('unknown'), fetchImpl, undefined, Date.now() - 1)
+    appendToQueue(velarDir, event('unknown'))
+    expect(await flushReports(velarDir, config, fetchImpl, Date.now() - 1)).toBe(false)
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 

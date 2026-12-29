@@ -5,20 +5,16 @@ import { vendorCli, buildHookInvocation } from './vendor'
 import { ensureObservingHook, removeMatchingHooks } from './settings-merge'
 import { writeInstallReceipt, type InstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import { ownCliVersion } from './cli-version'
-import { buildCodexGuardedHookCommand } from './hook-launch'
-import { codexDenyJson } from './codex-deny'
+import { buildCodexGuardedHookCommand, buildPlainHookCommand } from './hook-launch'
 import { codexSupportsOnFailure, detectCodexVersion } from './codex-version'
 
 const VELAR_CODEX_HOOK_SUFFIX = 'hook codex-pre-tool-use'
-/** The launch-guarded form (fix/codex-deny-protocol) has `|| { … }` after the subcommand. */
-const VELAR_CODEX_HOOK_PATTERN = /(^|[\s"])hook codex-pre-tool-use(\s*$|\s*\|\|)/
+/** The launch-guarded form (fix/codex-deny-protocol) has `|| { … }` after the subcommand, the one for PowerShell `; …`. */
+const VELAR_CODEX_HOOK_PATTERN = /(^|[\s"])hook codex-pre-tool-use(\s*$|\s*\|\||\s*;)/
 
 function isVelarCodexCommand(command: string): boolean {
   return command.trim().endsWith(VELAR_CODEX_HOOK_SUFFIX) || VELAR_CODEX_HOOK_PATTERN.test(command)
 }
-
-/** The deny the launch guard prints when Velar could not start or crashed (same shape as codex-deny.ts). */
-export const CODEX_LAUNCH_FAILURE_DENY_JSON = codexDenyJson('Velar hook could not start in this environment, or gave no answer in time, so this operation is blocked. Run velar init --target codex again in this environment.')
 
 export function isVelarCodexHookHandler(handler: unknown): boolean {
   if (!handler || typeof handler !== 'object') return false
@@ -107,11 +103,11 @@ export const CODEX_HOOK_TIMEOUT = 15
  *
  * Capability scope: Codex 0.179.0 enforced this hook's deny for Bash,
  * apply_patch and MCP calls on Linux (2026-12-25); Codex 0.144.6 ran Bash
- * anyway, and Windows is not measured — see
- * docs/design/codex-hook-verification.md. `command` carries a launch guard
- * (hook-launch.ts) so a hook that cannot start still denies on macOS/Linux;
- * `commandWindows` is the plain call. `onFailure: "block"` (Codex 0.173.0+,
- * codex-version.ts) also covers a hook that takes too long.
+ * anyway on Windows — see docs/design/codex-hook-verification.md. Both lines,
+ * `command` for macOS and Linux and `commandWindows` for PowerShell, carry a
+ * launch guard (hook-launch.ts), so a hook that cannot start still denies.
+ * `onFailure: "block"` (Codex 0.173.0+, codex-version.ts) also covers a hook
+ * that takes too long.
  *
  * Guarantees mirror settings-merge.ts's runInit: never touches unrelated
  * hook events or handlers in hooks.json, idempotent, self-healing across
@@ -130,10 +126,9 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   const vendorResult = vendorCli({ vendorBaseDir: options.vendorBaseDir, cliRoot: options.vendorCliRoot })
   const { entryPath: vendorEntryPath, entryFingerprint } = vendorResult
   const invocation = buildHookInvocation(vendorEntryPath, 'codex-pre-tool-use')
-  // command (macOS/Linux, run by sh): launch-guarded. commandWindows: the plain call — Codex's docs do not
-  // say which shell runs hooks on Windows, so no shell syntax is added there (not measured on Windows).
-  const hookCommand = buildCodexGuardedHookCommand(invocation.executable, vendorEntryPath, CODEX_LAUNCH_FAILURE_DENY_JSON)
-  const hookCommandWindows = invocation.command
+  // `command` is run by sh on macOS and Linux, `commandWindows` by PowerShell (hook-launch.ts).
+  const hookCommand = buildCodexGuardedHookCommand(invocation.executable, vendorEntryPath)
+  const hookCommandWindows = buildCodexGuardedHookCommand(invocation.executable, vendorEntryPath, 'powershell')
 
   function writeReceipt(changed: boolean, backupPath?: string): string {
     const receipt: InstallReceipt = {
@@ -166,8 +161,8 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   const existingHooks =
     settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks) ? (settings.hooks as Record<string, unknown>) : {}
   const hooks: Record<string, unknown> = { ...existingHooks }
-  const after = buildHookInvocation(vendorEntryPath, 'codex-post-tool-use').command
-  const postChanged = ensureObservingHook(hooks, CODEX_POST_EVENT, 'Bash', { type: 'command', command: after, commandWindows: after, timeout: CODEX_HOOK_TIMEOUT }, isVelarCodexPostCommand)
+  const after = (form: 'bash' | 'powershell') => buildPlainHookCommand(invocation.executable, vendorEntryPath, 'codex-post-tool-use', form)
+  const postChanged = ensureObservingHook(hooks, CODEX_POST_EVENT, 'Bash', { type: 'command', command: after('bash'), commandWindows: after('powershell'), timeout: CODEX_HOOK_TIMEOUT }, isVelarCodexPostCommand)
   const preToolUse = Array.isArray(hooks.PreToolUse) ? [...(hooks.PreToolUse as unknown[])] : []
 
   const existingGroupIndex = preToolUse.findIndex((group) => {

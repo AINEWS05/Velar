@@ -2,6 +2,33 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.1 (2026-12-29)
+
+**Run `npx @usevelar/cli@latest init` again in each project to get it.** The hook of a project runs its own copy of Velar, so an update of the package alone changes nothing there. Codex: start `codex` in the project afterwards and trust the hooks again.
+
+### Fixed: operations were blocked although Velar had allowed them
+
+**In 0.7.0, with an account connected (`velar login`), every operation was blocked while the dashboard could not be reached and the network gave no answer.** Without an account it did not happen: then nothing is sent.
+
+- **What went wrong.** After its decision the hook sent the record to the dashboard before it ended, and gave up after 1.5 seconds. Giving up does not end a question to a name server: the process stayed for about 10 seconds. The time limit that was new in 0.7.0 ended it then, and a hook that is ended blocks. So an ordinary `npm test` was blocked after 10 seconds, while the local log said `allowed`. The message told you to run `velar init` again, which did not help. With 0.6.0 the same operation waited for about 10 seconds and then ran.
+- **Now the hook uses no network.** It writes the record into a queue on your computer and starts another program that sends it. The hook does not wait for that program, and if it cannot be started, the answer stays the same and the record waits. There is one such program for each project at a time, it ends itself after 20 seconds, and after a failure the next one starts 30 seconds later at the earliest. This holds for the hooks of all agents, before and after an operation.
+- **Measured** on 2026-12-29, Linux (WSL2), Node.js 24.24.0, with a name server that does not answer, a server that cannot be reached, and a server that takes the connection and says nothing. 0.7.0: `npm test` blocked after 10.1 seconds in all three. 0.7.1: it goes through after 0.2 to 0.3 seconds. `rm -rf ~`, which is only judged here and never run, is stopped by both.
+- What has not changed: when Velar has not decided in time, the operation is blocked.
+
+### Fixed: Codex on Windows
+
+**The hook that Velar wrote for Codex on Windows never started.** Codex gives the line to PowerShell, and Velar had written it in a form that PowerShell takes for a text and not for a program. We had not measured Windows, and `velar init` reported success. What followed depended on the version of Codex:
+
+- **Codex 0.173.0 or later: every operation was blocked,** ordinary ones too, with "PreToolUse hook failed". Measured with Codex 0.180.0 and Velar 0.6.0 and 0.7.0.
+- **Older Codex, or when `init` could not read its version: nothing was checked, and dangerous operations ran.** Measured with Codex 0.144.6 and Velar 0.6.0 and 0.7.0: a command that prints a made-up `.env` ran, and nothing was written to the log. Versions 0.5.0 to 0.5.2 wrote the same line; they were not measured.
+
+Now the line starts the hook, and if the hook cannot start or ends with an error, the operation is blocked with a reason. Measured on 2026-12-29 on Windows 11, Node.js 24.14.0, with Codex 0.180.0, 0.173.0 and 0.144.6 (`codex exec`, a stand-in for the model): ordinary commands ran, and the one that reads a made-up `.env` did not. File changes, MCP calls and the usual screen were not measured on Windows. `velar doctor` on Windows says when the old line is still there.
+
+### Changed
+
+- **A check that took too long now says so:** "Not because it is dangerous: the check did not finish in time. Try the same operation again." The advice to run `velar init` again stays for a hook that cannot start. Windows cannot always tell the two apart, so there the message names both.
+- Records that wait for the dashboard could be lost when several hooks wrote at the same moment. The queue is now locked while it is rewritten.
+
 ## 0.7.0 (2026-12-28)
 
 Run `npx @usevelar/cli@latest init` again in each project to get it. It now does this for all your agents at once. Codex: start `codex` in the project afterwards and trust the hooks again.

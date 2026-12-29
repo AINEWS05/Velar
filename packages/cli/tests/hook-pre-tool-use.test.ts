@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { hookPreToolUseCommand } from '../src/commands/hook-pre-tool-use'
 import { computeProjectPseudonym } from '../src/wire-mapper'
+import { noSender, sendQueued } from './sending'
 
 let tmpDir: string
 
@@ -224,28 +225,27 @@ describe('hookPreToolUseCommand — VELAR_HOOK_SELF_TEST=1 (used by `velar init`
 
   it('never reports to the dashboard even when a config/token is present', async () => {
     process.env.VELAR_HOOK_SELF_TEST = '1'
-    const fetchImpl = async (): Promise<Response> => {
-      throw new Error('fetch should never be called during a self-test')
-    }
+    const startSender = vi.fn()
     const code = await hookPreToolUseCommand({
       input: stdinFrom(own(envExampleReadPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
-      fetchImpl,
+      startSender,
     })
     expect(code).toBe(0)
+    expect(startSender).not.toHaveBeenCalled()
   })
 
   it('answers a critical-risk payload with exit 2 and sends nothing', async () => {
+    const startSender = vi.fn()
     process.env.VELAR_HOOK_SELF_TEST = '1'
     const code = await hookPreToolUseCommand({
       input: stdinFrom(own(envProductionReadPayload)),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test' },
-      fetchImpl: async () => {
-        throw new Error('fetch should never be called during a self-test')
-      },
+      startSender,
     })
+    expect(startSender).not.toHaveBeenCalled()
     expect(code).toBe(2)
     expect(fs.existsSync(path.join(tmpDir, '.velar', 'events.jsonl'))).toBe(false)
   })
@@ -320,9 +320,7 @@ describe('hookPreToolUseCommand — MCP tool calls (2026-08-01, closes the "MCP 
       input: stdinFrom({ tool_name: 'mcp__weather__get_forecast', tool_input: { city: 'Tokyo' } }),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test', mcpUnknownToolRisk: 'critical' },
-      fetchImpl: async () => {
-        throw new Error('network unavailable — blocked')
-      },
+      startSender: noSender,
     })
     expect(code).toBe(2)
     const [event] = readEvents()
@@ -334,9 +332,7 @@ describe('hookPreToolUseCommand — MCP tool calls (2026-08-01, closes the "MCP 
       input: stdinFrom({ tool_name: 'mcp__notion__delete_page', tool_input: {} }),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test', mcpUnknownToolRisk: 'warn' },
-      fetchImpl: async () => {
-        throw new Error('network unavailable')
-      },
+      startSender: noSender,
     })
     expect(code).toBe(2)
     const [event] = readEvents()
@@ -364,9 +360,7 @@ describe('hookPreToolUseCommand — MCP tool calls (2026-08-01, closes the "MCP 
       input: stdinFrom({ tool_name: 'SomeFutureBuiltinTool', tool_input: {} }),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test', unclassifiedToolRisk: 'critical' },
-      fetchImpl: async () => {
-        throw new Error('network unavailable — blocked')
-      },
+      startSender: noSender,
     })
     expect(code).toBe(2)
     const [event] = readEvents()
@@ -378,9 +372,7 @@ describe('hookPreToolUseCommand — MCP tool calls (2026-08-01, closes the "MCP 
       input: stdinFrom({ tool_name: 'SomeFutureBuiltinTool', tool_input: {} }),
       cwd: tmpDir,
       config: { token: 'vlr_test', orgId: 'org_test', mcpUnknownToolRisk: 'critical' },
-      fetchImpl: async () => {
-        throw new Error('network unavailable')
-      },
+      startSender: noSender,
     })
     expect(code).toBe(2)
     const [event] = readEvents()
@@ -423,17 +415,19 @@ describe('hookPreToolUseCommand — nothing sent for a stopped operation names t
   it('denies at once and sends only the salted pseudonym — no approval request, no folder name', async () => {
     const revealingCwd = path.join(tmpDir, REVEALING_FOLDER_NAME)
     fs.mkdirSync(revealingCwd)
+    const config = { orgId: 'org_test123', token: 'vlr_test_token', apiBaseUrl: 'https://api.velar.test' }
     const sent: { url: string; body: string }[] = []
     const code = await hookPreToolUseCommand({
       input: stdinFrom(envProductionReadPayload),
       cwd: revealingCwd,
-      config: { orgId: 'org_test123', token: 'vlr_test_token', apiBaseUrl: 'https://api.velar.test' },
-      fetchImpl: (async (url: string, init?: RequestInit) => {
-        sent.push({ url: String(url), body: String(init?.body) })
-        return { ok: true, json: async () => ({ ok: true }) } as Response
-      }) as unknown as typeof fetch,
+      config,
+      startSender: noSender,
     })
     expect(code).toBe(2)
+    await sendQueued(revealingCwd, config, (async (url: string, init?: RequestInit) => {
+      sent.push({ url: String(url), body: String(init?.body) })
+      return { ok: true, json: async () => ({ ok: true }) } as Response
+    }) as unknown as typeof fetch)
     expect(sent.length).toBeGreaterThan(0)
     expect(sent.filter((r) => r.url.includes('/approvals'))).toEqual([])
     for (const r of sent) expect(r.url + r.body).not.toContain(REVEALING_FOLDER_NAME)

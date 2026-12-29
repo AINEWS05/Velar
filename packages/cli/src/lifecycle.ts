@@ -7,6 +7,7 @@ import type { LifecycleEvent } from '@usevelar/shared'
 import { computeActor, withKeyedActor } from './actor-key'
 import { computeProjectPseudonym } from './wire-mapper'
 import { ownCliVersion } from './cli-version'
+import { whileLocked } from './file-lock'
 import type { ReporterConfig, FetchFn } from './reporter'
 
 /**
@@ -85,7 +86,7 @@ function writeLifecycleQueue(velarDir: string, items: LifecycleEvent[]): void {
 function appendToLifecycleQueue(velarDir: string, event: LifecycleEvent): void {
   const qPath = lifecycleQueuePath(velarDir)
   fs.mkdirSync(path.dirname(qPath), { recursive: true })
-  fs.appendFileSync(qPath, JSON.stringify(event) + '\n', 'utf8')
+  whileLocked(qPath, () => fs.appendFileSync(qPath, JSON.stringify(event) + '\n', 'utf8'))
 }
 
 export function buildLifecycleEvent(
@@ -147,8 +148,9 @@ export async function flushLifecycleQueue(velarDir: string, config: ReporterConf
     // Of another organization: it waits for a login to that one, like the events in reporter.ts.
     if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
     if (Date.now() >= deadline || (await post(config, item, fetchImpl)) === 'failed') return
+    if (!fs.existsSync(lifecycleQueuePath(velarDir))) return
     // Read again: another hook may have added one in the meantime.
-    writeLifecycleQueue(velarDir, readLifecycleQueue(velarDir).filter((e) => e.eventId !== item.eventId))
+    whileLocked(lifecycleQueuePath(velarDir), () => writeLifecycleQueue(velarDir, readLifecycleQueue(velarDir).filter((e) => e.eventId !== item.eventId)))
   }
 }
 

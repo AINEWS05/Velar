@@ -4,8 +4,8 @@ import { evaluate } from '@usevelar/rules'
 import type { Decision, NormalizedOperation, RiskLevel } from '@usevelar/shared'
 import { classifyCursorPayload, type CursorGatedEvent } from '../adapters/cursor-classify'
 import { appendVelarEvent } from '../log'
-import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
-import { reportEvent, type FetchFn } from '../reporter'
+import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
+import { reportEvent } from '../report-sender'
 import { buildActionEnvelope } from '../wire-mapper'
 import { denyMessage } from '../deny-message'
 import { isSelfTestCall } from '../self-test-call'
@@ -29,15 +29,14 @@ export interface CursorHookOptions {
   output?: (text: string) => void
   warn?: (msg: string) => void
   config?: VelarConfig | null
-  fetchImpl?: FetchFn
+  /** What is started once a record was written for the dashboard — override in tests. */
+  startSender?: (velarDir: string) => void
   env?: NodeJS.ProcessEnv
   /** Overrides the project directory resolved from the payload (tests). */
   cwd?: string
   now?: () => number
 }
 
-/** Upper bound on time spent reporting to the dashboard AFTER the decision is printed. The hooks.json entry's `timeout` (see cursor-hooks-merge.ts) is set well above this; exceeding it would trip failClosed and deny. */
-export const CURSOR_REPORT_BUDGET_MS = 3000
 const DEDUPE_TTL_MS = 60_000
 const DEDUPE_FILE = 'cursor-dedupe.json'
 
@@ -138,7 +137,6 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   const hookStartedAt = now()
   const warn = options.warn ?? ((msg: string) => process.stderr.write(msg))
   const output = options.output ?? ((text: string) => process.stdout.write(text))
-  const fetchImpl = options.fetchImpl ?? fetch
   const env = options.env ?? process.env
 
   let rawBuf: Buffer | null = Buffer.alloc(0)
@@ -170,7 +168,6 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   if (!isSelfTest) recordCursorShape(velarDir, event ?? String(eventArg ?? ''), payload, now(), { ...stdinMeta, parsed })
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   const language = () => chooseLanguage({ env }).language
 
@@ -274,9 +271,8 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   // evidence, and a throwaway workspace must not reach the dashboard.
   if (logged && !isVerifyRun) {
     try {
-      const deadline = hookStartedAt + CURSOR_REPORT_BUDGET_MS
       await recordLifecycleMilestone(velarDir, 'first_real_decision', { tenantId: config?.orgId, projectName })
-      if (config && reporterConfig) {
+      if (config) {
         const envelope = buildActionEnvelope({
           tenantId: config.orgId,
           velarDir,
@@ -292,7 +288,7 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
           durationMs: now() - hookStartedAt,
           resultStatus: 'decided',
         })
-        await reportEvent(velarDir, reporterConfig, envelope, fetchImpl, warn, deadline)
+        reportEvent(velarDir, envelope, { warn, startSender: options.startSender })
       }
     } catch {
       // Reporting is best effort; the local log already holds the record.

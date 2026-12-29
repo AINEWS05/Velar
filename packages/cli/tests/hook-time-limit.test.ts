@@ -5,10 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { denyOutput } from '../src/hook-host'
 import { buildCodexGuardedHookCommand, buildGuardedHookCommand } from '../src/hook-launch'
-import { ANSWER_WITHIN_MS, END_AFTER_MS } from '../src/hook-time-limit'
+import { ANSWER_WITHIN_MS, END_AFTER_MS, TIME_UP_MESSAGE } from '../src/hook-time-limit'
 import { COPILOT_DEFAULT_TIMEOUT, COPILOT_HOOK_TIMEOUT } from '../src/agent-hooks'
-import { CODEX_HOOK_TIMEOUT, CODEX_LAUNCH_FAILURE_DENY_JSON } from '../src/codex-hooks-merge'
-import { REPORT_BUDGET_MS } from '../src/reporter'
+import { CODEX_HOOK_TIMEOUT } from '../src/codex-hooks-merge'
 
 /**
  * Copilot CLI runs the operation when a hook takes too long (0.7.0). So the
@@ -59,9 +58,9 @@ function hookThat(name: string, body: string, limits: { answerWithinMs: number; 
     `const { installHookFailClosed } = ${from('hook-fail-closed.js')}
 const { tellCaller, noteCaller } = ${from('hook-host.js')}
 const { emitCodexDeny } = ${from('codex-deny.js')}
-const { startTimeLimit } = ${from('hook-time-limit.js')}
+const { startTimeLimit, TIME_UP_MESSAGE } = ${from('hook-time-limit.js')}
 const guard = installHookFailClosed(process, undefined, ${codex ? '{ emitDeny: (r) => emitCodexDeny(r) }' : '{ tell: tellCaller }'})
-startTimeLimit(guard.stop, ${JSON.stringify(limits)})
+startTimeLimit(() => guard.stop(TIME_UP_MESSAGE), ${JSON.stringify(limits)})
 ;(async () => { ${body} })().then((code) => guard.settle(code))
 `,
   )
@@ -74,8 +73,6 @@ describe('the limits', () => {
     expect(END_AFTER_MS).toBeLessThanOrEqual(shortest - 5000)
     expect(END_AFTER_MS * 2).toBeLessThan(COPILOT_DEFAULT_TIMEOUT * 1000)
     expect(ANSWER_WITHIN_MS).toBeLessThan(END_AFTER_MS)
-    // An operation that was judged must not be blocked because the report took its time.
-    expect(REPORT_BUDGET_MS + 2 * 1500).toBeLessThan(ANSWER_WITHIN_MS)
   })
 })
 
@@ -85,19 +82,19 @@ describe.concurrent('a hook that does not come to an end', { timeout: 30_000 }, 
   it('waits for something: the agent gets the refusal in its own form', async () => {
     const r = await run(process.execPath, [hookThat('waits', `noteCaller('copilot-cli'); await new Promise(() => setInterval(() => {}, 1000))`, soon)], '')
     expect(r.code).toBe(2)
-    expect(JSON.parse(r.stdout)).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('did not finish within') })
+    expect(JSON.parse(r.stdout)).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: TIME_UP_MESSAGE })
   })
 
   it('waits for something, Codex: a refusal on stdout and exit 0', async () => {
     const r = await run(process.execPath, [hookThat('waits-codex', 'await new Promise(() => setInterval(() => {}, 1000))', soon, true)], '')
     expect(r.code).toBe(0)
-    expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(JSON.parse(r.stdout).hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: TIME_UP_MESSAGE })
   })
 
   it('never comes back from judging: a second thread ends it', async () => {
     const r = await run(process.execPath, [hookThat('loops', 'for (;;);', { answerWithinMs: 200, endAfterMs: 900 })], '')
+    // The two ends that the line of the shell knows (hook-launch.ts).
     expect(posix ? r.signal : r.code).toBe(posix ? 'SIGKILL' : 1)
-    expect(r.stderr).toContain('gave no answer')
   })
 
   it('has decided in time: the limits change nothing, and do not keep it waiting', async () => {
@@ -112,16 +109,17 @@ describe.concurrent('a hook that does not come to an end', { timeout: 30_000 }, 
 
   it.skipIf(!posix)('loops, started with the command that Velar writes: every agent is told to block', async () => {
     const looping = hookThat('loops-guarded', 'for (;;);', { answerWithinMs: 200, endAfterMs: 900 })
-    const deny = denyOutput('copilot-cli', 'x') as string
+    const deny = (reason: string) => denyOutput('copilot-cli', reason) as string
     const copilot = await run('bash', ['-c', buildGuardedHookCommand(process.execPath, looping, 'pre-tool-use', 'bash', deny)], '')
     expect(copilot.code).toBe(2)
-    expect(JSON.parse(copilot.stdout)).toMatchObject({ permissionDecision: 'deny' })
+    expect(JSON.parse(copilot.stdout)).toEqual({ permissionDecision: 'deny', permissionDecisionReason: TIME_UP_MESSAGE })
     const claude = await run('sh', ['-c', buildGuardedHookCommand(process.execPath, looping, 'pre-tool-use', 'bash')], '')
     expect(claude.code).toBe(2)
-    expect(claude.stderr).toContain('gave no answer in time (exit 137)')
-    const codex = await run('sh', ['-c', buildCodexGuardedHookCommand(process.execPath, looping, CODEX_LAUNCH_FAILURE_DENY_JSON)], '')
+    expect(claude.stderr).toContain(TIME_UP_MESSAGE)
+    expect(claude.stderr).not.toContain('could not start')
+    const codex = await run('sh', ['-c', buildCodexGuardedHookCommand(process.execPath, looping)], '')
     expect(codex.code).toBe(0)
-    expect(JSON.parse(codex.stdout).hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(JSON.parse(codex.stdout).hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: TIME_UP_MESSAGE })
   })
 })
 
@@ -138,11 +136,11 @@ describe.concurrent('the built CLI, with its real limits', { timeout: 30_000 }, 
     fs.mkdirSync(path.join(project, '.git'), { recursive: true })
     fs.writeFileSync(path.join(project, '.env'), 'NOT_A_SECRET=1\n')
     execFileSync('mkfifo', [path.join(project, '.gitignore')])
-    const deny = denyOutput('copilot-cli', 'x') as string
+    const deny = (reason: string) => denyOutput('copilot-cli', reason) as string
     const command = buildGuardedHookCommand(process.execPath, CLI, 'pre-tool-use', 'bash', deny)
     const r = await run('bash', ['-c', command], copilotCall('git add -A', project), project)
     expect(r.code).toBe(2)
-    expect(JSON.parse(r.stdout)).toMatchObject({ permissionDecision: 'deny' })
+    expect(JSON.parse(r.stdout)).toEqual({ permissionDecision: 'deny', permissionDecisionReason: TIME_UP_MESSAGE })
     expect(r.ms).toBeGreaterThan(ANSWER_WITHIN_MS)
     expect(r.ms).toBeLessThan(END_AFTER_MS + 5000)
   })

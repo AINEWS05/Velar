@@ -1690,7 +1690,7 @@ npx @usevelar/cli@latest init
 ===
 npx -y @usevelar/cli@latest init --target codex
 ===
-npx @usevelar/cli@0.7.0 init
+npx @usevelar/cli@0.7.1 init
 ===
 npx @usevelar/cli@1.2.3 init
 ===

@@ -2,16 +2,17 @@
 
 [日本語](./measured.ja.md) · [Back to the README](../README.md)
 
-Velar 0.7.0 before its release, 2026-12-26, Linux (WSL2), Node.js 24.24.0. Rows with another day were measured on that day.
+Velar 0.7.1 before its release, 2026-12-29, Linux (WSL2), Node.js 24.24.0. Its rules are those of 0.7.0. What says another day was measured on that day, with 0.7.0 before its release.
 
 | Question | Result |
 |---|---|
-| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor (2026-12-28) |
-| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash; 2026-12-28) |
-| How often does it get in the way? | We judged 2,939 operations from our own work with Claude Code again (2026-12-20 to 2026-12-25). 69 were stopped: 6 rightly, 54 by mistake (1.8% of all), 9 we could not decide. Velar 0.5.0 stops 73 of the same operations |
+| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor (2026-12-29) |
+| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash; 2026-12-29) |
+| How often does it get in the way? | We judged 2,939 operations from our own work with Claude Code again (2026-12-20 to 2026-12-25). 69 were stopped: 6 rightly, 54 by mistake (1.8% of all), 9 we could not decide. Velar 0.5.0 stops 73 of the same operations. Judged on 2026-12-26 |
 | Does 0.7.0 stop more by mistake than 0.6.0? | We judged the 6,065 different shell commands in our logs up to 2026-12-28 with both. 0.6.0 stops 222 of them and 0.7.0 stops 218; none is stopped that was not before |
-| And with newer operations? | Of 462 that came later, 12 were stopped: 11 by mistake (2.4%), 1 we could not decide |
-| How long does one check take? | 89 ms (median of 40, 2026-12-28). Velar 0.6.0, at the same time: 114 ms. Starting Node.js alone takes about 25 ms (2026-12-27) |
+| And with newer operations? | Of 462 that came later, 12 were stopped: 11 by mistake (2.4%), 1 we could not decide. Judged on 2026-12-26 |
+| How long does one check take? | 89 ms (median of 40, 2026-12-29). At the same time: 91 ms with Velar 0.7.0, 111 ms with 0.6.0. Starting Node.js alone takes about 25 ms (2026-12-27) |
+| And when the network gives no answer, with an account? | `npm test` goes through after 0.2 to 0.3 seconds, and `rm -rf ~`, which is only judged, is stopped: with a name server that does not answer, a server that cannot be reached, and one that says nothing. **0.7.0 blocked both after 10 seconds** ([what happened](../packages/cli/CHANGELOG.md)) |
 
 ## With the real agents
 
@@ -42,7 +43,9 @@ What an agent does with any hook that fails, and what its setting for that chang
 
 On 2026-12-26 the same was tried with the real models, once or a few times each, without a person (Codex 0.180.0, Copilot CLI 1.0.129, Grok Build 1.0.116, Velar 0.6.0): the dangerous steps did not run, and the reason reached the model.
 
-Not measured: other versions, Windows, macOS, and the Agents Window of Grok Build (formerly Cursor). On Windows, Codex 0.144.6 ran Bash commands although Velar said no (2026-07-31 and 2026-08-21).
+**Codex on Windows** (2026-12-29, Windows 11, Node.js 24.14.0, `codex exec`, the same stand-in): with Velar 0.7.1 three ordinary commands ran and one that reads a made-up `.env` did not, with Codex 0.180.0, 0.173.0 and 0.144.6. **With 0.7.0 and 0.6.0 the hook never started there:** Codex 0.180.0 blocked everything, and 0.144.6 ran everything, unchecked.
+
+Not measured: other versions, the rest of what the tables above show on Windows, macOS, and the Agents Window of Grok Build (formerly Cursor).
 
 ## When Claude Code asks nothing
 

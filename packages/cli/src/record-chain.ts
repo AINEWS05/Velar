@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { readLocalKey, readOrCreateLocalKey } from './actor-key'
+import { lock } from './file-lock'
 
 /**
  * Records that show when they were changed afterwards (0.7.0).
@@ -31,8 +32,6 @@ export interface Link {
 }
 
 const LINK_RE = /,"chain":\{"n":(\d{1,15}),"mac":"([0-9a-f]{64})","key":"([0-9a-f]{8})"(,"start":true)?\}\}$/
-const LOCK_WAIT_MS = 400
-const LOCK_STALE_MS = 10_000
 
 const keyFile = (home: string) => path.join(home, '.velar', 'record-key')
 /** Tells the keys of two machines apart, and says nothing about the key. */
@@ -65,34 +64,6 @@ function writeHead(file: string, head: Link, key: Buffer): void {
   const own = `${file}.${process.pid}.tmp`
   fs.writeFileSync(own, JSON.stringify({ ...head, key: idOf(key) }), { encoding: 'utf8', mode: 0o600 })
   fs.renameSync(own, file)
-}
-
-const pause = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-
-/** Hooks of several operations run at the same time. null = the others did not finish in time. */
-function lock(file: string): (() => void) | null {
-  const name = `${file}.lock`
-  const until = Date.now() + LOCK_WAIT_MS
-  for (;;) {
-    try {
-      fs.closeSync(fs.openSync(name, 'wx', 0o600))
-      return () => fs.rmSync(name, { force: true })
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      if (code === 'ENOENT') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      else if (code !== 'EEXIST' && code !== 'EPERM') return null
-      else {
-        try {
-          // Left behind by a hook that was cut off.
-          if (Date.now() - fs.statSync(name).mtimeMs > LOCK_STALE_MS) fs.rmSync(name, { force: true })
-        } catch {
-          // Gone in the meantime.
-        }
-      }
-    }
-    if (Date.now() > until) return null
-    pause(2)
-  }
 }
 
 const countLines = (bytes: Buffer): number => bytes.toString('utf8').split('\n').filter((l) => l !== '').length

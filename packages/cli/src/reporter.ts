@@ -1,7 +1,8 @@
+import fs from 'node:fs'
 import type { ActionEnvelope } from '@usevelar/shared'
 import { withKeyedActor } from './actor-key'
 import { flushLifecycleQueue } from './lifecycle'
-import { appendToQueue, readQueue, recordRefused, removeFromQueue } from './queue'
+import { askEvidenceQueuePath, readQueue, recordRefused, removeFromQueue } from './queue'
 
 export interface ReporterConfig {
   apiBaseUrl: string
@@ -13,14 +14,6 @@ export interface ReporterConfig {
 export type FetchFn = typeof fetch
 
 const SEND_TIMEOUT_MS = 1500
-
-/**
- * How long one hook call may spend emptying the report queue. A host stops a
- * hook that runs past its own limit (Codex: 15s in the entry Velar writes)
- * and may then run the operation, so a long queue on a slow connection must
- * not use that time up. What is left stays queued for the next call.
- */
-export const REPORT_BUDGET_MS = 3000
 
 /**
  * `refused`: the server answered 400. It read the record and does not take this
@@ -51,29 +44,18 @@ export async function sendEvent(config: ReporterConfig, event: ActionEnvelope, f
 }
 
 /**
- * Reports one event: durably queues it first (a synchronous, fast local
- * write — never lost even if the process is killed a moment later), then
- * makes one best-effort, bounded-timeout attempt to flush the whole queue.
- *
- * This function never throws and never affects the already-finalized local
- * allow/block decision — call it AFTER that decision and its exit code are
- * settled. If there's no config (no `velar login` yet), the event simply
- * stays queued locally.
+ * One look at the queues of a project, for the sender (send-reports.ts). False
+ * when something could not be sent: the server did not answer or did not take
+ * it, or the time was up.
  */
-export async function reportEvent(
-  velarDir: string,
-  config: ReporterConfig | null,
-  event: ActionEnvelope,
-  fetchImpl: FetchFn = fetch,
-  warn: (msg: string) => void = () => {},
-  /** Absolute ms-since-epoch deadline for the flush loop — hosts with a hard hook timeout (Cursor) pass one so reporting can never push the hook past it. */
-  deadlineMs?: number,
-): Promise<void> {
-  appendToQueue(velarDir, event, warn)
-  if (!config) return
+export async function flushReports(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn, deadlineMs: number): Promise<boolean> {
   const { sent, refused, stopped } = await flushQueue(velarDir, config, fetchImpl, deadlineMs)
   // Not when the API just failed to answer.
-  if (sent + refused > 0 || !stopped) await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
+  if (stopped && sent + refused === 0) return false
+  await flushLifecycleQueue(velarDir, config, fetchImpl, deadlineMs)
+  // Needs zod, and is hardly ever there.
+  if (Date.now() < deadlineMs && fs.existsSync(askEvidenceQueuePath(velarDir))) await (await import('./ask-evidence')).flushAskEvidence(velarDir, config, fetchImpl)
+  return !stopped
 }
 
 /**

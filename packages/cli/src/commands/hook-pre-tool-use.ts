@@ -6,9 +6,9 @@ import { strictest } from '../judge-call'
 import { startJudging } from '../judged-log'
 import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
-import { loadConfig, resolveApiBaseUrl, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
+import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { denyMessage } from '../deny-message'
-import { reportEvent, REPORT_BUDGET_MS, type FetchFn } from '../reporter'
+import { reportEvent } from '../report-sender'
 import { buildActionEnvelope } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
 import { parseHookStdin, readStdinText, HOOK_INPUT_UNREADABLE_RULE_ID, hookInputUnreadableMessage } from '../hook-input'
@@ -25,8 +25,8 @@ export interface HookOptions {
   out?: (text: string) => void
   /** Defaults to loadConfig() (reads ~/.velar/config.json) — override in tests. */
   config?: VelarConfig | null
-  /** Defaults to global fetch — override in tests to avoid real network calls. */
-  fetchImpl?: FetchFn
+  /** What is started once a record was written for the dashboard — override in tests. */
+  startSender?: (velarDir: string) => void
 }
 
 /**
@@ -50,14 +50,14 @@ export interface HookOptions {
  * Input Velar cannot read (empty / not JSON / not an object, no tool_name,
  * a known tool without its deciding field) is denied with exit 2 and logged
  * as hook-input-unreadable — never judged (hook-input.ts, 2026-12-20). An
- * unknown tool name still goes to the rules (unclassified-tool-default). Cloud
- * reporting failures never affect the local decision, which is
- * always finalized before any network call is attempted.
+ * unknown tool name still goes to the rules (unclassified-tool-default).
+ *
+ * No hook uses the network (0.7.1): the record for the dashboard is written
+ * into a queue, and another program sends it (report-sender.ts).
  */
 export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<number> {
   const hookStartedAt = Date.now()
   const warn = options.warn ?? ((msg: string) => process.stderr.write(msg))
-  const fetchImpl = options.fetchImpl ?? fetch
 
   const parsed = parseHookStdin(await readStdinText(options.input ?? process.stdin))
   const read = readOperations(parsed.ok ? parsed.payload : {})
@@ -77,7 +77,6 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const isSelfTest = isSelfTestCall(parsed.ok ? parsed.payload : null)
 
   const config = options.config !== undefined ? options.config : loadConfig()
-  const reporterConfig = config ? { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId } : null
 
   async function finalize(params: {
     decision: Decision
@@ -111,7 +110,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
       await recordLifecycleMilestone(velarDir, 'first_real_critical_block', { tenantId: config?.orgId, projectName })
     }
 
-    if (config && reporterConfig) {
+    if (config) {
       const envelope = buildActionEnvelope({
         tenantId: config.orgId,
         velarDir,
@@ -126,7 +125,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
         durationMs: Date.now() - hookStartedAt,
         resultStatus: 'decided',
       })
-      await reportEvent(velarDir, reporterConfig, envelope, fetchImpl, warn, Date.now() + REPORT_BUDGET_MS)
+      reportEvent(velarDir, envelope, { warn, startSender: options.startSender })
     }
   }
 

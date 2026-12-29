@@ -23,13 +23,15 @@ import { isVelarHookCommand } from '../src/settings-merge'
 
 const SAFE = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } })
 const CRITICAL = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push --force origin main' } })
-const LAUNCH_FAILURE = /Velar hook could not start in this environment, or gave no answer in time \(exit [^)]+\), so this operation is blocked\. Run velar init again in this environment\./
+const LAUNCH_FAILURE = /Velar hook could not start in this environment \(exit [^)]+\), so this operation is blocked\. Run velar init again in this environment\./
+/** Node ends with 1 when it cannot load the file. On Windows that is also how a hook ends that its time limit has stopped. */
+const NOT_LOADED = process.platform === 'win32' ? /If it is blocked every time, run velar init again/ : LAUNCH_FAILURE
 
 describe('guarded command shape', () => {
   it('bash: the hook exit is kept for 0 and 2; anything else becomes 2 with a message', () => {
     const c = buildGuardedHookCommand('/n/node', '/v/index.js', 'pre-tool-use', 'bash')
-    expect(c.startsWith('"/n/node" "/v/index.js" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "')).toBe(true)
-    expect(c.endsWith('" >&2; exit 2; }')).toBe(true)
+    expect(c.startsWith('"/n/node" "/v/index.js" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || if [ $c -eq ')).toBe(true)
+    expect(c.endsWith('" >&2; fi; exit 2; }')).toBe(true)
     expect(c).not.toContain('`') // no command substitution inside the double-quoted message
   })
 
@@ -37,6 +39,21 @@ describe('guarded command shape', () => {
     const c = buildGuardedHookCommand('C:\\n\\node.exe', 'C:\\v\\index.js', 'pre-tool-use', 'powershell')
     expect(c.startsWith('& "C:\\n\\node.exe" "C:\\v\\index.js" hook pre-tool-use; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }')).toBe(true)
     expect(c.endsWith('exit 2')).toBe(true)
+  })
+
+  it('a hook that the time limit has ended is told apart, in both shells and on both kinds of system', () => {
+    const deny = (reason: string) => JSON.stringify({ reason })
+    const reasons = (c: string) => [...c.matchAll(/'(\{"reason".*?\})'/g)].map((m) => JSON.parse(m[1]).reason)
+    for (const [form, platform, code] of [['bash', 'linux', '137'], ['bash', 'win32', '1'], ['powershell', 'win32', '1']] as const) {
+      const c = buildGuardedHookCommand('/n', '/v', 'pre-tool-use', form, deny, platform)
+      expect(c).toContain(`$c -eq ${code}`)
+      const [time, start] = reasons(c)
+      expect(time).toContain('危険だからではなく、判定が間に合いませんでした。同じ操作をもう一度試してください。')
+      expect(time).toContain('Not because it is dangerous: the check did not finish in time. Try the same operation again.')
+      expect(start).toContain('could not start')
+      // The JSON is ASCII: PowerShell writes in the code page of the console.
+      expect(c.match(/\{"reason".*?\}/g)!.join('')).toMatch(/^[\x20-\x7e]+$/)
+    }
   })
 
   it('every form is still recognised as the Velar PreToolUse hook (upgrade, uninstall, doctor)', () => {
@@ -172,7 +189,7 @@ describe.skipIf(!fs.existsSync(dist))('guarded command through real shells (dist
       it('CLI path does not exist (node runs, exits 1) → 2 with the launch message', () => {
         const r = launch(sh, process.execPath, path.join(os.tmpdir(), 'velar-no-such-dir', 'index.js'), SAFE)
         expect(r.status, r.stderr).toBe(2)
-        expect(r.stderr).toMatch(LAUNCH_FAILURE)
+        expect(r.stderr).toMatch(NOT_LOADED)
       })
     })
   }

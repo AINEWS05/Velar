@@ -97,7 +97,9 @@ function allUnsupported(): Record<ManifestActionType, CapabilityLevel> {
  *
  * Known to be otherwise: Codex 0.144.6 on Windows (2026-07-31, 2026-08-21) ran
  * Bash although the hook said no, and let a person write a refused file from
- * its "retry without sandbox?" prompt. Newer Codex on Windows: not measured.
+ * its "retry without sandbox?" prompt. On 2026-12-29, with Velar 0.7.1, shell
+ * commands were stopped on Windows (0.144.6, 0.173.0, 0.180.0, `codex exec`).
+ * Up to 0.7.0 the hook that Velar wrote for Codex did not start there.
  */
 export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
   {
@@ -167,7 +169,7 @@ export const CAPABILITY_MANIFEST: readonly AdapterCapability[] = [
       file_write:
         'apply_patch の拒否を守る（普段の画面と codex exec で実測）。Codex 0.144.6（Windows、2026-08-21）の対話型 TUI では、拒否のあとに出る「retry without sandbox?」で「1. Yes, proceed」を選ぶと、フックを回避して書き込まれた。',
       bash:
-        '拒否を守る（普段の画面と codex exec で実測。AI が書いたスクリプトの中から呼ばれたコマンドも同じ）。フックが失敗した時と時間切れの時も止まる（onFailure: "block"、0.173.0 以降）。フォルダとフックを信頼するまで、Codex はフックを動かさずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。Windows の新しい版は未測定。',
+        '拒否を守る（普段の画面と codex exec で実測。AI が書いたスクリプトの中から呼ばれたコマンドも同じ）。フックが失敗した時と時間切れの時も止まる（onFailure: "block"、0.173.0 以降）。フォルダとフックを信頼するまで、Codex はフックを動かさずにコマンドを実行する。Codex 0.144.6（Windows、2026-07-31・2026-08-21）では守られず、コマンドが実行された。Velar 0.6.0 と 0.7.0 は、Windows の Codex ではフックが起動しなかった。0.7.1 で直し、Windows 11 の codex exec では、0.144.6・0.173.0・0.180.0 とも、コマンドの拒否が守られた（2026-12-29）。Windows の画面、ファイル書き込み、MCP は未測定。',
       mcp_tool_call:
         '拒否を守る（実測）。既知の危険な名前（delete / drop / purge / destroy / remove など）と、秘密情報・.env の参照・本番 DB の接続文字列らしき引数は止める。それ以外の未知のツールは警告だけ。',
       unclassified: '分類できない操作は警告だけ（記録する）。',

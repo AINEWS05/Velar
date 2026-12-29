@@ -289,7 +289,7 @@ End to end with the built Velar CLI of this branch, registered by `runCodexInit`
 The same probe against the Windows build of Codex 0.179.0 (`@openai/codex@0.179.0-win32-x64`, run from WSL through `powershell.exe`, isolated `CODEX_HOME`) did not reach the hook: with `--sandbox workspace-write`, every Bash, `apply_patch` and MCP call stopped at an approval request that `codex exec` rejects ("approval request failed"), and the probe never logged a payload. Running it with the sandbox and approvals turned off was not done (refused in this session). So:
 
 - Whether Codex on Windows honors exit 2, the JSON deny, or either: **unknown**. Only the third-party 0.144 report exists.
-- Which shell runs `commandWindows`: not documented, not measured. Velar keeps the plain call there (no launch guard on Windows).
+- Which shell runs `commandWindows`: not documented, not measured. Velar keeps the plain call there (no launch guard on Windows). (Measured on 2026-12-29, see the end: PowerShell. The plain call never started.)
 - The probe kit (Linux scripts, Windows PowerShell runner) is kept outside the repository. Re-running it on Windows needs a Codex config where calls reach the hook without an approval (for example `approval_policy="never"` with full access, in a throwaway folder), or the TUI driven by hand.
 
 ---
@@ -453,5 +453,27 @@ than its `timeout`. The call runs in all three; with `onFailure: "block"` it is 
 all three. Velar gone from the disk, or hanging while it judges: stopped, the second after
 10 seconds.
 
-Not measured: Windows, macOS. `docs/agent-probe/windows.ps1` does the same on Windows; it
-has not been run yet.
+Not measured: macOS. For Windows see below.
+
+---
+
+# 2026-12-29: Windows, and why the hook never started there
+
+Windows 11 (10.0.26300), Node.js 24.14.0, `codex exec`, a stand-in for the model.
+
+**Which shell runs `commandWindows`.** `pwsh.exe -NoProfile -Command "<line>"` with 0.144.6,
+0.173.0, 0.178.0, 0.179.0 and 0.180.0; `powershell.exe -NoProfile -Command` when there is no
+`pwsh` on the PATH (0.144.6, 0.173.0, 0.180.0). Measured with programs of our own in the
+place of the hook that wrote down who had started them.
+
+**What that meant for Velar.** Up to 0.7.0 the line was `"node" "index.js" hook …`. PowerShell
+reads a quoted path at the beginning as a text, says that the next word is unexpected, and
+starts nothing. Codex 0.180.0 blocked every operation, because of `onFailure: "block"`. Codex
+0.144.6 does not know that setting: every operation ran, also the one that reads a made-up
+`.env`, and there was no record. Both with Velar 0.6.0 and 0.7.0.
+
+**0.7.1** writes `& "node" "index.js" hook …; <launch guard>`. With 0.180.0, 0.173.0 and 0.144.6,
+three ordinary commands ran and the one that reads `.env` did not. With node gone, or a hook
+that ends as after its time limit, each of the four was blocked, with the reason.
+
+Not measured on Windows: `apply_patch`, MCP calls, the TUI, any sandbox.

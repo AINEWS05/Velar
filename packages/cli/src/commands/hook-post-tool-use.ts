@@ -5,13 +5,13 @@ import type { VelarConfig } from '../config'
 import { isSelfTestCall } from '../self-test-call'
 import { hookHost } from '../hook-host'
 import { hideInResult, recordHidden, type OutputHost } from '../output-hiding'
-import type { FetchFn } from '../reporter'
 
 export interface PostHookOptions {
   input?: NodeJS.ReadableStream
   cwd?: string
   config?: VelarConfig | null
-  fetchImpl?: FetchFn
+  /** What is started once a record was written for the dashboard — override in tests. */
+  startSender?: (velarDir: string) => void
   now?: number
   /** Which agent runs this hook; omitted = told by the input. */
   host?: OutputHost
@@ -76,7 +76,7 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
     // the start of a hook, so it is loaded only when an answer is waited for.
     if (host !== 'claude-code' || !fs.existsSync(path.join(velarDir, PENDING_ASKS_FILE))) return 0
     const { classifyPayload } = await import('../classify')
-    const { appendLocalAskEvidence, buildAskEvidence, enqueueAskEvidence, flushAskEvidence, hasPendingAsks, resolveAsks } = await import('../ask-evidence')
+    const { appendLocalAskEvidence, buildAskEvidence, enqueueAskEvidence, hasPendingAsks, resolveAsks } = await import('../ask-evidence')
     const { operation, cwd: payloadCwd } = classifyPayload(payload)
     const projectCwd = options.cwd ?? payloadCwd ?? process.cwd()
     if (!hasPendingAsks(velarDir)) return 0
@@ -91,7 +91,7 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
     if (resolved.length === 0) return 0
     for (const r of resolved) appendLocalAskEvidence(velarDir, r)
 
-    const { loadConfig, resolveApiBaseUrl } = await import('../config')
+    const { loadConfig } = await import('../config')
     const config = options.config !== undefined ? options.config : loadConfig()
     if (!config) return 0
     const { computeProjectPseudonym, resolvePolicyVersion } = await import('../wire-mapper')
@@ -104,7 +104,7 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
       cliVersion: ownCliVersion(),
     }
     for (const r of resolved) enqueueAskEvidence(velarDir, buildAskEvidence(r, meta))
-    await flushAskEvidence(velarDir, { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId }, options.fetchImpl ?? fetch)
+    ;(options.startSender ?? (await import('../report-sender')).startSender)(velarDir)
   } catch {
     // Observation must never break the host: swallow.
   }

@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { ASK_EVIDENCE_VERSION, askEvidenceSchema, type AskEvidence, type AskOutcome } from '@usevelar/shared'
+import { whileLocked } from './file-lock'
 import type { FetchFn, ReporterConfig } from './reporter'
 import { keyedDigest } from './param-digest'
+import { askEvidenceQueuePath as queuePath } from './queue'
 
 /**
  * Evidence for "Velar asked the human" (Claude Code `permissionDecision:
@@ -43,7 +45,6 @@ interface PendingAsk {
 
 const pendingPath = (velarDir: string) => path.join(velarDir, 'pending-asks.json')
 const localLogPath = (velarDir: string) => path.join(velarDir, 'ask-evidence.jsonl')
-const queuePath = (velarDir: string) => path.join(velarDir, 'queue', 'ask-evidence.jsonl')
 /** HMAC-SHA256(project key, trimmed command) — see param-digest.ts. Same value as the event's canonicalizedParameterDigest. */
 export function commandDigest(velarDir: string, command: string): string {
   return keyedDigest(velarDir, command)
@@ -182,7 +183,7 @@ function writeEvidenceQueue(velarDir: string, items: AskEvidence[]): void {
 }
 
 export function enqueueAskEvidence(velarDir: string, e: AskEvidence): void {
-  writeEvidenceQueue(velarDir, [...readEvidenceQueue(velarDir), e])
+  whileLocked(queuePath(velarDir), () => writeEvidenceQueue(velarDir, [...readEvidenceQueue(velarDir), e]))
 }
 
 /**
@@ -201,13 +202,9 @@ export async function flushAskEvidence(
   const queue = readEvidenceQueue(velarDir)
   let sent = 0
   let dropped = 0
-  const kept: AskEvidence[] = []
-  let i = 0
-  for (; i < queue.length; i++) {
-    if (config.orgId !== undefined && queue[i].tenantId !== config.orgId) {
-      kept.push(queue[i])
-      continue
-    }
+  const done = new Set<string>()
+  for (const item of queue) {
+    if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
     let status = 0
@@ -215,7 +212,7 @@ export async function flushAskEvidence(
       const res = await fetchImpl(`${config.apiBaseUrl}/api/v1/ask-evidence`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
-        body: JSON.stringify(queue[i]),
+        body: JSON.stringify(item),
         signal: controller.signal,
       })
       status = res.status
@@ -227,8 +224,10 @@ export async function flushAskEvidence(
     if (status >= 200 && status < 300) sent++
     else if (status >= 400 && status < 500 && status !== 408 && status !== 429) dropped++
     else break
+    done.add(item.evidenceId)
   }
-  const remaining = [...kept, ...queue.slice(i)]
-  if (sent + dropped > 0) writeEvidenceQueue(velarDir, remaining)
-  return { sent, dropped, remaining: remaining.length }
+  const left = (items: AskEvidence[]) => items.filter((e) => !done.has(e.evidenceId))
+  // Read again: a hook may have added one in the meantime.
+  if (done.size > 0 && fs.existsSync(queuePath(velarDir))) whileLocked(queuePath(velarDir), () => writeEvidenceQueue(velarDir, left(readEvidenceQueue(velarDir))))
+  return { sent, dropped, remaining: left(queue).length }
 }

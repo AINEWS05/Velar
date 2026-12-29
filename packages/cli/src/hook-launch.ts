@@ -1,5 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { codexDenyJson } from './codex-deny'
+import { TIME_UP_MESSAGE } from './hook-time-limit'
 
 /**
  * Launch guard for the Claude Code PreToolUse hook (SECURITY_HARDENING #17,
@@ -23,13 +25,41 @@ import path from 'node:path'
 
 export type HookShell = 'bash' | 'powershell'
 
-/** Shown when the hook could not start, or was ended by its own time limit (hook-time-limit.ts). `{code}` is replaced by a shell expression for the exit code. */
-export function hookLaunchFailureMessage(code: string): string {
+/** Shown when the hook did not run at all. `code`: a shell expression for the exit code. The JSON for the agents that read stdout is fixed text and has none. */
+export function hookLaunchFailureMessage(code?: string): string {
   return (
-    `Velar hook could not start in this environment, or gave no answer in time (exit ${code}), so this operation is blocked. ` +
+    `Velar hook could not start in this environment${code === undefined ? '' : ` (exit ${code})`}, so this operation is blocked. ` +
     'Run velar init again in this environment. / ' +
-    'Velar のフックがこの環境で起動できないか、時間内に答えませんでした。この環境で velar init をやり直してください。'
+    'Velar のフックがこの環境で起動できないため、この操作を止めました。この環境で velar init をやり直してください。'
   )
+}
+
+/**
+ * How the shell sees a hook that its own time limit has ended (END_AFTER_MS in
+ * hook-time-limit.ts): SIGKILL is 137. Windows has no signals and says 1, as
+ * for a file that Node cannot load, so there the message names both ways on.
+ */
+const endedByLimit = (platform: NodeJS.Platform): { code: number; message: string } =>
+  platform === 'win32'
+    ? { code: 1, message: `${TIME_UP_MESSAGE} (If it is blocked every time, run velar init again. / 毎回止まる時は、velar init をやり直してください。)` }
+    : { code: 137, message: TIME_UP_MESSAGE }
+
+/** JSON as ASCII and without `'`: it stands in the quotes of a shell, and PowerShell writes other characters in the code page of the console. */
+function fixedJson(json: string): string {
+  const ascii = json.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  if (ascii.includes("'")) throw new Error('deny JSON must not contain a single quote')
+  return ascii
+}
+
+/** Tells why the hook did not decide; the exit code is in `$c`. `denyJson`: also on stdout, in the form of the agent. */
+function sayWhy(form: HookShell, platform: NodeJS.Platform, denyJson?: (reason: string) => string): string {
+  const limit = endedByLimit(platform)
+  if (form === 'powershell') {
+    const say = (reason: string, text: string) => `${denyJson ? `[Console]::Out.WriteLine('${fixedJson(denyJson(reason))}'); ` : ''}[Console]::Error.WriteLine('${text}')`
+    return `if ($c -eq ${limit.code}) { ${say(limit.message, limit.message)} } else { ${say(hookLaunchFailureMessage(), hookLaunchFailureMessage("' + $c + '"))} }`
+  }
+  const say = (reason: string, text: string) => `${denyJson ? `printf '%s\\n' '${fixedJson(denyJson(reason))}'; ` : ''}echo "${text}" >&2`
+  return `if [ $c -eq ${limit.code} ]; then ${say(limit.message, limit.message)}; else ${say(hookLaunchFailureMessage(), hookLaunchFailureMessage('$c'))}; fi`
 }
 
 /** Double-quoted for bash/sh and PowerShell alike (the paths Velar writes never contain `"` on Windows; POSIX escapes it). */
@@ -39,44 +69,48 @@ export function quoteForShell(value: string): string {
 
 /**
  * The guarded command string. bash/sh (Linux, macOS, Git Bash on Windows):
- *   "<node>" "<cli>" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || echo "…" >&2; exit 2; }
+ *   "<node>" "<cli>" hook pre-tool-use || { c=$?; [ $c -eq 2 ] || <why>; exit 2; }
  * PowerShell (Windows without Git Bash; `&` is required to call a quoted path):
  *   & "<node>" "<cli>" hook pre-tool-use; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; …; exit 2
  * In PowerShell a command that cannot be found leaves $LASTEXITCODE unset,
  * which is not 0, so it also ends as 2.
- * `denyJson`: also printed on stdout when the hook did not decide, for an
- * agent that does not show stderr to the model (Copilot CLI). Holds no `'`.
+ * `denyJson`: how the agent wants a refusal on stdout, for one that does not
+ * show stderr to the model (Copilot CLI).
  */
-export function buildGuardedHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell, denyJson?: string): string {
-  if (denyJson?.includes("'")) throw new Error('deny JSON must not contain a single quote')
+export function buildGuardedHookCommand(
+  executable: string,
+  entryPath: string,
+  subcommand: string,
+  form: HookShell,
+  denyJson?: (reason: string) => string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook ${subcommand}`
-  if (form === 'powershell') {
-    const [before, after] = hookLaunchFailureMessage('\u0000')
-      .replace(/'/g, "''")
-      .split('\u0000')
-    return (
-      `& ${call}; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; ` +
-      `if ($null -eq $c) { $c = 'none' }; if ($c -ne 2) { ${denyJson === undefined ? '' : `[Console]::Out.WriteLine('${denyJson}'); `}[Console]::Error.WriteLine('${before}' + $c + '${after}') }; exit 2`
-    )
-  }
-  const tell = `echo "${hookLaunchFailureMessage('$c')}" >&2`
-  return `${call} || { c=$?; [ $c -eq 2 ] || ${denyJson === undefined ? tell : `{ printf '%s\\n' '${denyJson}'; ${tell}; }`}; exit 2; }`
+  const why = sayWhy(form, platform, denyJson)
+  if (form === 'powershell') return `& ${call}; $c = $LASTEXITCODE; if ($c -eq 0) { exit 0 }; if ($null -eq $c) { $c = 'none' }; if ($c -ne 2) { ${why} }; exit 2`
+  return `${call} || { c=$?; [ $c -eq 2 ] || ${why}; exit 2; }`
 }
 
 /**
- * Codex's launch guard (POSIX sh only). Codex runs a call when its hook fails
- * (non-zero other than 2, or cannot start — measured on Linux with Codex
- * 0.179.0, 2026-12-20), and Codex takes Velar's deny as JSON on stdout + exit
- * 0 (codex-deny.ts). So when Velar did not answer 0, the shell prints the same
- * JSON deny and exits 0:
- *   "<node>" "<cli>" hook codex-pre-tool-use || { c=$?; printf '%s\n' '<deny json>'; echo "…(exit $c)…" >&2; exit 0; }
+ * Codex's launch guard. Codex runs a call when its hook fails (non-zero other
+ * than 2, or cannot start — measured on Linux with Codex 0.179.0, 2026-12-20),
+ * and Codex takes Velar's deny as JSON on stdout + exit 0 (codex-deny.ts). So
+ * when Velar did not answer 0, the shell prints the same JSON deny and exits 0:
+ *   "<node>" "<cli>" hook codex-pre-tool-use || { c=$?; <why>; exit 0; }
  * Velar itself exits 0 for allow and for a deny it wrote, so its own output
- * passes through untouched. The JSON holds no `'`, so single quotes are safe.
+ * passes through untouched.
+ *
+ * On Windows Codex gives the line to PowerShell: `pwsh.exe -NoProfile -Command`,
+ * or Windows PowerShell when there is no `pwsh` (measured 2026-12-29 with
+ * 0.144.6, 0.173.0, 0.178.0, 0.179.0 and 0.180.0). There a line that begins
+ * with a quoted path is a text and no call. Up to 0.7.0 Velar wrote just that:
+ * the hook never started, and with `onFailure: "block"` every operation was
+ * blocked.
  */
-export function buildCodexGuardedHookCommand(executable: string, entryPath: string, denyJson: string): string {
+export function buildCodexGuardedHookCommand(executable: string, entryPath: string, form: HookShell = 'bash'): string {
   const call = `${quoteForShell(executable)} ${quoteForShell(entryPath)} hook codex-pre-tool-use`
-  if (denyJson.includes("'")) throw new Error('deny JSON must not contain a single quote')
-  return `${call} || { c=$?; printf '%s\\n' '${denyJson}'; echo "${hookLaunchFailureMessage('$c')}" >&2; exit 0; }`
+  if (form === 'powershell') return `& ${call}; $c = $LASTEXITCODE; if ($c -ne 0) { if ($null -eq $c) { $c = 'none' }; ${sayWhy(form, 'win32', codexDenyJson)} }; exit 0`
+  return `${call} || { c=$?; ${sayWhy(form, 'linux', codexDenyJson)}; exit 0; }`
 }
 
 /** The unguarded call, for hooks whose failure must not stop work (PostToolUse). */

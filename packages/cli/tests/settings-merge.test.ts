@@ -355,7 +355,7 @@ describe('runInit — launch guard (SECURITY_HARDENING #17)', () => {
     const h = preHandler()
     expect(h.onFailure).toBe('block')
     expect(h.shell).toBeUndefined()
-    expect(h.command).toMatch(/hook pre-tool-use \|\| \{ c=\$\?; \[ \$c -eq 2 \] \|\| echo ".*velar init.*" >&2; exit 2; \}$/)
+    expect(h.command).toMatch(/hook pre-tool-use \|\| \{ c=\$\?; \[ \$c -eq 2 \] \|\| if .*velar init.*" >&2; fi; exit 2; \}$/)
     expect(result.hookShell).toBe('bash')
   })
 

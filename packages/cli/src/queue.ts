@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ActionEnvelope } from '@usevelar/shared'
+import { whileLocked } from './file-lock'
 
 /**
  * Offline queue for events that couldn't reach apps/api. The local
@@ -13,6 +14,8 @@ export const QUEUE_MAX = 1000
 function queuePath(velarDir: string): string {
   return path.join(velarDir, 'queue', 'pending.jsonl')
 }
+/** The queue of ask-evidence.ts; here so that the sender can look for it without loading that. */
+export const askEvidenceQueuePath = (velarDir: string): string => path.join(velarDir, 'queue', 'ask-evidence.jsonl')
 
 /**
  * Skips (rather than crashes on) a line that isn't valid JSON or doesn't
@@ -55,13 +58,16 @@ function writeQueue(velarDir: string, items: ActionEnvelope[]): void {
 export function appendToQueue(velarDir: string, event: ActionEnvelope, warn: (msg: string) => void = () => {}): void {
   const qPath = queuePath(velarDir)
   fs.mkdirSync(path.dirname(qPath), { recursive: true })
-  fs.appendFileSync(qPath, JSON.stringify(event) + '\n', 'utf8')
-  enforceQueueLimit(velarDir, warn)
+  whileLocked(qPath, () => {
+    fs.appendFileSync(qPath, JSON.stringify(event) + '\n', 'utf8')
+    enforceQueueLimit(velarDir, warn)
+  })
 }
 
 export function removeFromQueue(velarDir: string, actionId: string): void {
-  const remaining = readQueue(velarDir).filter((e) => e.actionId !== actionId)
-  writeQueue(velarDir, remaining)
+  // After `velar uninstall` there is no folder any more, and none is made again.
+  if (!fs.existsSync(queuePath(velarDir))) return
+  whileLocked(queuePath(velarDir), () => writeQueue(velarDir, readQueue(velarDir).filter((e) => e.actionId !== actionId)))
 }
 
 const refusedPath = (velarDir: string): string => path.join(velarDir, 'queue', 'refused.jsonl')
