@@ -2,6 +2,23 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.2 (2026-12-29)
+
+**Run `npx @usevelar/cli@latest init` again in each project to get it.** The hook of a project runs its own copy of Velar, so an update of the package alone changes nothing there. Codex: start `codex` in the project afterwards and trust the hooks again.
+
+### Fixed: dangerous commands went through when the line began with git
+
+**`git pull && psql -h prod.example.com -d shop_prod -c "DROP TABLE users"` ran, although the same `psql` command alone was stopped.** So did a commit with a key in its message.
+
+- **What went wrong.** A hook sorts a command line first: one that begins with `git` is a git operation, one with `npm publish`, `vercel deploy`, `netlify deploy` or `docker push` anywhere in it is a deployment. Ten of the 71 rules looked only at lines that were neither. For the others they were never asked, and the local log and `velar explain` said `allowed` too.
+- **What went through on a line that begins with git:** deleting or emptying a database (`DROP TABLE`, `TRUNCATE TABLE`, `dropdb`, `redis-cli FLUSHALL`), `prisma migrate deploy`, `prisma migrate reset`, `prisma db push --accept-data-loss`, `supabase db reset --linked`, seeding or resetting a production database, `format c:`, keys and passwords written into the command, and `rm -rf` inside a text that something else runs (`echo "rm -rf ~" > a.txt; bash a*`). `rm -rf ~` itself was still stopped, by another rule.
+- **What went through on a line with a deployment:** the same, and also `git push --force origin main` and `git push origin --delete main`, for example after `vercel deploy &&`. A line that really publishes (`npm publish`, `docker push`) was stopped for that already; one with `npm publish --dry-run` was not.
+- **Two rules that only make a note** (`sudo`, connecting to a production database) made none.
+- **Which versions.** Measured in the hooks of 0.6.0 and 0.7.1, for Claude Code, Codex, Copilot CLI and Grok Build. The rules have been written this way since July 2026, so expect it of every earlier version; the others were not measured.
+- **Did it happen to you?** `npx @usevelar/cli@latest replay` judges the last 30 days of Claude Code and Codex on your machine with the rules of today. What it calls stopped and you do not remember being stopped is worth a look.
+- **Why no test saw it.** Our tests handed every command to the rules as an ordinary shell command, not sorted the way a hook does it. Now all 2,329 commands of the public list go in as the input of each of the four agents, once as they are, once behind `git status; ` and once behind a line that counts as a deployment. With 0.7.1, 63 of them went through behind `git status; `, and 89 behind the deployment. With 0.7.2, none.
+- **It does not stop more ordinary work, as far as we could measure:** the 973 ordinary commands of the public list are judged as before, and of the 6,970 different shell commands in our own logs none is stopped that was not before (2026-12-29).
+
 ## 0.7.1 (2026-12-29)
 
 **Run `npx @usevelar/cli@latest init` again in each project to get it.** The hook of a project runs its own copy of Velar, so an update of the package alone changes nothing there. Codex: start `codex` in the project afterwards and trust the hooks again.

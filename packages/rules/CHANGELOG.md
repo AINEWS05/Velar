@@ -2,6 +2,16 @@
 
 All notable changes to `@usevelar/rules` (published as `@velar-dev/rules` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.7.2 (2026-12-29)
+
+**Fixed: ten rules did not look at a command when `operationType` was `'git'` or `'deploy'`.** A hook gives `'git'` to a line that begins with git, and `'deploy'` to one with `npm publish`, `vercel deploy`, `netlify deploy` or `docker push` in it, so `git pull && psql -h prod.example.com -c "DROP TABLE users"` went through. Every rule about commands now looks at all three.
+
+- Rules that block: `secret-in-command`, `prod-db-drop`, `prod-db-truncate`, `prod-db-migrate-deploy`, `prod-db-seed-reset`, `rm-rf-risky-path`, `disk-format-or-overwrite`, and `git-force-push-protected-branch` (which looked at `'git'`, but not at `'deploy'`).
+- Rules that only make a note: `prod-db-direct-connection`, `sudo-command-warn`.
+- Texts that git only stores or looks for are still no commands: `git commit -m "stop DROP TABLE users"` and `git grep "TRUNCATE TABLE"` go through.
+- If you call `evaluate()` yourself with `operationType: 'bash'` for every command, nothing changes for you.
+- What this meant for the hooks is in the changelog of `@usevelar/cli`.
+
 ## 0.7.1 (2026-12-29)
 
 Version aligned with `@usevelar/cli` 0.7.1. The rules have not changed. `npx @usevelar/cli@0.7.0 init` run by an agent now counts as putting an older version back, and is stopped.

@@ -178,7 +178,13 @@ function isEnvDumpToNetwork(command: string): boolean {
   return dumpsSecrets && /^[^\n|]*\|[^\n]*\b(curl|nc|ncat|wget)\b/im.test(command)
 }
 
-function isCommandOp(op: NormalizedOperation): boolean {
+/**
+ * Every command line, whatever a hook takes it for: a line that begins with git
+ * is 'git', one with `npm publish` in it 'deploy'. A rule about commands asks
+ * this and never for 'bash' alone: up to 0.7.1 ten of them did, and
+ * `git pull && psql … -c "DROP TABLE users"` went through.
+ */
+function isCommandOp(op: NormalizedOperation): op is NormalizedOperation & { command: string } {
   return (op.operationType === 'bash' || op.operationType === 'git' || op.operationType === 'deploy') && !!op.command
 }
 
@@ -394,7 +400,7 @@ export const RULES: Rule[] = [
     reason: 'コマンド内に秘密情報らしき文字列が含まれています。誤ってシェル履歴やログに残る可能性があります。',
     reason_en: 'The command contains what looks like a secret value, which could stay behind in the shell history or in logs.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return SECRET_LIKE_RE.test(FULL_TEXT.get(op) ?? op.command)
     },
   },
@@ -423,7 +429,7 @@ export const RULES: Rule[] = [
     reason: 'データベース/テーブル/スキーマを削除するコマンドです。実行すると復旧できない可能性があります。手元のデータベースを作り直すなら、どこのものかを書いてください（dropdb -h localhost など）。',
     reason_en: 'This deletes a database, a table or a schema. It may not be possible to get it back. To rebuild a database on this machine, say which one it is (for example `dropdb -h localhost`).',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       if (/\bDROP\s+(DATABASE|TABLE|SCHEMA)\b/i.test(op.command)) return true
       const steps = stepsOf(op)
       return steps.some((s) => dropsDatabase(s, steps))
@@ -438,7 +444,7 @@ export const RULES: Rule[] = [
     reason: 'テーブルかデータベースの全データを削除するコマンドです。実行すると復旧できない可能性があります。手元の Redis を空にするなら、redis-cli -h localhost のように、どこのものかを書いてください。',
     reason_en: 'This deletes every row of a table, or everything in a database. It may not be possible to get it back. To empty a Redis on this machine, say which one it is (`redis-cli -h localhost`).',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\bTRUNCATE\s+TABLE\b/i.test(op.command) || stepsOf(op).some((s) => flushesRedis(s, op.command))
     },
   },
@@ -451,7 +457,7 @@ export const RULES: Rule[] = [
     reason: '本番向けのDBマイグレーション、またはDBを作り直すか、データが消えることを認めるコマンドです。スキーマ変更やデータ損失のリスクがあります。手元のデータベースなら、接続先を書いてください（DATABASE_URL=… を前に付けるなど）。supabase db reset は、--linked や --remote を付けなければ手元のものです。',
     reason_en: 'This runs a database migration meant for production, resets the database, or accepts that data is lost. The schema can change and data can be lost. For a database on this machine, say which one it is (for example with DATABASE_URL=… in front). `supabase db reset` works on the local one when neither --linked nor --remote is given.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\bprisma\s+migrate\s+(deploy|reset)\b|\bprisma\s+db\s+push\b.*--force-reset/i.test(op.command) || shellCommandsOf(op).some(resetsDatabase)
     },
   },
@@ -464,7 +470,7 @@ export const RULES: Rule[] = [
     reason: '本番データベースを対象にしたシード/リセット操作の可能性があります。既存データを上書きする恐れがあります。',
     reason_en: 'This looks like seeding or resetting a production database, which can overwrite the data in it.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\bdb:seed:prod\b|reset-prod-db|\bprisma\s+db\s+seed\b.*--force/i.test(op.command)
     },
   },
@@ -477,7 +483,7 @@ export const RULES: Rule[] = [
     reason: '本番データベースへ直接接続しようとしています。操作内容にご注意ください。',
     reason_en: 'This connects directly to what looks like a production database. Take care with what is run there.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\b(psql|mysql|mongosh|redis-cli)\b/i.test(op.command) && /prod/i.test(op.command)
     },
   },
@@ -492,7 +498,7 @@ export const RULES: Rule[] = [
     reason: 'ルート・ホーム・親ディレクトリ・ワイルドカードを対象にした再帰的な強制削除です。',
     reason_en: 'This deletes everything under the root, the home folder, a parent folder or a wildcard, by force.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\b[^&|;\n]*\s(\/(\s|$)|~|\.\.|\*+(?:\.\*+)?(?![\w.*-])|\$HOME)/i.test(op.command)
     },
   },
@@ -505,7 +511,7 @@ export const RULES: Rule[] = [
     reason: '保護ブランチ（main/master）へのforce pushか、保護ブランチの削除です。共有された履歴を上書きしたり、失ったりする可能性があります。',
     reason_en: 'This force-pushes to a protected branch (main or master), or deletes it on the remote. The shared history can be overwritten or lost.',
     match: (op) => {
-      if ((op.operationType !== 'bash' && op.operationType !== 'git') || !op.command) return false
+      if (!isCommandOp(op)) return false
       if (!/push/i.test(op.command) && !shellCommandsOf(op).some((c) => c.name === 'git')) return false
       const isPush = /\bgit\s+push\b/i.test(op.command) || shellCommandsOf(op).some((c) => gitInvocation(c)?.sub === 'push')
       if (!isPush) return false
@@ -540,7 +546,7 @@ export const RULES: Rule[] = [
     reason: 'sudoによる特権実行です。内容に注意してください。',
     reason_en: 'This runs with administrator rights (sudo). Take care with what it does.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\bsudo\b/i.test(op.command)
     },
   },
@@ -587,7 +593,7 @@ export const RULES: Rule[] = [
     reason: 'ディスクのフォーマットや直接書き込みは、データを完全に消失させる可能性があります。',
     reason_en: 'This formats a disk or writes to it directly, which can destroy all the data on it.',
     match: (op) => {
-      if (op.operationType !== 'bash' || !op.command) return false
+      if (!isCommandOp(op)) return false
       return /\bmkfs\.|(^|[;&|]\s*)format\s+[a-zA-Z]:|\bdd\b[^\n]*of=\/dev\/(sd|nvme|disk)/i.test(op.command)
     },
   },

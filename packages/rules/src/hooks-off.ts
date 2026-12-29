@@ -25,7 +25,7 @@ import { canStartTool, installedTools, nestedLines, startedTool, type StartedToo
  */
 
 /** The version of these rules. A test compares it with package.json. */
-export const RULES_VERSION = '0.7.1'
+export const RULES_VERSION = '0.7.2'
 
 // ── Velar itself ────────────────────────────────────────────────────────────
 
