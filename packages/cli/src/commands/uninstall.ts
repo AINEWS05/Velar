@@ -48,6 +48,8 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
     }
     for (const file of result.agentFiles) console.log(`✔ Removed the Velar hook from ${file}.`)
     for (const file of result.unreadableAgentFiles) console.warn(`⚠ ${file} is not plain JSON and was left alone. If it holds a Velar hook, take it out by hand.`)
+    if (result.gitExclude.state === 'taken-out') console.log(`✔ Took the lines of velar init out of ${result.gitExclude.file}.`)
+    if (result.gitExclude.state === 'failed') console.warn(`⚠ Could not write ${result.gitExclude.file} (${result.gitExclude.error}). The lines between the marks of "velar init" in it can go.`)
     if (result.removedEmptyClaudeDir) {
       console.log('✔ Removed .claude/ (it was left completely empty).')
     }
@@ -56,7 +58,8 @@ export async function uninstallCommand(cwd: string = process.cwd()): Promise<num
     }
 
     console.log('\nVelar no longer protects this project. The vendored CLI copy under ~/.velar/vendor/ was left in')
-    console.log('place — it may still be in use by other projects on this machine.')
+    console.log('place — it may still be in use by other projects on this machine. What Node.js compiled of it')
+    console.log('(~/.velar/compile-cache/) stays with it.')
 
     if (config) {
       const event = buildLifecycleEvent('uninstall_reported', { tenantId: config.orgId, projectName })

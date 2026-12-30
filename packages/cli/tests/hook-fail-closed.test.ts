@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { installHookFailClosed, failClosedSignals, HOOK_DENY_EXIT_CODE } from '../src/hook-fail-closed'
+import { installHookFailClosed, failClosedSignals, HOOK_DENY_EXIT_CODE, whenTimeIsUp } from '../src/hook-fail-closed'
 import { isHookInvocation } from '../src/index'
 
 /**
@@ -34,6 +34,25 @@ function setup(platform: NodeJS.Platform = 'linux') {
   const guard = installHookFailClosed(proc, (m) => messages.push(m))
   return { proc, guard, messages }
 }
+
+describe('the time is up', () => {
+  it('notes it once and denies; not after a decision, and a note that fails changes nothing', () => {
+    let noted = 0
+    whenTimeIsUp(() => {
+      noted++
+      throw new Error('the disk is full')
+    })
+    const decided = setup()
+    decided.guard.settle(0)
+    decided.guard.stop('too late')
+    expect([noted, decided.proc.exitCode, decided.proc.exits]).toEqual([0, 0, []])
+    const { proc, guard, messages } = setup()
+    guard.stop('too late')
+    guard.stop('too late')
+    expect([noted, proc.exits, messages]).toEqual([1, [HOOK_DENY_EXIT_CODE], ['⚠ too late\n']])
+    whenTimeIsUp(() => {})
+  })
+})
 
 describe('installHookFailClosed with emitDeny (Codex)', () => {
   function setupCodex(ok = true) {

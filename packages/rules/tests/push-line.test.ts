@@ -36,7 +36,10 @@ describe('a push that forces nothing', () => {
 
   it('needs all three to be on other lines: on the line of the push they count', () => {
     expect(judge('b=feat/x\nrm -f a.idx\necho "not in main"\ngit push origin $b').ruleId).not.toBe(RULE)
-    expect(judge('b=feat/x\nrm -f a.idx; echo "not in main"; git push origin $b').ruleId).toBe(RULE)
+    expect(judge('rm -f a.idx; echo "not in main"; git push origin $b').ruleId).toBe(RULE)
+    // The value stands on the line: it is the push that one would type (0.8.0, plain-line.ts).
+    expect(judge('b=feat/x\nrm -f a.idx; echo "not in main"; git push origin $b').ruleId).not.toBe(RULE)
+    expect(judge('b=main\nrm -f a.idx; echo "not in x"; git push -f origin $b').ruleId).toBe(RULE)
   })
 })
 

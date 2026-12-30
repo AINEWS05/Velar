@@ -32,7 +32,8 @@ import { askEvidenceQueuePath as queuePath } from './queue'
 export const ASK_PENDING_TTL_MS = 30 * 60 * 1000
 const PENDING_MAX = 200
 const EVIDENCE_QUEUE_MAX = 1000
-const SEND_TIMEOUT_MS = 1500
+/** As in reporter.ts: only the sender does this. */
+const SEND_TIMEOUT_MS = 10_000
 
 interface PendingAsk {
   key: string
@@ -198,6 +199,8 @@ export async function flushAskEvidence(
   velarDir: string,
   config: ReporterConfig,
   fetchImpl: FetchFn = fetch,
+  deadlineMs = Infinity,
+  goOn: () => boolean = () => true,
 ): Promise<{ sent: number; dropped: number; remaining: number }> {
   const queue = readEvidenceQueue(velarDir)
   let sent = 0
@@ -205,6 +208,7 @@ export async function flushAskEvidence(
   const done = new Set<string>()
   for (const item of queue) {
     if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
+    if (Date.now() >= deadlineMs || !goOn()) break
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
     let status = 0

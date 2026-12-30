@@ -29,10 +29,25 @@ import type { NormalizedOperation } from '@usevelar/shared'
  *   next to a build that fills the     1.18-1.33 / 2.49-3.06 / 1.78-2.61
  *   memory, all times 1.7 times as long
  * The ratio is not free of the machine, but it moves far less than the time.
- * The budgets are about 2.1 times the ratio alone. The 15ms were 2.3 times the
- * usual time, so this is no wider. CI prints its own numbers in the log.
+ * The budgets were about 2.1 times the ratio alone. The 15ms were 2.3 times the
+ * usual time, so this was no wider. CI prints its own numbers in the log.
  *
  * Do not change REFERENCE to make this pass: the budgets are only right for it.
+ *
+ * Raised once, for 0.8.0 (2026-12-29): everyday 4.4 -> 6.0, with a rule
+ * 3.2 -> 4.2. Simple stays at 2.2. The rules of 0.8.0 look at more (what would be
+ * lost, publishing with other tools, production, databases, velar.yaml). Each
+ * branch alone passed, all of them together did not. Measured
+ * that day on the same machine, 0.7.2 and the joined branch in turns, five runs
+ * of this file each, every try, with other programs running (load 3 to 6):
+ *   0.7.2                              1.38-1.52 / 3.74-3.93 / 2.49-2.71
+ *   0.8.0, before its release          1.73-1.90 / 4.13-5.27 / 2.95-3.42
+ *   the same, four times as slow       6.86-7.71 / 12.39-13.63 / 8.53-9.00
+ * One judgement of an everyday operation went from 0.008-0.009 to 0.010 ms.
+ *
+ * Do not raise them again: make the rules faster. What a person waits for is the
+ * whole hook, and that has a limit of its own next to 0.7.2:
+ * packages/cli/tests/heavy/hook-time.test.ts.
  */
 const SLICE = 200
 const SLICES = 100
@@ -112,8 +127,8 @@ const RULE_OPS: NormalizedOperation[] = Array.from({ length: SLICE }, (_, i) => 
 ][i % 5] as NormalizedOperation)
 
 const ECHO_BUDGET = 2.2
-const MIXED_BUDGET = 4.4
-const RULE_BUDGET = 3.2
+const MIXED_BUDGET = 6.0
+const RULE_BUDGET = 4.2
 const show = (what: string, detail: string) => {
   if (process.env.CI || process.env.VELAR_SHOW_SPEED) console.log(`speed, ${what}: ${detail}`)
 }

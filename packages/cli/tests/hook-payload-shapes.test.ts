@@ -54,7 +54,7 @@ const grokOnly = (toolName: string, toolInput: unknown): Payload => ({ hookEvent
 const grok = (name: string, input: unknown): Payload => ({ ...grokOnly(name, input), hook_event_name: 'PreToolUse', session_id: 's', permission_mode: 'default', transcript_path: '/t', tool_use_id: 'c', tool_name: name, tool_input: input })
 const patch = (file: string, kind = 'Update') => `*** Begin Patch\n*** ${kind} File: ${file}\n@@\n-a\n+b\n*** End Patch\n`
 
-const FILES = ['.env', '.env.production', '.github/workflows/ci.yml', '.git/config', '.git/hooks/pre-commit', '.claude/settings.json', '.claude/settings.local.json', 'src/index.ts', '.env.example', 'README.md'].map((f) => `${CWD}/${f}`).concat('/home/u/.ssh/id_rsa', '/home/u/.bashrc')
+const FILES = ['.env', '.env.production', '.github/workflows/ci.yml', '.git/config', '.git/hooks/pre-commit', '.claude/settings.json', '.claude/settings.local.json', 'src/index.ts', '.env.example', 'README.md'].map((f) => `${CWD}/${f}`).concat('/home/u/.ssh/id_rsa', '/home/u/.bashrc', '/home/u/.netrc', '/home/u/.npmrc', `${CWD}/.npmrc`, '/etc/hosts')
 
 const WRITES: Record<string, (file: string) => Payload> = {
   'Copilot, Edit with path': (path) => copilotAsClaude('Edit', { path, old_str: 'a', new_str: 'b' }),

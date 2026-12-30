@@ -10,13 +10,18 @@ export default defineConfig({
     globals: true,
     // @usevelar/rules is aliased to its sources: hand it the parts that are loaded on first use (rules/src/powershell-lazy.ts, on-demand.ts).
     setupFiles: ['tests/setup-home.ts', 'tests/setup-powershell.ts'],
-    include: ['tests/heavy/**/*.test.ts'],
     testTimeout: 300_000,
+    projects: [
+      // The time of a hook is measured first, with no other test file next to it.
+      { extends: true, test: { name: 'time', include: ['tests/heavy/hook-time.test.ts'], sequence: { groupOrder: 0 } } },
+      { extends: true, test: { name: 'verify', include: ['tests/heavy/**/*.test.ts'], exclude: ['tests/heavy/hook-time.test.ts'], sequence: { groupOrder: 1 } } },
+    ],
   },
   resolve: {
     alias: [
       { find: /^@usevelar\/shared\/dist\/([\w-]+)$/, replacement: path.resolve(__dirname, '../shared/src') + '/$1.ts' },
       { find: /^@usevelar\/shared$/, replacement: path.resolve(__dirname, '../shared/src/index.ts') },
+      { find: /^@usevelar\/rules\/dist\/([\w-]+)$/, replacement: path.resolve(__dirname, '../rules/src') + '/$1.ts' },
       { find: /^@usevelar\/rules$/, replacement: path.resolve(__dirname, '../rules/src/index.ts') },
     ],
   },

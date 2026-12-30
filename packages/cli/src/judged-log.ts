@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { RiskLevel } from '@usevelar/shared'
+import { noteIfEnded } from './hook-time-limit'
 import { isSelfTestCall } from './self-test-call'
 import { callKey, type LogAgent } from './session-log'
 
@@ -10,8 +11,11 @@ import { callKey, type LogAgent } from './session-log'
  * which ones it did not see.
  *
  * One line when a hook has read a call and one when it has judged it: a hook
- * that is cut off by its time limit leaves only the first. A line holds the
- * time, the agent, the ids of the session and of the call, and the verdict.
+ * that is cut off from outside leaves only the first. A line holds the
+ * time, the agent, the ids of the session and of the call, and the verdict; the
+ * line of a stop also the id of the rule. Since 0.8.0 there is one more kind,
+ * with how many keys and passwords were hidden in the output of a command. These
+ * are what the end of a reply is told from (turn-summary.ts).
  * Nothing of the call itself: no command, no path, no tool name, no folder.
  *
  * It is kept in the home folder, one file per day, and removed after 30 days.
@@ -24,25 +28,33 @@ import { callKey, type LogAgent } from './session-log'
 /** Files older than this are removed when a new day begins. */
 export const KEEP_DAYS = 30
 const DAY = 24 * 60 * 60 * 1000
-const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10)
+export const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10)
 const FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/
-/** What else may lie in the folder: where the status line has read up to (session-watch.ts). */
-const WATCH_RE = /^session-[0-9a-f]{16}\.json$/
+/** What else may lie in the folder: where the status line (session-watch.ts) and the end of a reply (turn-summary.ts) have read up to. */
+const WATCH_RE = /^(?:session|reply)-[0-9a-f]{16}\.json$/
 /** Ids of the agents look like this. Anything else is not written, so that nothing of a call can get in as an id. */
 const ID_RE = /^[\w.:-]{1,200}$/
 /** Calls and sessions of one day of one person stay far below; a file above is not read. */
 const MAX_FILE_BYTES = 256 * 1024 * 1024
+
+/** Whose calls are noted. `velar coverage` has logs to compare with for the first two only. */
+export type JudgedAgent = LogAgent | 'copilot-cli' | 'grok-build'
+
+/** In place of a rule: the hook's own time limit answered no (hook-time-limit.ts). */
+export const NO_ANSWER_RULE_ID = 'velar-no-answer'
 
 /** Calls before this time have no record any more. */
 export const keptSince = (now: number): number => Date.parse(dayOf(now - KEEP_DAYS * DAY))
 
 export const judgedFolder = (home: string = os.homedir()): string => path.join(home, '.velar', 'judged')
 
-const idOf = (v: unknown): string => (typeof v === 'string' && ID_RE.test(v) ? v : '')
+export const idOf = (v: unknown): string => (typeof v === 'string' && ID_RE.test(v) ? v : '')
+
+const fileOf = (dir: string, at: number): string => path.join(dir, `${dayOf(at)}.jsonl`)
 
 function append(dir: string, at: number, line: Record<string, unknown>): void {
   try {
-    const file = path.join(dir, `${dayOf(at)}.jsonl`)
+    const file = fileOf(dir, at)
     if (!fs.existsSync(file)) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       removeOld(dir, at)
@@ -65,17 +77,27 @@ function removeOld(dir: string, now: number): void {
   }
 }
 
-/** Notes that a hook has read a call; the function it returns notes the verdict. `payload`: what the agent gave the hook. */
-export function startJudging(agent: LogAgent, payload: Record<string, unknown>, dir: string = judgedFolder()): (verdict: RiskLevel) => void {
+/** The days that have a file, oldest first. */
+export const daysInFolder = (dir: string): string[] => fs.readdirSync(dir).flatMap((name) => FILE_RE.exec(name)?.[1] ?? []).sort()
+
+/** Notes that a hook has read a call; the function it returns notes the verdict, and the rule when it is a stop. `payload`: what the agent gave the hook. */
+export function startJudging(agent: JudgedAgent, payload: Record<string, unknown>, dir: string = judgedFolder()): (verdict: RiskLevel, ruleId: string) => void {
   // `velar init` / `doctor` / `test` / `verify` run the hook with calls of their own.
   if (isSelfTestCall(payload)) return () => {}
   const line = { a: agent, s: idOf(payload.session_id), i: idOf(payload.tool_use_id) }
   const at = Date.now()
   append(dir, at, { t: at, ...line, v: 'start' })
-  return (verdict) => {
+  noteIfEnded(fileOf(dir, at), { ...line, v: 'critical', r: NO_ANSWER_RULE_ID })
+  return (verdict, ruleId) => {
     const now = Date.now()
-    append(dir, now, { t: now, ...line, v: verdict })
+    append(dir, now, { t: now, ...line, v: verdict, r: verdict === 'critical' ? idOf(ruleId) : '' })
   }
+}
+
+/** Notes how many keys and passwords were replaced in the output of one command. Without the id of a call, so that no reader takes it for one. */
+export function noteHidden(agent: JudgedAgent, session: unknown, count: number, dir: string = judgedFolder()): void {
+  const now = Date.now()
+  append(dir, now, { t: now, a: agent, s: idOf(session), h: count })
 }
 
 export interface JudgedCall {

@@ -1,8 +1,8 @@
 import { loadConfig, resolveApiBaseUrl, type VelarConfig } from './config'
 import { startTimeLimit } from './hook-time-limit'
 import { readQueue } from './queue'
-import { flushReports, type FetchFn } from './reporter'
-import { holdsClaim, LINGER_MS, releaseClaim, SENDER_LIFE_MS, startSender } from './report-sender'
+import { flushReports, SEND_TIMEOUT_MS, type FetchFn } from './reporter'
+import { keepClaim, LINGER_MS, releaseClaim, SENDER_LIFE_MS, startSender } from './report-sender'
 
 /**
  * The program that sends the records of one project to the dashboard:
@@ -12,7 +12,13 @@ import { holdsClaim, LINGER_MS, releaseClaim, SENDER_LIFE_MS, startSender } from
  *
  * It stays for LINGER_MS and looks a second time: the hooks that ran in the
  * meantime started no sender of their own.
+ *
+ * It reads the login again before each step: when a person has deleted it
+ * (connected.ts), or logged in to another account, it sends nothing more.
  */
+/** Nothing new is sent after this, so that an answer always has its full time. */
+export const LAST_START_MS = SENDER_LIFE_MS - SEND_TIMEOUT_MS - 5_000
+
 export interface SendOptions {
   config?: VelarConfig | null
   fetchImpl?: FetchFn
@@ -22,16 +28,25 @@ export interface SendOptions {
 
 export async function sendReports(velarDir: string, claim: string, options: SendOptions = {}): Promise<void> {
   const startedAt = Date.now()
-  const config = options.config !== undefined ? options.config : loadConfig()
+  const login = () => (options.config !== undefined ? options.config : loadConfig())
+  const config = login()
   if (!config) return
   const reporterConfig = { apiBaseUrl: resolveApiBaseUrl(config), token: config.token, orgId: config.orgId }
-  const send = async () => holdsClaim(velarDir, claim) && (await flushReports(velarDir, reporterConfig, options.fetchImpl ?? fetch, startedAt + SENDER_LIFE_MS - 3_000))
+  const goOn = () => {
+    const now = login()
+    return now?.token === config.token && now.orgId === config.orgId && now.apiBaseUrl === config.apiBaseUrl && keepClaim(velarDir, claim)
+  }
+  const send = () => (goOn() ? flushReports(velarDir, reporterConfig, options.fetchImpl ?? fetch, startedAt + LAST_START_MS, goOn) : 'failed')
 
-  if (!(await send())) return
-  await new Promise((resolve) => setTimeout(resolve, (options.lingerMs ?? LINGER_MS) - (Date.now() - startedAt)))
-  if (!(await send())) return
+  let end = await send()
+  if (end === 'done') {
+    await new Promise((resolve) => setTimeout(resolve, (options.lingerMs ?? LINGER_MS) - (Date.now() - startedAt)))
+    end = await send()
+  }
+  // The claim stays, and the next try is not before CLAIM_MS is over.
+  if (end === 'failed') return
   releaseClaim(velarDir)
-  // From a hook that came after the second look and still saw the claim.
+  // The time was up, or it is from a hook that came after the second look and still saw the claim.
   if (readQueue(velarDir).some((e) => e.tenantId === config.orgId)) (options.startSender ?? startSender)(velarDir)
 }
 

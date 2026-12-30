@@ -4,6 +4,7 @@ import { commandsStartedBy } from './built-command'
 import { analyzeShellCommand, type ShellCommand } from './shell-analysis'
 import { shellAnalysisOf } from './shell-rules'
 import { canStartTool, installedTools, nestedLines, startedTool, type StartedTool, type Tool, type Word } from './started-tool'
+import { typedLines } from './typed-lines'
 
 /**
  * Commands that take Velar away without touching one of its files
@@ -13,6 +14,7 @@ import { canStartTool, installedTools, nestedLines, startedTool, type StartedToo
  *  - Velar's own way out: `uninstall`, and `init` with an older version,
  *    which puts a weaker hook in the place of this one. So does every version
  *    under the old name, `@velar-dev/cli`. A person does that, in a terminal.
+ *    `velar policy trust` too: with it a person confirms exceptions.
  *  - Another agent started without the hook: `claude --bare`,
  *    `codex --disable hooks`, `CODEX_HOME=/tmp/x codex exec …`. Which options
  *    and variables do that was measured with the agents themselves
@@ -25,7 +27,7 @@ import { canStartTool, installedTools, nestedLines, startedTool, type StartedToo
  */
 
 /** The version of these rules. A test compares it with package.json. */
-export const RULES_VERSION = '0.7.2'
+export const RULES_VERSION = '0.8.0'
 
 // ── Velar itself ────────────────────────────────────────────────────────────
 
@@ -50,9 +52,11 @@ function takesVelarOut({ tool, version, args, more }: StartedTool): boolean {
   // The first word that is no option of whatever starts it.
   const sub = args.find((w) => !w.text.startsWith('-'))
   // `npx "$package" uninstall`
-  if (tool === null) return sub?.known === true && sub.text === 'uninstall'
+  // `velar policy trust`: what a person confirms in velar.yaml. `velar policy check` only reads.
+  const trusts = sub?.text === 'policy' && args.slice(args.indexOf(sub) + 1).some((w) => w.text === 'trust' || (tool !== null && hidden(w)))
+  if (tool === null) return sub?.known === true && (sub.text === 'uninstall' || trusts)
   if (!sub) return more === true
-  return hidden(sub) || sub.text === 'uninstall' || (INSTALLS.has(sub.text) && isOlder(version))
+  return hidden(sub) || sub.text === 'uninstall' || trusts || (INSTALLS.has(sub.text) && isOlder(version))
 }
 
 // ── other agents ────────────────────────────────────────────────────────────
@@ -177,16 +181,22 @@ export function takesHooksOff(c: ShellCommand, cwd?: string, depth = 0): boolean
 }
 
 /** `system("velar uninstall")` in Perl or Ruby, which are not read further. */
-const OTHER_LANGUAGE_RE = /(?:\bsystem|\bexec|\bspawn|\bpopen\w*|%x|\bqx|`)[^\n]{0,80}(?:\bvelar|@(?:usevelar|velar-dev)\/cli\S*)["',\s]+uninstall\b/
+const OTHER_LANGUAGE_RE = /(?:\bsystem|\bexec|\bspawn|\bpopen\w*|%x|\bqx|`)[^\n]{0,80}(?:\bvelar|@(?:usevelar|velar-dev)\/cli\S*)["',\s]+(?:uninstall\b|policy["',\s]+trust\b)/
 
 /** Whether anything on the line takes Velar's hook away (hooks-off.ts), also from a program written on it (`node -e "…execSync('velar uninstall')"`). */
 export function switchesOff(op: NormalizedOperation): boolean {
   const a = shellAnalysisOf(op)
   if (!a) return false
   if (a.commands.some((c) => takesHooksOff(c, op.cwd))) return true
+  // Into another terminal, or for later (typed-lines.ts).
+  if (typedLines(a).some((line) => analyzeShellCommand(line).commands.some((c) => takesHooksOff(c, op.cwd)))) return true
+  // `expect` types into a terminal of its own, where a question for a person can be answered.
+  const typed = [...a.commands.filter((c) => c.name === 'expect').flatMap((c) => c.argv), ...(a.heredocs ?? []).filter((h) => h.command.name === 'expect').map((h) => h.body)]
+  if (typed.some((text) => OTHER_LANGUAGE_RE.test(text))) return true
   return a.inlineCode.some(({ interpreter, code }) =>
     interpreter === 'python' || interpreter === 'node'
-      ? commandsStartedBy(interpreter, code).some((line) => analyzeShellCommand(line).commands.some((c) => takesHooksOff(c, op.cwd)))
+      ? // `pty.spawn([…])`: a terminal of its own again.
+        (/\b(?:pty|pexpect)\b/.test(code) && OTHER_LANGUAGE_RE.test(code)) || commandsStartedBy(interpreter, code).some((line) => analyzeShellCommand(line).commands.some((c) => takesHooksOff(c, op.cwd)))
       : OTHER_LANGUAGE_RE.test(code),
   )
 }

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import {
   buildGuardedHookCommand,
   buildPlainHookCommand,
+  buildQuietHookCommand,
   chooseHookShell,
   detectVersionManagedNode,
   findGitBash,
@@ -190,6 +191,12 @@ describe.skipIf(!fs.existsSync(dist))('guarded command through real shells (dist
         const r = launch(sh, process.execPath, path.join(os.tmpdir(), 'velar-no-such-dir', 'index.js'), SAFE)
         expect(r.status, r.stderr).toBe(2)
         expect(r.stderr).toMatch(NOT_LOADED)
+      })
+
+      it('the hook at the end of a reply: Velar is gone, and nothing is said about it', () => {
+        const [file, args] = sh.run(buildQuietHookCommand(process.execPath, path.join(os.tmpdir(), 'velar-no-such-dir', 'index.js'), 'turn-end', sh.form))
+        const r = spawnSync(file, args, { input: '{}', encoding: 'utf8', timeout: 30_000 })
+        expect([r.status, r.stdout, r.stderr]).toEqual([0, '', ''])
       })
     })
   }

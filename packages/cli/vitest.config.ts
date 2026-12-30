@@ -17,6 +17,7 @@ export default defineConfig({
       // The hooks take single files of the package, without zod (src/log.ts).
       { find: /^@usevelar\/shared\/dist\/([\w-]+)$/, replacement: path.resolve(__dirname, '../shared/src') + '/$1.ts' },
       { find: /^@usevelar\/shared$/, replacement: path.resolve(__dirname, '../shared/src/index.ts') },
+      { find: /^@usevelar\/rules\/dist\/([\w-]+)$/, replacement: path.resolve(__dirname, '../rules/src') + '/$1.ts' },
       { find: /^@usevelar\/rules$/, replacement: path.resolve(__dirname, '../rules/src/index.ts') },
     ],
   },

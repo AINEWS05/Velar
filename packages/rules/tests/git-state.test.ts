@@ -376,6 +376,25 @@ describe('git branch -D', () => {
   })
 })
 
+describe('git push -f with a name that can be a tag or a branch', () => {
+  const FORCED = { ruleId: 'git-force-push-protected-branch', riskLevel: 'critical' }
+  it('is judged by what the name is in this repository', () => {
+    git('branch', 'v2')
+    git('tag', 'nightly')
+    for (const command of ['git push -f origin nightly', 'git push origin +nightly', 'cd . && git push --force origin HEAD:nightly']) expect(judge(command), command).toEqual(FORCED)
+    for (const command of ['git push -f origin v2', 'git push origin +v2', 'git push origin nightly']) expect(judge(command).riskLevel, command).not.toBe('critical')
+    expect(judge('git push -f origin refs/tags/v2')).toEqual(FORCED)
+    git('tag', 'v2')
+    expect(judge('git push -f origin v2')).toEqual(FORCED)
+  })
+
+  it('one that is neither counts as a tag when it looks like a version', () => {
+    expect(judge('git push -f origin v1.0.0')).toEqual(FORCED)
+    expect(judge('git push -f origin other').riskLevel).not.toBe('critical')
+    expect(judge('git push -f origin latest').riskLevel).not.toBe('critical')
+  })
+})
+
 describe('a folder with a repository in it, sent to another machine', () => {
   const rule = (command: string, cwd = tmp) => judge(command, cwd).ruleId
   it('`$PWD` is the folder of the shell, also after `env -C` has moved', () => {

@@ -2,6 +2,102 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.8.0 (2026-12-30)
+
+**More is stopped, less is stopped by mistake, and much still goes through.** On 200 commands that it had never seen, this version stopped 45 of 100 dangerous ones, and 6 of 100 ordinary ones by mistake. 0.7.2 on the same commands: 19 and 7. Our goal was at least 80 and at most 3, and it was not reached. (Measured before the release, 2026-12-30, Linux. ChatGPT wrote the commands without seeing the code of Velar or its verdicts, and the version was fixed before the commands were read.) [What it does not stop](#what-080-does-not-stop) is below.
+
+Run `init` again in each project to get it. Codex: start `codex` in the project afterwards and trust the new hook in `/hooks`. Until then operations are checked as before, and only the lines at the end are missing.
+
+- **At the end of a reply, Velar says what it did, in one to three lines:** how many operations it saw and stopped, the reasons in a few words, and how many keys and passwords it hid. Only when something was stopped or hidden, and nothing is counted twice. The lines come from Velar's record on your machine, not from the AI, and hold no command and no value. They do not go to the AI. Measured on Linux (WSL2), 2026-12-29, on the usual screen of Claude Code 2.1.358, Codex 0.180.0, Copilot CLI 1.0.129 and Grok Build 1.0.116. Without a screen (`claude -p`, `codex exec`, `grok -p`) these agents do not show them; Copilot CLI does with `-p`, and not with `-p -s`.
+- **What was stopped because the check took too long has a line of its own,** and is not in the number of what a rule stopped: "Stopped because the check took too long: 2. You can try again". Not counted: a hook whose time was up before it had read what the agent sent.
+- **The hook for this can neither stop nor prolong a reply.** It always ends with 0, writes nothing when anything goes wrong, gives up after 3 seconds, uses no network and starts no other program. When Velar's file is gone, the page of errors that Node writes about it does not appear either. The AI waits for it once per reply.
+- **A hook that takes more than 8 seconds only to start still answers.** Up to 0.7.1 it blocked the operation then, without having looked at what the agent had sent. Now it reads that first, for up to 0.2 seconds. After 10 seconds it is ended and the operation is blocked, as before.
+- **`velar init --summary off`** takes the hook out of this project again, for all agents, and `--summary on` brings it back. `velar doctor` says which it is; `velar uninstall` removes the hook and the setting. An AI agent cannot switch it off.
+- **The reason for a stop ends with two more sentences to the agent:** not to try the same operation in another way of writing, and to say in one line at the end what it did instead. The first is left out for the four rules whose reason asks to write the command out and run it again.
+- **`velar init` and `velar login` say what a connection means,** in four lines, in Japanese or English: what is sent, what never is, where to, and how to disconnect.
+- **`velar doctor` says what is new in a newer version,** in up to three lines. They come with the answer of npm that `doctor` asked for before; no other request is made, and no hook makes one. What arrives is not trusted: control characters are taken out and each line is cut at 120 characters. The security notice is treated the same way.
+- **`velar doctor` really stops waiting for npm after 3 seconds.** The limit was there and had no effect: an answer that began and did not end kept `doctor` waiting.
+- **Velar's record of its verdicts has two things more:** the name of the rule when something was stopped, and the number of values hidden. Copilot CLI and Grok Build are noted there too. As before it stays on your machine, holds no command, and is deleted after 30 days.
+
+### What 0.8.0 does not stop
+
+Listed as L71 to L77 of `KNOWN_LIMITS`; most of it is known from the test with commands it had never seen:
+
+- **Settings and permissions of a production database:** `redis-cli -h cache.prod.example.com SHUTDOWN`, `ALTER ROLE … NOLOGIN`, `RENAME TABLE`. Velar makes a note and lets them run.
+- **Stopping a production service:** `ssh web.prod.example.com 'systemctl stop nginx'`, `kubectl -n production rollout pause deployment/api`.
+- **Stopping or switching an app in a cloud:** `heroku maintenance:on`, `heroku ps:scale web=0`, `az webapp stop`, `gcloud run services update-traffic`.
+- **Tools and operations that are not in the table:** `cf delete`, `openstack server delete`, `nomad job scale`, `gcloud kms keys versions destroy`, `mix hex.publish`.
+- **The folder of git:** `rm -rf .git` when everything was pushed, and `cmake -E rm -rf .git` always.
+- **What an MCP tool is given:** every call is recorded, but a command in the arguments, `DELETE` without `WHERE`, and the file that is written are not judged yet.
+- **And it still stops harmless things:** small programs in Ruby, Perl or Python, and `shfmt`, that only get a dangerous command as text.
+
+### Rules: more is stopped, and fewer things by mistake
+
+The 71 rules are the same, and most of the work of this version is in them: publishing and deploying with many more tools, databases, deletions that lose work, secrets printed out of a store, and the same command in another spelling or inside another one. What changed for each is in the [changelog of the rules](../rules/CHANGELOG.md).
+
+### Fixed: what the file tools could read and write
+
+**Up to 0.7.2, some files were stopped only when a command named them.** `cat ~/.netrc` was stopped, and the Read tool of the agent on the same file went through. The same for writing: `cp x ~/.bashrc` was stopped, and the Write and Edit tools were not. This was a hole, not a decision.
+
+- **Reading,** now stopped: `.npmrc` in the home folder, `.netrc`, `.pgpass`, `.git-credentials`, `~/.ssh/id_dsa`, `/etc/shadow`. Up to 0.7.2 an agent could read the logins in them with its file tool. `.env` files, SSH keys, and the logins of clouds and developer tools were stopped before.
+- **Writing,** now stopped: everything in `~/.ssh` (`authorized_keys` lets someone log in), the start-up files of the shell (`.bashrc`, `.zshrc`, `.profile` and the like), `.pgpass`, `.git-credentials`, `/etc/hosts`, `/etc/passwd`, `/etc/sudoers`, `/etc/crontab`.
+- **The `.npmrc` of a project can still be read with the file tool.** Only the one that lies directly in the home folder is stopped.
+- **Also stopped now:** a `.bashrc` or `.netrc` that lies in a project, for example in a repository of your own settings, as commands on it were before.
+- Both use the same two lists now, and a test goes through them. The verdicts on commands are the same as before this change. In our own logs, none of 2,298 different reads and writes of files is newly stopped (Linux, 2026-12-30).
+
+### Fixed: git took Velar's files along
+
+**`git add .` took the files that `velar init` writes, and `git stash -u` took Velar out of the project.** They hold paths of your computer. A teammate who pulled them had an agent whose hook could not start, and every operation was blocked there. After `git stash -u` nothing was checked any more, and nothing said so.
+
+- **`velar init` now writes them into `.git/info/exclude`:** `.velar/`, and for each agent that is set up its settings file of this computer and the copies Velar makes of it (`.claude/settings.local.json`, `.codex/hooks.json`, `.github/copilot/settings.local.json`, `.grok/hooks/velar.json`, `.cursor/hooks.json`). This file belongs to your copy of the repository. `.gitignore` is not changed. Outside a git repository nothing happens.
+- **Run `init` again in projects that have Velar already.** The lines are not there before that.
+- **`velar doctor` says when git has one of these files already.** Velar takes nothing out of git by itself; `doctor` shows the command.
+- **`velar uninstall` takes the lines out again.** While another worktree of the repository has Velar, they stay: git keeps one such file for all worktrees.
+- `git stash -a` and `git clean -fdx` also take what git ignores, so they still take Velar out.
+
+### Fixed: records that did not reach the dashboard
+
+**Up to 0.7.2, records could fail to reach the dashboard when an answer was slow, for as long as the network stayed that way.** On one of our own computers (WSL) none of them arrived: 1000 were waiting, which is as many as the queue holds, and for each new one the oldest was discarded there. `velar doctor` showed "1000 waiting" with a check mark. Stopping dangerous operations was not affected, and the local log (`.velar/events.jsonl`) has every record.
+
+- **What went wrong.** The program that sends the records gave each answer 1.5 seconds, a limit from the time when the hook sent them itself. The first record that took longer ended it, and the next one began again with the same record. Our server needed about 0.3 seconds; the network of that computer took several, or gave no answer at all.
+- **Now each record has 10 seconds,** and one without an answer does not hold up the others: up to eight are on their way at once, and that one is tried again on a new connection. After three tries in a row without any success the program ends, and the next one starts after 30 seconds at the earliest. It sends at most 300 records a minute, ends itself after 2 minutes, and starts the next one if there is more to send. The hook still uses no network and waits for nothing.
+- **A long queue gets shorter while you work.** In our tests, with a clock that the test moves, 1000 waiting records had arrived after 4 minutes when only the first answer was slow (4.5 seconds), after 7 minutes when every answer took 3 seconds, and after 12 when one of three got no answer. With 0.7.2 the queue stayed full in all three.
+- **No record is counted twice:** the server knows each one by its id. One whose answer got lost is sent again, and the server says that it has it.
+- **`velar doctor` warns when the oldest record has been waiting for more than an hour:** how many wait, what came of the last try, and what to do. It keeps apart that nothing reaches the server (the network is unstable) and that the key is not valid (run `velar login` again). For this Velar notes the time of the last try and one word or number: arrived, no answer in time, no connection, or the HTTP number. Nothing of the login or of the record.
+- **`velar doctor` also counts what was discarded** because more than 1000 records were waiting. It counts from this version on. The dashboard will not show those; the local log still has them.
+- **To get it, run `npx @usevelar/cli@latest init` again in each project.** The records that wait are sent then.
+
+### Faster: Node.js keeps the compiled hook
+
+**An everyday check takes about as long as in 0.7.2, although the rules look at more.** Every hook is a new process, and Node.js compiled the same files each time. Now it keeps the result in `~/.velar/compile-cache/`, one folder for each version of Velar.
+
+- **Only you can read or write it,** and `velar-self-protection` keeps agents out, as out of the rest of `~/.velar/`. A folder that others may open, or that is a link, is not used.
+- **When it is missing, broken or cannot be written,** the hook compiles as before and decides the same.
+- **It needs Node.js 22.1 or later.** With an older one nothing changes.
+- **The first check of a new version** takes longer, once. `velar init` for Claude Code already does it when it tests the hook. The folder holds nothing of your work, and you can delete it at any time.
+
+Next to 0.7.2, in turns (Linux, WSL2, Node.js 24.24.0, 2026-12-30, median of 40, on a computer that was also doing other work): `git status` 114.4 and 115.5 ms, a commit with a message of 3 KB 121.9 and 115.5 ms, four commands and a pipe 123.2 and 126.2 ms.
+
+**A command with a program in it takes longer:** 127.3 and 146.5 ms with a Python program of 7.5 KB, and 7 to 10 ms more than 0.7.2 with one of 1.5 KB (five runs on the same day, 25 rounds each). Velar follows what the texts in the program can become.
+
+### Added: `velar version`
+
+`velar version`, `velar --version` and `velar -v` show the version and nothing else. Up to 0.7.2 they showed the whole help and ended with 1.
+
+### Added: `velar.yaml`, rules and exceptions of a project
+
+- **Rules of your own,** to stop an operation or only to note it, by a part of the command, a file, or an MCP tool. They hold at once.
+- **Exceptions with an end date:** the rule, what it is for, the reason, and the last day, at most 90 days ahead. Then the rule holds again by itself. Six rules have no exceptions.
+- **`velar policy trust`:** what makes the rules weaker has no effect until a person has run this in a terminal, once for each change of the file. An agent cannot: it is stopped, and the command says no. An exception that an agent wrote, or that came with a repository you cloned, does nothing.
+- **An exception that you took out does not come back with the file.** When an agent's git command, a revert or an older branch puts the confirmed `velar.yaml` back, its exceptions stay off until the next `velar policy trust`. Going to another branch and back needs no new confirmation. Two cases are left, and `velar policy check` and `velar doctor` say so when they are possible (see the README); to end an exception for good, run `velar policy trust` once more after taking it out.
+- **`velar policy check`** lists mistakes, exceptions that have ended, and lines without effect, with the number of the line.
+- **`velar explain`, `velar doctor` and `velar report`** show the exceptions in effect, or that there are none.
+- A file that cannot be read is not used; Velar's own rules go on, and Velar says so.
+- It works without an account. The confirmations stay on your computer (when, why, what, the hash of the file; not who). To the dashboard goes `user-rule` for a rule of your own, not its name.
+- **New for everybody:** `velar-self-protection` stops an agent that writes, moves or deletes a file named `velar.yaml`, or has git throw away a change of it that is not committed (`git checkout -- .`, `git restore`, `git stash`, `git reset --hard`). With no such change these commands run as before. It also stops `velar uninstall` and `velar policy trust` when they are typed into another terminal (`screen -X stuff`, `tmux send-keys`, `expect`) or left for later (`at`, `batch`, `crontab`).
+
+Without a `velar.yaml` the hook takes 2 to 3 milliseconds longer than in 0.7.1 (85.9 and 82.7 ms); with one about 10 more (95.4 ms), and another 10 for git commands that can put files back (105.6 ms). Medians of 60, Linux (WSL2), Node.js 24.24.0, 2026-12-29, before Node.js kept the compiled hook (above).
+
 ## 0.7.2 (2026-12-29)
 
 **Run `npx @usevelar/cli@latest init` again in each project to get it.** The hook of a project runs its own copy of Velar, so an update of the package alone changes nothing there. Codex: start `codex` in the project afterwards and trust the hooks again.

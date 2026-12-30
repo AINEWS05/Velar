@@ -1,3 +1,4 @@
+import { dataWords } from './listing'
 import { commandBasename, type ShellCommand } from './shell-analysis'
 
 /**
@@ -198,8 +199,10 @@ export function nestedLines(c: ShellCommand): string[] {
   const name = nameOf(c.argv[0] ?? '')
   const runner = RUNNERS.has(name) && name !== 'node' && name !== 'nodejs' && name !== 'tsx'
   if (!runner && !STARTERS.has(name)) return []
+  // `gh pr create --body '…'` only sends a text.
+  const data = dataWords(c)
   return c.argv.flatMap((w, k) => {
-    if (k === 0 || (c.origins?.[k] ?? 'fixed') !== 'fixed') return []
+    if (k === 0 || (c.origins?.[k] ?? 'fixed') !== 'fixed' || data.includes(k)) return []
     const joined = /^--call=(.+)$/s.exec(w)?.[1]
     if (joined) return [joined]
     return /\s/.test(w) && (!runner || RUNS_TEXT.has(c.argv[k - 1])) ? [w] : []

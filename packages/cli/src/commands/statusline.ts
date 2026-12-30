@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { keepOutOfGit } from '../git-exclude'
+import { chooseLanguage } from '../language'
 import { resolveStatuslineText, installStatusLine } from '../statusline'
 
 interface StatuslineStdinPayload {
@@ -61,6 +63,7 @@ export function statuslineInstallCommand(
   if (result.backupPath) {
     console.log(`  Existing settings backed up to ${result.backupPath}`)
   }
+  keepOutOfGit(cwd, chooseLanguage().language)
   console.log('  Restart Claude Code (or start a new session) to see it.')
   return 0
 }

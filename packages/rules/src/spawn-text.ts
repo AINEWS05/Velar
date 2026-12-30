@@ -68,7 +68,7 @@ const BEFORE_LIST_RE = /^(?:return|of|in|case|typeof|else|do|yield|await)$/
  * no `this` and `arguments`, and `fs` is used for nothing but its members. The
  * checks here look for names, so a name that is put together must not exist.
  */
-function spellsItsMembers(code: string): boolean {
+export function spellsItsMembers(code: string): boolean {
   if (/\b(?:this|arguments|with)\b/.test(code)) return false
   let last = ''
   let word = ''
@@ -116,7 +116,7 @@ function bindings(code: string): { rest: string; functions: string[]; modules: s
 }
 
 /** Every start in the program. null = one of the names is used for anything but starting something right there. */
-function startsIn(code: string): { starts: Start[]; rest: string } | null {
+export function startsIn(code: string): { starts: Start[]; rest: string } | null {
   const b = bindings(code)
   if (!b) return null
   const starts: Start[] = []
@@ -133,13 +133,13 @@ function startsIn(code: string): { starts: Start[]; rest: string } | null {
   return { starts: starts.sort((x, y) => x.open - y.open), rest }
 }
 
-interface Argument {
+export interface Argument {
   text: string
   at: number
 }
 
 /** What stands between the brackets that open at `open`, cut at its commas. null = it holds something that is not read here. `end`: where they have to close. */
-function argumentsAt(code: string, open: number, end?: number): Argument[] | null {
+export function argumentsAt(code: string, open: number, end?: number): Argument[] | null {
   const args: Argument[] = []
   let depth = 0
   let from = open + 1
@@ -165,10 +165,10 @@ function argumentsAt(code: string, open: number, end?: number): Argument[] | nul
 }
 
 /** The parts of a list or an object that is written out and is the whole argument. */
-const partsWithin = (code: string, a: Argument, open: '[' | '{'): Argument[] | null => (a.text.startsWith(open) ? argumentsAt(code, a.at, a.at + a.text.length) : null)
+export const partsWithin = (code: string, a: Argument, open: '[' | '{' | '('): Argument[] | null => (a.text.startsWith(open) ? argumentsAt(code, a.at, a.at + a.text.length) : null)
 
 /** `(err, out) => …`, `function (err) { … }`: a function, and nothing that is done with it. */
-function isFunction(code: string, a: Argument): boolean {
+export function isFunction(code: string, a: Argument): boolean {
   if (/^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_]\w*)\s*=>/.test(a.text)) return true
   const head = /^(?:async\s+)?function\b\s*\w*\s*\([^()]*\)\s*(?=\{)/.exec(a.text)
   return head !== null && argumentsAt(code, a.at + head[0].length, a.at + a.text.length) !== null

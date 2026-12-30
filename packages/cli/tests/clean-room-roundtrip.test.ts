@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import Module from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -133,10 +134,13 @@ describe('clean-room round-trip: init -> doctor -> test -> uninstall', () => {
       const versions = fs.readdirSync(vendorDir)
       expect(versions.length).toBeGreaterThan(0)
 
-      // Nothing else under $HOME/.velar/ besides the vendor cache — no stray
+      // Nothing else under $HOME/.velar/ besides the vendor cache and what
+      // Node.js (22.1 and later) compiled of the same version — no stray
       // config.json (never logged in), no leftover per-project state.
       const homeVelarContents = fs.readdirSync(path.join(tmpHome, '.velar')).sort()
-      expect(homeVelarContents).toEqual(['vendor'])
+      const compiled = 'enableCompileCache' in Module
+      expect(homeVelarContents).toEqual(compiled ? ['compile-cache', 'vendor'] : ['vendor'])
+      if (compiled) expect(fs.readdirSync(path.join(tmpHome, '.velar', 'compile-cache'))).toEqual(versions)
     } finally {
       fs.rmSync(tmpProject, { recursive: true, force: true })
       fs.rmSync(tmpHome, { recursive: true, force: true })

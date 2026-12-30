@@ -137,10 +137,10 @@ export function classifyPayload(raw: unknown): ClassifiedPayload {
   if (FILE_READ_TOOLS.has(toolName)) {
     // Grep prints what it finds, in the working folder when it is given none.
     const search = toolName === 'grep' ? { contentSearch: { in: cwd ? path.resolve(cwd, filePath ?? '.') : filePath, files: asString(toolInput.glob) } } : {}
-    return { operation: { operationType: 'file_read', path: filePath, ...search, ...common }, cwd }
+    return { operation: { operationType: 'file_read', path: filePath, cwd, ...search, ...common }, cwd }
   }
   if (FILE_WRITE_TOOLS.has(toolName)) {
-    return { operation: { operationType: 'file_write', path: filePath, ...common }, cwd }
+    return { operation: { operationType: 'file_write', path: filePath, cwd, ...common }, cwd }
   }
   if (BASH_TOOLS.has(toolName) || command) {
     // Claude Code's PowerShell tool runs PowerShell; everything else with a command runs bash.

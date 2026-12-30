@@ -1,3 +1,4 @@
+import type * as AllParts from './all-parts'
 import type * as PowerShellModule from './powershell-analysis'
 
 /**
@@ -22,4 +23,9 @@ export function powerShellModule(): typeof PowerShellModule {
  */
 export function providePowerShellModule(mod: typeof PowerShellModule): void {
   loaded = mod
+  parts = mod.allParts
 }
+
+/** The parts of parts.ts, handed over with the analyzer. */
+let parts: typeof AllParts | undefined
+export const partsForTests = (): typeof AllParts | undefined => parts

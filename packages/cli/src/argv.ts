@@ -6,6 +6,9 @@ export function parseFlag(argv: string[], name: string): string | undefined {
   return eq ? eq.slice(name.length + 3) : undefined
 }
 
+/** `velar version`, `--version` or `-v`. */
+export const asksForVersion = (argv: string[]): boolean => ['version', '--version', '-v'].includes(argv[0])
+
 const isHelp = (w: string | undefined): boolean => w === '--help' || w === '-h'
 
 /**

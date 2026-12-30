@@ -1,13 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { evaluate } from '@usevelar/rules'
-import type { Decision, NormalizedOperation, RiskLevel } from '@usevelar/shared'
+import type { Decision, NormalizedOperation, RiskLevel, RuleMatch } from '@usevelar/shared'
 import { classifyCursorPayload, type CursorGatedEvent } from '../adapters/cursor-classify'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { reportEvent } from '../report-sender'
 import { buildActionEnvelope } from '../wire-mapper'
 import { denyMessage } from '../deny-message'
+import { policyFor } from '../policy-find'
+import { tellNotice } from '../policy-notice'
 import { isSelfTestCall } from '../self-test-call'
 import { chooseLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
@@ -178,6 +180,8 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
   /** The full text for a deny that comes from a catalog rule. */
   let ruleMessage: string | undefined
   let decidedOperation: NormalizedOperation = operation
+  /** The rule that an exception in velar.yaml took out. */
+  let exception: string | undefined
 
   if (!input.ok) {
     ruleId = HOOK_INPUT_UNREADABLE_RULE_ID
@@ -203,13 +207,17 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
     riskLevel = 'allow'
     decision = 'allowed'
   } else {
-    let best = { op: operation, ...evaluate(operation) }
+    // The velar.yaml of the project. Velar's own test calls are about Velar's rules.
+    const policy = isSelfTest || isVerifyRun ? null : await policyFor(projectDir)
+    const judge = (op: NormalizedOperation): RuleMatch & { exception?: string } => (policy ? policy.judge(op) : evaluate(op))
+    let best = { op: operation, ...judge(operation) }
     for (const op of extraOperations) {
-      const r = evaluate(op)
+      const r = judge(op)
       if (RISK_RANK[r.riskLevel] > RISK_RANK[best.riskLevel]) best = { op, ...r }
     }
     decidedOperation = best.op
     ruleId = best.ruleId
+    exception = best.exception
     riskLevel = best.riskLevel
     if (
       (ruleId === 'mcp-unknown-tool-default' || ruleId === 'unclassified-tool-default') &&
@@ -219,10 +227,11 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
     }
     if (riskLevel === 'critical') {
       decision = 'blocked'
-      ruleMessage = denyMessage(ruleId, language())
+      ruleMessage = policy ? policy.stopMessage(ruleId, decidedOperation, language()) : denyMessage(ruleId, language())
     } else {
       decision = riskLevel === 'warn' ? 'warned' : 'allowed'
     }
+    if (policy) tellNotice(policy, { host: 'cursor', stopped: riskLevel === 'critical', velarDir, warn, language })
   }
 
   let allow = decision !== 'blocked'
@@ -244,6 +253,7 @@ export async function hookCursorCommand(eventArg: string | undefined, options: C
           riskLevel,
           decision,
           approvalMethod: 'none',
+          exception,
         })
         logged = true
       }

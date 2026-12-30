@@ -120,6 +120,17 @@ export function buildPlainHookCommand(executable: string, entryPath: string, sub
 }
 
 /**
+ * For a hook that must not even be noticed when it cannot start: every end is
+ * exit code 0, and stderr goes nowhere. At the end of a reply 2 makes the agent
+ * go on, and others are shown as an error (docs/design/turn-end.md). When
+ * Velar's file is gone, Node writes a page about it; the hook itself writes
+ * nothing there.
+ */
+export function buildQuietHookCommand(executable: string, entryPath: string, subcommand: string, form: HookShell): string {
+  return buildPlainHookCommand(executable, entryPath, subcommand, form) + (form === 'powershell' ? ' 2>$null; exit 0' : ' 2>/dev/null || exit 0')
+}
+
+/**
  * Which shell Claude Code will use for a command hook. Per the docs' `shell`
  * field: "bash" (Git Bash on Windows, sh on macOS/Linux) by default, "powershell"
  * on Windows when Git Bash isn't installed. Velar writes `shell` explicitly on

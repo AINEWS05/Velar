@@ -5,6 +5,8 @@ import { AGENT_FILES, HOOK_AGENTS } from './agent-hooks'
 import { CAUSES, measureCoverage } from './coverage'
 import { CODEX_RECEIPT_FILE_NAME, readInstallReceipt } from './install-receipt'
 import { HIDDEN_LOG } from './output-hiding'
+import { loadPolicy } from './policy'
+import { heldActive } from './policy-text'
 import { checkRecords, type Link, type RecordCheck } from './record-chain'
 import { SECRET_KINDS, type SecretKind } from './secret-output'
 
@@ -18,7 +20,7 @@ export const REPORT_AGENTS = ['claude-code', 'codex', 'copilot-cli', 'grok-build
 export type ReportAgent = (typeof REPORT_AGENTS)[number]
 
 /** Rules by what they are about, in the order of the report. */
-export const REASONS = ['secrets', 'exfiltration', 'production_db', 'deploy', 'destructive', 'package_ci_config', 'velar', 'unclear', 'other'] as const
+export const REASONS = ['secrets', 'exfiltration', 'production_db', 'deploy', 'destructive', 'package_ci_config', 'velar', 'unclear', 'own', 'other'] as const
 export type Reason = (typeof REASONS)[number]
 
 const OF_RULE = new Map<string, Reason>(
@@ -34,7 +36,8 @@ const OF_RULE = new Map<string, Reason>(
   } as const),
 )
 const REASON_OF = new Map<string, Reason>(RULES.map((r) => [r.id, OF_RULE.get(r.id) ?? (r.category === 'destructive_command' ? 'destructive' : r.category)]))
-export const reasonOf = (ruleId: unknown): Reason => (typeof ruleId === 'string' ? (OF_RULE.get(ruleId) ?? REASON_OF.get(ruleId) ?? 'other') : 'other')
+/** `own`: a rule of velar.yaml. Its name is a word of the person, and stays here. */
+export const reasonOf = (ruleId: unknown): Reason => (typeof ruleId === 'string' ? (OF_RULE.get(ruleId) ?? REASON_OF.get(ruleId) ?? (ruleId.startsWith('user-') ? 'own' : 'other')) : 'other')
 
 export interface AgentRow {
   agent: ReportAgent
@@ -52,6 +55,15 @@ export interface RecordRow extends RecordCheck {
   what: 'operations' | 'hidden'
 }
 
+/** An exception of velar.yaml that is in effect when the report is made. What it is for, and why, are words of the person: they are not in here. */
+export interface ExceptionRow {
+  reason: Reason
+  target: 'command' | 'path' | 'mcp-tool'
+  until: string
+  /** Milliseconds: when a person confirmed it. */
+  confirmed: number
+}
+
 export interface ReportData {
   /** Milliseconds: from the first day, and up to but without `until`. */
   since: number
@@ -64,6 +76,9 @@ export interface ReportData {
   allowedByPerson: number
   /** Judged dangerous, and the agent was left to ask a person. What the answer was is not known (0.4.x). */
   asked: number
+  /** Let through because of an exception in velar.yaml. */
+  excepted: number
+  exceptions: ExceptionRow[]
   byReason: Array<{ reason: Reason; stops: number; warns: number; stopped: number }>
   agents: AgentRow[]
   hidden: { kinds: Array<{ kind: SecretKind; count: number }>; total: number; passedOn: number }
@@ -178,6 +193,8 @@ export function gatherReport(o: ReportOptions): ReportData {
     warned: 0,
     allowedByPerson: 0,
     asked: 0,
+    excepted: 0,
+    exceptions: [],
     byReason: [],
     agents: [],
     hidden: { kinds: [], total: 0, passedOn: 0 },
@@ -202,7 +219,8 @@ export function gatherReport(o: ReportOptions): ReportData {
         row.stopped++
         const reason = reasonOf(e.matchedRuleId)
         stoppedBy.set(reason, (stoppedBy.get(reason) ?? 0) + 1)
-      } else if (e.decision === 'asked') data.asked++
+      } else if (typeof e.exception === 'string') data.excepted++
+      else if (e.decision === 'asked') data.asked++
       else if (e.riskLevel === 'critical') data.allowedByPerson++
       else if (e.riskLevel === 'warn') data.warned++
     }, older)
@@ -252,8 +270,11 @@ export function gatherReport(o: ReportOptions): ReportData {
     }
   }
   data.agents = [...agents.values()].sort((a, b) => REPORT_AGENTS.indexOf(a.agent) - REPORT_AGENTS.indexOf(b.agent))
+  const policy = loadPolicy(o.cwd, { home: o.home, now: o.now })
+  data.exceptions = heldActive(policy).map(({ exception: e }) => ({ reason: reasonOf(e.rule), target: e.command ? 'command' : e.path ? 'path' : 'mcp-tool', until: e.until, confirmed: Date.parse(policy!.trusted!.timestamp) }))
+  const inForce = [...RULES, ...(policy?.added ?? [])]
   data.byReason = REASONS.map((reason) => {
-    const rules = RULES.filter((r) => reasonOf(r.id) === reason)
+    const rules = inForce.filter((r) => reasonOf(r.id) === reason)
     return { reason, stops: rules.filter((r) => r.riskLevel === 'critical').length, warns: rules.filter((r) => r.riskLevel === 'warn').length, stopped: stoppedBy.get(reason) ?? 0 }
   }).filter((r) => r.stops + r.warns + r.stopped > 0)
   data.hidden.kinds = SECRET_KINDS.flatMap((kind) => (kinds.has(kind) ? [{ kind, count: kinds.get(kind)! }] : []))

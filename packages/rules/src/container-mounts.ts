@@ -16,8 +16,8 @@ import { analyzeShellCommandWith, dirOfWord, type FileWrite, type ShellCommand }
 const CONTAINER_ONLY = '/tmp/__velar_container__'
 const TOOLS = new Set(['docker', 'podman', 'nerdctl', 'docker-compose', 'podman-compose'])
 /** Options of `run` / `create` without a value. Every other one takes the next word. */
-const BOOLEAN_LONG = new Set(['--rm', '--detach', '--init', '--interactive', '--tty', '--privileged', '--read-only', '--no-healthcheck', '--publish-all', '--sig-proxy', '--oom-kill-disable', '--quiet', '--disable-content-trust', '--no-deps', '--service-ports', '--use-aliases', '--build', '--remove-orphans', '--no-TTY', '--replace', '--no-hosts', '--no-hostname', '--help', '--quiet-pull', '--quiet-build', '--rmi', '--rootfs', '--env-host', '--http-proxy', '--passwd', '--read-only-tmpfs', '--tls-verify', '--unsetenv-all'])
-const BOOLEAN_SHORT = /[diqtPT]/
+export const BOOLEAN_LONG = new Set(['--rm', '--detach', '--init', '--interactive', '--tty', '--privileged', '--read-only', '--no-healthcheck', '--publish-all', '--sig-proxy', '--oom-kill-disable', '--quiet', '--disable-content-trust', '--no-deps', '--service-ports', '--use-aliases', '--build', '--remove-orphans', '--no-TTY', '--replace', '--no-hosts', '--no-hostname', '--help', '--quiet-pull', '--quiet-build', '--rmi', '--rootfs', '--env-host', '--http-proxy', '--passwd', '--read-only-tmpfs', '--tls-verify', '--unsetenv-all'])
+export const BOOLEAN_SHORT = /[diqtPT]/
 
 interface Mount {
   source: string

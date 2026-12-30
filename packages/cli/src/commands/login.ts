@@ -4,6 +4,8 @@ import { looksLikeIngestToken } from '@usevelar/shared'
 import { parseFlag } from '../argv'
 import { saveConfig, keptSettings, defaultConfigDir, resolveApiBaseUrl } from '../config'
 import { generateSessionId, openBrowser, pollForApproval, type PollOutcome } from '../browser-login'
+import { connectedText } from '../connected'
+import { chooseLanguage } from '../language'
 
 export interface LoginOptions {
   /** Overridable for tests — never write into the real user's home directory during a test run. */
@@ -18,6 +20,8 @@ export interface LoginOptions {
   pollForApproval?: (apiBaseUrl: string, sessionId: string, options: { deviceName?: string }) => Promise<PollOutcome>
   /** Overridable for tests — makes the generated session id deterministic. */
   generateSessionId?: () => string
+  /** Called by `velar init`, which goes on after it. */
+  duringInit?: boolean
 }
 
 function defaultPrompt(question: string): Promise<string> {
@@ -109,11 +113,19 @@ export async function loginCommand(args: string[], options: LoginOptions = {}): 
     return 1
   }
 
-  const filePath = saveConfig({ ...keptSettings(configDir), token, orgId, apiBaseUrl }, configDir)
-  console.log(`✔ Saved Velar Ingest Token to ${filePath} (mode 600)`)
-  console.log(
-    'This token authenticates the CLI to Velar — it is unrelated to your LLM provider API key, which Velar never receives, stores, or proxies.',
-  )
+  const config = { ...keptSettings(configDir), token, orgId, apiBaseUrl }
+  const filePath = saveConfig(config, configDir)
+  const { language } = chooseLanguage({ configDir })
+  if (language === 'ja') {
+    console.log(`✔ Velar の鍵を ${filePath} に保存しました(mode 600)。AI の会社の API キーとは別の物です。`)
+  } else {
+    console.log(`✔ Saved Velar Ingest Token to ${filePath} (mode 600)`)
+    console.log(
+      'This token authenticates the CLI to Velar — it is unrelated to your LLM provider API key, which Velar never receives, stores, or proxies.',
+    )
+  }
+  // `velar init` says it at its end.
+  if (!options.duringInit) console.log(connectedText(config, language, configDir))
   return 0
 }
 

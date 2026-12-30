@@ -8,8 +8,10 @@ import type { HookSelfTestTarget } from '../hook-selftest'
 import { resolveHookTarget } from '../hook-target'
 import { setUpLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
+import { keepOutOfGit, settleGitExclude } from '../git-exclude'
 import { loadConfig } from '../config'
 import { runInit } from '../settings-merge'
+import { setUpSummary } from '../turn-setting'
 
 const ICON = { pass: '✔', warn: '⚠', fail: '✖' } as const
 
@@ -55,7 +57,8 @@ const notesFor = (agent: HookAgent, seconds: number): string[] => ({
 
 /** `velar init --target copilot|grok`: the hook for people who do not use Claude Code. */
 export async function agentInitCommand(cwd: string, agent: HookAgent, argv: string[], options: AgentInitOptions & { configDir?: string } = {}): Promise<number> {
-  if (!setUpLanguage(argv, options.configDir)) return 1
+  const language = setUpLanguage(argv, options.configDir)
+  if (!language || !setUpSummary(argv, cwd, language)) return 1
   const { label, file } = AGENT_FILES[agent]
   try {
     // Both agents read Claude Code's hook too. An old one would stop everything (before 0.5.2 it could not read them) and would be a second call.
@@ -72,6 +75,7 @@ export async function agentInitCommand(cwd: string, agent: HookAgent, argv: stri
       console.log(`⚠ ${file} now holds a path of THIS machine. Do not commit it: for everyone else the hook could not start, and every operation would be blocked.`)
     }
     console.log(`✔ Local event log ready at ${path.join(cwd, '.velar', 'events.jsonl')}`)
+    keepOutOfGit(cwd, language)
     console.log('')
     for (const note of notesFor(agent, claude ? COPILOT_DEFAULT_TIMEOUT : COPILOT_HOOK_TIMEOUT)) console.log(`  - ${note}`)
     console.log(`\nRunning \`velar test --target ${agent}\` ...\n`)
@@ -90,6 +94,7 @@ export function agentUninstallCommand(cwd: string, agent: HookAgent): number {
   const { label } = AGENT_FILES[agent]
   try {
     const r = runAgentUninstall(cwd, agent)
+    settleGitExclude(cwd)
     console.log(r.removed ? `✔ Removed the Velar hook from ${r.file}${r.deletedFile ? ' (the file had nothing else in it and is gone)' : ''}.` : `✔ Nothing to remove: ${r.file} has no Velar hook.`)
     if (r.backupPath) console.log(`  Pre-change backup saved to ${r.backupPath}`)
     const claude = findClaudeHookFile(cwd)

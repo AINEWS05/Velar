@@ -60,23 +60,35 @@ describe('sendEvent', () => {
     )
   })
 
-  it('a network error: failed, and nothing is thrown', async () => {
+  it('no connection: says so, and nothing is thrown', async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error('network down'))
-    const ok = await sendEvent(CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)
-    expect(ok).toBe('failed')
+    expect(await sendEvent(CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)).toBe('no-connection')
   })
 
-  it.each([
-    [400, 'refused'],
-    [401, 'failed'],
-    [403, 'failed'],
-    [404, 'failed'],
-    [429, 'failed'],
-    [500, 'failed'],
-    [503, 'failed'],
-  ])('the answer %i: %s', async (status, result) => {
-    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status })
-    expect(await sendEvent(CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)).toBe(result)
+  it.each([400, 401, 403, 404, 429, 500, 503])('the answer %i: the number', async (status) => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('{"error":"x"}', { status }))
+    expect(await sendEvent(CONFIG, fakeEvent('e1'), fetchImpl as unknown as typeof fetch)).toBe(status)
+  })
+
+  it('no answer: waits 10 seconds, not 1.5, and gives the connection up', async () => {
+    vi.useFakeTimers()
+    try {
+      let given: AbortSignal | undefined
+      const fetchImpl = ((_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          given = init.signal ?? undefined
+          given?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        })) as unknown as typeof fetch
+      const answer = vi.fn()
+      void sendEvent(CONFIG, fakeEvent('e1'), fetchImpl).then(answer)
+      await vi.advanceTimersByTimeAsync(9_900)
+      expect(answer).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(answer).toHaveBeenCalledExactlyOnceWith('timeout')
+      expect(given?.aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -114,7 +126,7 @@ describe('flushQueue', () => {
     expect(readQueue(tmpDir)).toEqual([])
   })
 
-  it('stops at the first failure, leaving the rest queued in order', async () => {
+  it('an answer that is the same for every record: stops, leaving the rest queued in order', async () => {
     appendToQueue(tmpDir, fakeEvent('e1'))
     appendToQueue(tmpDir, fakeEvent('e2'))
     appendToQueue(tmpDir, fakeEvent('e3'))
@@ -122,7 +134,7 @@ describe('flushQueue', () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce({ ok: true }) // e1 succeeds
-      .mockResolvedValueOnce({ ok: false }) // e2 fails -> stop
+      .mockResolvedValueOnce({ ok: false, status: 401 }) // e2 fails -> stop
 
     const result = await flushQueue(tmpDir, CONFIG, fetchImpl as unknown as typeof fetch)
     expect(result).toEqual({ sent: 1, refused: 0, remaining: 2, stopped: true })
@@ -170,17 +182,26 @@ describe('flushQueue', () => {
     it('the next record goes out as well, and the count adds up', async () => {
       const soon = Date.now() + 10_000
       await queue('e1', 'e2')
-      expect(await flushReports(tmpDir, CONFIG, server(400, ['e1']), soon)).toBe(true)
+      expect(await flushReports(tmpDir, CONFIG, server(400, ['e1']), soon)).toBe('done')
       await queue('e3')
-      expect(await flushReports(tmpDir, CONFIG, server(400, ['e3']), soon)).toBe(true)
+      expect(await flushReports(tmpDir, CONFIG, server(400, ['e3']), soon)).toBe('done')
       expect(readQueue(tmpDir)).toEqual([])
       expect(readRefused(tmpDir).count).toBe(2)
     })
 
-    it.each([401, 403, 429, 500, 503])('%i: stops there and keeps everything', async (status) => {
+    it.each([401, 403, 404, 429])('%i: stops there and keeps everything', async (status) => {
       await queue('e1', 'e2', 'e3')
       expect(await flushQueue(tmpDir, CONFIG, server(status, ['e2']))).toEqual({ sent: 1, refused: 0, remaining: 2, stopped: true })
       expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['e2', 'e3'])
+      expect(readRefused(tmpDir)).toEqual({ count: 0, lastAt: null })
+    })
+
+    it.each([500, 503])('%i for one record: tries it three times, sends the others and keeps this one', async (status) => {
+      await queue('e1', 'e2', 'e3')
+      const fetchImpl = server(status, ['e1'])
+      expect(await flushQueue(tmpDir, CONFIG, fetchImpl)).toEqual({ sent: 2, refused: 0, remaining: 1, stopped: true })
+      expect(fetchImpl).toHaveBeenCalledTimes(5)
+      expect(readQueue(tmpDir).map((e) => e.actionId)).toEqual(['e1'])
       expect(readRefused(tmpDir)).toEqual({ count: 0, lastAt: null })
     })
 
@@ -192,7 +213,7 @@ describe('flushQueue', () => {
 
     it('stops at the deadline, also while records are refused', async () => {
       await queue('e1', 'e2')
-      expect(await flushQueue(tmpDir, CONFIG, server(400, ['e1', 'e2']), Date.now() - 1)).toEqual({ sent: 0, refused: 0, remaining: 2, stopped: true })
+      expect(await flushQueue(tmpDir, CONFIG, server(400, ['e1', 'e2']), Date.now() - 1)).toEqual({ sent: 0, refused: 0, remaining: 2, stopped: true, timeUp: true })
     })
 
     it('the same one, refused twice at the same time, counts once; broken lines do not count', () => {

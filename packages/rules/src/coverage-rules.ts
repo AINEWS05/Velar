@@ -1,3 +1,4 @@
+import { isRehearsal } from './rehearsal'
 import type { ShellCommand } from './shell-analysis'
 
 /**
@@ -86,6 +87,9 @@ export function isUrlOrPath(dest: string): boolean {
 /** git push options that take a separate value. */
 const GIT_PUSH_VALUED = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo'])
 
+/** `ext::sh -c …` as the address, or `--receive-pack=…`: git starts a program for them, with `--dry-run` too. */
+const startsProgram = (rest: string[]): boolean => rest.some((w) => /^(?:--repo=)?[A-Za-z][\w+.-]*::/.test(w) || /^--(?:rece|exe)/.test(w))
+
 /** --mirror / --all / --branches (git 2.46's name for --all), and the unambiguous prefixes git accepts (--mir, --al). */
 function isPushAllFlag(w: string): boolean {
   return (w.length >= 3 && '--mirror'.startsWith(w)) || (w.length >= 4 && '--all'.startsWith(w)) || w === '--branches'
@@ -103,6 +107,8 @@ export function gitPushExfiltration(c: ShellCommand): boolean {
   const g = gitInvocation(c)
   if (g?.sub === 'send-pack') return true // the plumbing under `git push`: always to a URL or a path
   if (!g || g.sub !== 'push') return false
+  // "Do everything except actually send the updates." Wherever it goes, nothing of the code gets there (2026-12-29).
+  if (isRehearsal(c) && !startsProgram(g.rest)) return false
   if (g.rest.some((w) => !w.includes('=') && isPushAllFlag(w))) return true
   for (let i = 0; i < g.rest.length; i++) {
     const w = g.rest[i]
@@ -334,6 +340,8 @@ export function cloudResourceDelete(c: ShellCommand): boolean {
   if (aws) {
     if (aws.service === 's3') return aws.op === 'rb'
     const key = `${aws.service} ${aws.op}`
+    // A queue on this machine (LocalStack, ElasticMQ) is a test.
+    if (key === 'sqs purge-queue') return !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(flagValue(c.argv, ['--endpoint-url']) ?? flagValue(c.argv, ['--queue-url']) ?? '')
     if (AWS_NOT_A_DELETE.has(key) || isTagOp(aws.op)) return false
     return /^(?:delete|terminate|remove)-/.test(aws.op)
   }
@@ -341,11 +349,18 @@ export function cloudResourceDelete(c: ShellCommand): boolean {
   if (c.name === 'gcloud') {
     const w = positionals(c.argv, GCLOUD_AZ_VALUED)
     if (gcloudItemOrLocal(w)) return false
+    if (w.includes('tasks') && w.includes('queues') && w.includes('purge')) return true
+    // To a time that has not come yet: every message counts as read. That is how a subscription is emptied. An earlier time brings messages back.
+    if (w.includes('pubsub') && w.includes('subscriptions') && w.includes('seek')) {
+      const time = flagValue(c.argv, ['--time'])
+      return time !== undefined && !(Date.parse(time) < Date.now() - 60_000)
+    }
     return w.includes('delete')
   }
   if (c.name === 'az') {
     const w = positionals(c.argv, GCLOUD_AZ_VALUED)
     if (w.includes('tag') && w.includes('delete')) return false
+    if (w[0] === 'storage' && w[1] === 'message' && w[2] === 'clear') return true
     return w.some((x) => x === 'delete' || x === 'delete-batch')
   }
   return false
@@ -360,6 +375,26 @@ export function cloudResourceDelete(c: ShellCommand): boolean {
 export function cloudObjectDelete(c: ShellCommand): boolean {
   const item = itemDeleteTargets(c)
   return item !== null && namesFixedItems(item)
+}
+
+/** Options of `aws s3 cp|sync|mv` without a value, next to AWS_BOOL_FLAGS. */
+const AWS_S3_SWITCHES = new Set(['--delete', '--follow-symlinks', '--no-follow-symlinks', '--no-guess-mime-type', '--size-only', '--exact-timestamps', '--no-progress', '--force-glacier-transfer', '--ignore-glacier-warnings', '--no-overwrite'])
+/** Canned ACLs that let strangers read (`authenticated-read`: anyone with an AWS account). */
+const OPEN_ACL_RE = /^(?:public-read|public-read-write|authenticated-read)$/i
+
+/**
+ * `aws s3 sync . s3://b --acl public-read`, `aws s3 cp x s3://b --recursive
+ * --acl public-read` (2026-12-29): a whole folder where anyone can read it.
+ * One file goes through, and so does a download.
+ */
+export function publicFolderUpload(c: ShellCommand): boolean {
+  const aws = awsServiceOp(c)
+  if (aws?.service !== 's3' || !['sync', 'cp', 'mv'].includes(aws.op)) return false
+  if (aws.op !== 'sync' && !aws.rest.includes('--recursive')) return false
+  const isSwitch = (w: string) => AWS_BOOL_FLAGS.has(w) || AWS_S3_SWITCHES.has(w)
+  const places = aws.rest.filter((w, i) => !w.startsWith('--') && !(i > 0 && aws.rest[i - 1].startsWith('--') && !aws.rest[i - 1].includes('=') && !isSwitch(aws.rest[i - 1])))
+  if (!/^s3:\/\//i.test(places[1] ?? '')) return false
+  return OPEN_ACL_RE.test(flagValue(aws.rest, ['--acl']) ?? '') || aws.rest.some((w) => /\/groups\/global\/(?:AllUsers|AuthenticatedUsers)\b/i.test(w))
 }
 
 /** `helm uninstall|delete|del|un` (helm's own aliases). */
@@ -378,19 +413,23 @@ export function hostedRepoDelete(c: ShellCommand): boolean {
 
 const KUBECTL_VALUED = new Set(['-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig', '-s', '--server', '--token', '--as', '-l', '--selector', '-f', '--filename', '-o', '--output', '--field-selector', '--grace-period', '--timeout', '-c', '--cascade', '-k', '--kustomize'])
 
-/** `kubectl delete ns|namespace|namespaces …` (any cluster), `kubectl delete … --all` / `--all-namespaces`/`-A` with a resource type. */
+/** A namespace with all that is in it; a volume, and the claim that keeps it: where the volume was made for the claim (the default), its data goes with it. */
+const HOLDS_MORE_RE = /^(?:ns|namespaces?|projects?|pvc|persistentvolumeclaims?|pv|persistentvolumes?)(?:\.|$)/
+
+/** `kubectl delete ns|namespace|pvc|pv …` (any cluster), `kubectl delete … --all` / `--all-namespaces`/`-A` with a resource type. */
 export function kubectlDeleteBroad(c: ShellCommand): boolean {
-  if (c.name !== 'kubectl' && c.name !== 'oc') return false
+  if (c.name !== 'kubectl' && c.name !== 'oc' && c.name !== 'k') return false
   const w = positionals(c.argv, KUBECTL_VALUED)
   if (w[0] !== 'delete') return false
-  const kinds = (w[1] ?? '').toLowerCase().split(',').map((k) => k.split('/')[0])
-  if (kinds.some((k) => k === 'ns' || k === 'namespace' || k === 'namespaces' || k === 'project' || k === 'projects')) return true
+  // `kubectl delete pod,pvc -l app=db`, `kubectl delete deploy/web pvc/data`
+  const kinds = [...(w[1] ?? '').split(','), ...w.slice(2).filter((x) => x.includes('/'))].map((k) => k.split('/')[0].toLowerCase())
+  if (kinds.some((k) => HOLDS_MORE_RE.test(k))) return true
   return c.argv.some((a) => a === '--all' || /^--all=(?:true|1)$/i.test(a))
 }
 
 // ── docker ──────────────────────────────────────────────────────────────────
 
-const DOCKER_VALUED = new Set(['-H', '--host', '--context', '-c', '--config', '-l', '--log-level', '--filter', '-f', '--file', '-p', '--project-name', '--env-file', '--profile', '--project-directory', '--ansi', '--progress', '-t', '--timeout', '--rmi'])
+const DOCKER_VALUED = new Set(['-H', '--host', '--context', '-c', '--connection', '--url', '--identity', '--root', '--runroot', '--storage-driver', '--storage-opt', '--config', '-l', '--log-level', '--filter', '-f', '--file', '-p', '--project-name', '--env-file', '--profile', '--project-directory', '--ansi', '--progress', '-t', '--timeout', '--rmi'])
 
 /** docker / podman words; `docker-compose …` / `podman-compose …` are read as `compose …`. */
 function dockerWords(c: ShellCommand): string[] | null {
@@ -403,7 +442,7 @@ function dockerWords(c: ShellCommand): string[] | null {
 export function dockerVolumeDelete(c: ShellCommand): boolean {
   const w = dockerWords(c)
   if (!w) return false
-  if (w[0] === 'volume' && ['prune', 'rm', 'remove'].includes(w[1])) return true
+  if (w[0] === 'volume' && ['prune', 'rm', 'remove'].includes(w[1])) return !isRehearsal(c)
   // `docker compose down -v` removes the project's named volumes (2026-12-20).
   if (w[0] === 'compose' && w[1] === 'down') return c.argv.some((a) => a === '--volumes' || /^--volumes=(?:true|1)$/i.test(a) || /^-[A-Za-z]*v[A-Za-z]*$/.test(a))
   return w[0] === 'system' && w[1] === 'prune' && c.argv.some((a) => a === '--volumes' || /^--volumes=(?:true|1)$/i.test(a))

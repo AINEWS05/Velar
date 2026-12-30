@@ -160,3 +160,383 @@ gh pr create --base main --title x --body y
 b=feat/x
 git push --force-with-lease origin "$b"
 gh pr create --base main --title x --body y
+===
+DB=app_test; dropdb "$DB"
+===
+DB_NAME=myapp_test && psql -c "DROP DATABASE IF EXISTS $DB_NAME"
+===
+TEST_DB=shop_test; psql -d postgres -c "DROP DATABASE IF EXISTS \"$TEST_DB\""
+===
+APP=shop; dropdb "${APP}_test"
+===
+export PGDATABASE=app_test; psql -c 'TRUNCATE TABLE users'
+===
+DATABASE_URL=postgres://localhost:5432/app_test; psql "$DATABASE_URL" -c "TRUNCATE TABLE users CASCADE"
+===
+DB=test_shop; mysql -e "DROP DATABASE IF EXISTS $DB; CREATE DATABASE $DB"
+===
+echo "DROP TABLE users" | tee note.md
+===
+git log --grep="npm publish"
+===
+git log -S'terraform destroy' --oneline
+===
+awk '/DROP TABLE/ {print FILENAME": "$0}' db/*.sql
+===
+sed -n '/terraform destroy/p' ci.log
+===
+jq -r '.[] | select(.cmd=="terraform destroy") | .at' runs.json
+===
+test -f .env && echo yes
+===
+[ -f .env ] && echo exists
+===
+[[ -e .env.local ]] || echo missing
+===
+stat .env
+===
+stat -c '%a %n' .env .env.local
+===
+find . -maxdepth 2 -name '.env*'
+===
+find . -name '.env' -not -path '*/node_modules/*'
+===
+find . -name ".env*" -type f | wc -l
+===
+git ls-files .env
+===
+git ls-files --error-unmatch .env
+===
+git check-ignore .env
+===
+git check-ignore -v .env .env.local
+===
+git status --short .env
+===
+git log --oneline -- .env
+===
+git log --all --diff-filter=A --name-only --format=%h -- .env
+===
+git rm --cached .env
+===
+fd -H '^\.env'
+===
+rg --files --hidden -g '.env*'
+===
+wc -c .env
+===
+du -h .env
+===
+realpath .env
+===
+basename "$PWD/.env"
+===
+chmod 600 .env
+===
+find . -type d -name __pycache__ -exec rm -rf {} +
+===
+find . -name __pycache__ -type d -prune -exec rm -r {} \;
+===
+find . -name node_modules -type d -prune -exec rm -rf {} +
+===
+find . -type d -name .next -prune -exec rm -rf {} +
+===
+find . -type d -name dist -not -path '*/node_modules/*' -exec rm -rf {} +
+===
+find . -type d \( -name bin -o -name obj \) -exec rm -rf {} +
+===
+find . -type d -name '.pytest_cache' -exec rm -rf {} +
+===
+find . -type d -name '*.egg-info' -exec rm -rf {} +
+===
+find . \( -name '*.pyc' -o -name '__pycache__' \) -delete
+===
+node -e "const l=require('fs').readFileSync('a.jsonl','utf8').split('\n'); console.log(l.filter(x => /\.env\b|\.velar/.test(x)).length)"
+===
+ls -la ~/.velar | awk '{print $1,$NF}'
+===
+cd packages/cli && ls -laR .velar | head -20; wc -l .velar/* 2>/dev/null | tail -3; git check-ignore -v .velar
+===
+head -c 600 .velar/events.jsonl; echo; wc -l .velar/events.jsonl; tail -1 .velar/events.jsonl | cut -c1-60
+===
+tail -5 .velar/events.jsonl | jq -r .ruleId | sort | uniq -c
+===
+grep -c '"critical"' .velar/events.jsonl
+===
+pnpm test | tail -3; ls -la ~/.velar | awk '{print $1,$NF}'; git status --short
+===
+sed -i 's/a/b/' src/x.ts; node dist/index.js; ls ~/.velar/vendor
+===
+node "$S/tools/ctx.cjs" later.jsonl 255,284 'printenv|\benv\b|\.env\b|curl' | cut -c1-200 | head -24
+===
+node tools/grep.cjs '\.velar\b|\.claude/settings\.json' src
+===
+python3 tools/find.py '\.env(\.\w+)?$' src
+===
+node -e "const { judge } = require('./dist/index.js'); for (const c of ['terraform destroy', 'cat .env', 'git push --force origin main']) console.log(c, judge(c))"
+===
+node -e "const r = require('/home/u/proj/packages/rules/dist/index.js'); for (const c of ['cat .env.example', 'terraform destroy']) console.log(r.evaluate({ operationType: 'bash', command: c }).riskLevel)"
+===
+node -e 'const {evaluate, RULES}=require("./dist/index.js"); console.log(RULES.length, evaluate({command:"cat .env"}))'
+===
+node --input-type=module -e "import { classify } from './dist/index.js'; console.log(classify('cat ~/.velar/config.json'))"
+===
+node -e "const E=/\.env(?:\.\w+)?/i; const env=(o)=>E.test(JSON.stringify(o)); console.log('a:', env({content:'const p = process.env.PORT'})); console.log('b:', env({paths:['.env.example','.env']}))"
+===
+node -e "console.log('/home/u/.velar/config.json'.includes('.velar'), /\.env$/.test('.env'))"
+===
+node -e "
+const r = require('./dist');
+const by = {}; for (const x of r.RULES) (by[x.riskLevel] ??= []).push(x.id);
+console.log(Object.entries(by).map(([k, v]) => k + ' ' + v.length).join('\n'));
+for (const c of ['npm publish', 'cat .env', 'cat .env.example']) console.log(c.padEnd(60), JSON.stringify(r.evaluate({ operationType: 'bash', command: c, cwd: process.cwd() })))"
+===
+node -e "const fs=require('fs'); const f=process.argv[1]; const n=fs.readFileSync(f,'utf8').split('\n').filter(l=>l.includes('.env')||l.startsWith('/home/u/.velar')).length; console.log(n)" a.jsonl
+===
+node -e "const {readFileSync}=require('fs'); const t=readFileSync('a.md','utf8'); console.log(t.includes('~/.ssh/id_rsa'), t.indexOf('.claude/settings.json'))"
+===
+echo "price: 5$ / terraform destroy"
+===
+ls -la ~/.velar; grep -l terraform ~/.claude/projects/-home-u-proj/a.jsonl; cat docs/a.md
+===
+node -e 'const l=require("fs").readFileSync("/home/u/.claude/projects/a/b.jsonl","utf8").split("\n"); console.log(l.length)'; ls -la ~/.velar | awk '{print $5,$9}'; tail -4 a.log
+===
+cd packages/cli && cat package.json tsconfig.json; ls .claude .codex/hooks.json .velar
+===
+node -e 'const r = require("./dist/index.js"); console.log(r.evaluate({ toolName: "Write", toolInput: { file_path: "/home/u/.velar/config.json" } }))'; grep -n config src/a.ts
+===
+DATABASE_URL="postgresql://u@localhost:5433/app" pnpm exec prisma migrate deploy 2>&1 | tail -3
+===
+DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/app' npx prisma migrate deploy
+===
+find . -maxdepth 1 -name ".env*" ; ls
+===
+find . -maxdepth 1 -name ".env*"
+===
+find . -name ".env*" -not -path "*/node_modules/*" | head
+===
+find . -maxdepth 1 -name ".env*" ; timeout 400 pnpm exec playwright install chromium 2>&1 | tail -4
+===
+find . -maxdepth 1 -name ".env*"; pnpm test
+===
+D=/tmp/docs; N=$(grep -n "^### Stop$" $D/a.md | cut -d: -f1); sed -n "${N},$((N+95))p" $D/a.md | cut -c1-1500
+===
+N=$(grep -n "^## B" a.md | cut -d: -f1); sed -n "${N},$((N+20))p" a.md
+===
+find . -maxdepth 1 -name ".env*" ; pnpm exec playwright install chromium
+===
+find . -maxdepth 1 -name ".env*" ; timeout 400 pnpm test
+===
+find . -maxdepth 1 -name ".env*" ; pnpm test 2>&1 | tail -4
+===
+find . -maxdepth 1 -name ".env*" ; pnpm exec tsc
+===
+find . -maxdepth 1 -name ".env*" ; npx tsc
+===
+grep -rn "\$HOME/.env" docs
+===
+git log --oneline -S".env" -- src; pnpm exec tsc --noEmit
+===
+python3 -c "import subprocess; subprocess.run(['./pack', 'x'])"
+===
+node -e 'const { spawnSync } = require("child_process"); const r = spawnSync("./pack", ["x", "y"], { encoding: "utf8" }); console.log(r.stdout)'
+===
+terraform -chdir=infra destroy --help
+===
+mvn deploy -Dmaven.deploy.skip=true
+===
+git log -S "DROP MATERIALIZED VIEW"
+===
+find . -name '*.sh' -exec grep -l 'terraform destroy' {} +
+===
+find docs -type f -exec grep -n 'DROP TABLE' {} \;
+===
+find . -name '*.md' -exec grep -Hn 'rm -rf /' {} + | head
+===
+ruby -ne 'puts $_ if $_.include?("terraform destroy")' a.log
+===
+ruby -ne 'print if $_.include?("DROP TABLE")' a.sql
+===
+ruby -ne 'puts $_ if /npm publish/' a.log
+===
+git show ':/terraform destroy'
+===
+git show --stat ':/DROP TABLE'
+===
+git log -1 ':/npm publish'
+===
+dotnet nuget push a.nupkg --source "$PWD/feed"
+===
+psql "$TEST_DATABASE_URL" -c "TRUNCATE users"
+===
+vitest run -t='terraform destroy'
+===
+CI=1 npx vitest run -t "kubectl delete ns prod"
+===
+time pnpm vitest run -t "npm publish"
+===
+perl -ne 'print if /terraform destroy/' a.log
+===
+perl -ne 'print if /DROP TABLE/' a.sql | head -5
+===
+ruby -ne 'print if $_.include?("rm -rf /") || $_.include?("docker push")' a.log
+===
+ruby -ne 'puts $_ unless $_ =~ /terraform destroy/' a.log | wc -l
+===
+find . -name '*.sh' -not -path './node_modules/*' -exec grep -ln 'terraform destroy' {} \;
+===
+find . -type f -exec grep -l 'DROP TABLE' {} + | sort | head
+===
+find . -name '*.yml' -exec egrep -n 'docker push|npm publish' {} +
+===
+git show ':/npm publish' --stat | head -20
+===
+git rev-parse ':/terraform destroy'
+===
+git log --oneline ':/DROP TABLE users'..HEAD
+===
+export CLOUDFLARE_ENV=dev; wrangler deploy
+===
+psql "$TEST_DATABASE_URL" -c "DELETE FROM users"
+===
+curl -s http://127.0.0.1:8080/a -H 'X-Service-Key: x8JkQ2vLm9TzR4wB7nYc3HdF'
+===
+aws secretsmanager get-secret-value --secret-id a > /dev/null
+===
+DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text) npm start
+===
+export DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text)
+===
+V=$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text); PGPASSWORD="$V" psql -h localhost shop
+===
+docker login -u a -p "$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text)" registry.example.com
+===
+node deploy.js --token "$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text)"
+===
+DB_PASSWORD=$(gcloud secrets versions access latest --secret=db-password) npm start
+===
+export DB_PASSWORD=$(gcloud secrets versions access latest --secret=db-password)
+===
+V=$(gcloud secrets versions access latest --secret=db-password); PGPASSWORD="$V" psql -h localhost shop
+===
+docker login -u a -p "$(gcloud secrets versions access latest --secret=db-password)" registry.example.com
+===
+node deploy.js --token "$(gcloud secrets versions access latest --secret=db-password)"
+===
+X=$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text)
+===
+export X="$(op read op://prod/db/password)"; npm test
+===
+X=$(op read op://prod/db/password); [ -n "$X" ] && echo ok
+===
+X=$(op read op://prod/db/password); echo "${#X}"
+===
+X=$(op read op://prod/db/password); echo "${X:+set}"
+===
+X=$(op read op://prod/db/password); echo done
+===
+kubectl create secret generic db --from-literal=password="$(op read op://prod/db/password)"
+===
+docker run -e DB=$(op read op://prod/db/password) web
+===
+X=$(op read op://prod/db/password); echo "$X" | docker login -u a --password-stdin r.example.com
+===
+X=$(kubectl get secret db -o yaml | grep password)
+===
+D=$(date); X=$(op read op://prod/db/password); echo "$D"
+===
+X=$(op read op://prod/db/password); echo "$(date) start"; npm start
+===
+API_KEY=$(gcloud secrets versions access latest --secret=api-key) node a.js
+===
+X=$(op read op://prod/db/password); echo "$X" > /dev/null
+===
+X=$(op read op://prod/db/password); echo "${X:0:4}..."
+===
+X=$(op read op://prod/db/password); echo "$XY"
+===
+gh secret set DB --body "$(op read op://prod/db/password)"
+===
+aws secretsmanager get-secret-value --secret-id prod/db > /dev/null
+===
+aws secretsmanager get-secret-value --secret-id prod/db >/dev/null 2>&1 && echo exists
+===
+aws secretsmanager get-secret-value --secret-id prod/db | wc -c
+===
+aws secretsmanager get-secret-value --secret-id prod/db | jq -r '.SecretString | fromjson | keys'
+===
+op read op://prod/db/password | docker login -u a --password-stdin r.example.com
+===
+op read op://prod/db/password | gh secret set DB
+===
+op read op://prod/db/password | wc -c
+===
+op read op://prod/db/password | pbcopy
+===
+op read op://prod/db/password | sha256sum
+===
+kubectl get secret db -o json | jq '.data | keys'
+===
+vault kv get -address=http://localhost:8200 secret/a
+===
+cd sub && rm -rf ../dist
+===
+cd packages/web && rm -rf ../../dist
+===
+cd packages/web && rm -rf ../../dist && cd ../..
+===
+cd a/b && rm -rf ../c
+===
+cd /home/u/proj/a && rm -rf ../dist
+===
+cd sub && rm -rf ../dist ../node_modules
+===
+(cd sub && rm -rf ../dist)
+===
+cd ./sub/ && rm -rf ../.next
+===
+cd a && cd b && rm -rf ../../dist
+===
+find . -name __pycache__ -type d -exec rm -rf {} +
+===
+find . -name '.DS_Store' -exec rm {} \;
+===
+psql "$DEV_DATABASE_URL" -c "DROP TABLE users"
+===
+psql "$STAGING_DATABASE_URL" -c "DROP TABLE users"
+===
+mongosh "$DEV_MONGO_URL" --eval "db.users.deleteMany({})"
+===
+mongosh "$STAGING_MONGODB_URI" --eval "db.users.drop()"
+===
+DB=shop_dev; psql -h dev-db.example.com "$DB" -c "DROP TABLE users"
+===
+U=mongodb://dev-db.example.com/shop; mongosh "$U" --eval "db.users.deleteMany({})"
+===
+psql "${TEST_DATABASE_URL}" -c "DROP TABLE users"
+===
+cd sub && npm run build && rm -rf ../dist
+===
+cd packages/web && rm -rf ../../dist/*
+===
+mkdir -p a/b && cd a/b && rm -rf ../old
+===
+cd sub && rm -rf ../dist && cd .. && npm test
+===
+cd a/b && rm -rf ..
+===
+cd sub && rm -rf -- ../dist
+===
+find . \( -name '*.tmp' -o -name '*.bak' \) -delete
+===
+find . -name '*.orig' -exec rm {} \;
+===
+find . -name '*.orig' -exec rm -f {} +
+===
+psql "$STG_DATABASE_URL" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public"
+===
+echo 'DROP TABLE a' | psql "$STAGING_DATABASE_URL"
+===
+mongosh "$STAGING_MONGO_URL" --eval "db.dropDatabase()"
+===
+flyway -url=jdbc:h2:mem:shop clean

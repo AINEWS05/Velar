@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import Module from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -75,7 +76,8 @@ describe('velar init uses no network', { timeout: 120_000 }, () => {
     expect(fs.readFileSync(netLog + '.loaded', 'utf8').trim().split('\n').length).toBeGreaterThan(5)
     expect(r.out).not.toMatch(/browser|Waiting for|Org ID:|Ingest Token/i)
     expect(r.lines.at(-1)).toBe('To connect to the dashboard, run velar login (if you used npx: npx @usevelar/cli login).')
-    expect(fs.readdirSync(path.join(home, '.velar')).sort()).toEqual(['vendor'])
+    // init runs the hook once to test it, and Node.js (22.1 and later) keeps what it compiled then.
+    expect(fs.readdirSync(path.join(home, '.velar')).sort()).toEqual('enableCompileCache' in Module ? ['compile-cache', 'vendor'] : ['vendor'])
   })
 
   it('init, connected: what there is to report waits in the queue', async () => {
@@ -83,7 +85,7 @@ describe('velar init uses no network', { timeout: 120_000 }, () => {
     const r = await run(['init'])
     expect(attempts()).toEqual([])
     expect(r.code).toBe(0)
-    expect(r.out).toContain('Already connected to Velar (org org_test)')
+    expect(r.out).toContain('Connected to Velar (org org_test)')
     expect(r.out).not.toContain('velar login')
     expect(queued()).toEqual(['test_pass', 'init_success'])
   })

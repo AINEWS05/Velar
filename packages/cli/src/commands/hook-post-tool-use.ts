@@ -5,6 +5,7 @@ import type { VelarConfig } from '../config'
 import { isSelfTestCall } from '../self-test-call'
 import { hookHost } from '../hook-host'
 import { hideInResult, recordHidden, type OutputHost } from '../output-hiding'
+import { totalHidden } from '../secret-output'
 
 export interface PostHookOptions {
   input?: NodeJS.ReadableStream
@@ -70,7 +71,10 @@ export async function hookPostToolUseCommand(options: PostHookOptions = {}): Pro
     const { answer, counts } = hideInResult(payload, host)
     // First of all, and whole: a pipe can take less than everything at once.
     if (answer !== null) (options.write ?? writeAll)(answer + '\n')
-    if (Object.keys(counts).length > 0) await recordHidden(velarDir, host, counts, answer === null)
+    const hidden = totalHidden(counts)
+    // What the agent does not let Velar change went on to the model, and was not hidden.
+    if (hidden > 0 && answer !== null) (await import('../judged-log')).noteHidden(host, payload.session_id ?? payload.sessionId, hidden)
+    if (hidden > 0) await recordHidden(velarDir, host, counts, answer === null)
 
     // Only Claude Code was ever asked about a command. What this needs takes most of
     // the start of a hook, so it is loaded only when an answer is waited for.

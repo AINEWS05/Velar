@@ -1,12 +1,13 @@
 import path from 'node:path'
 import { dataWords } from './listing'
 import type { NormalizedOperation } from '@usevelar/shared'
-import { isOutputOrigin, PROGRAM_VARIABLE_RE, type OwnCommand, type OwnText, type ReadHeredoc, type ShellAnalysis, type ShellCommand } from './shell-analysis'
+import { isOutputOrigin, setsProgram, type OwnCommand, type OwnText, type ReadHeredoc, type ShellAnalysis, type ShellCommand } from './shell-analysis'
 import { gitInvocation } from './coverage-rules'
 import { pointsOutsideProject } from './dynamic-target'
 import { inlineCodeRisks } from './inline-code'
-import { filesWritten, programStrings, programText } from './program-text'
-import { startsText } from './spawn-text'
+import { filesWritten, namesPlainFiles, programStrings, programText, pythonPaths } from './program-text'
+import { spawnText } from './parts'
+import { orUnread } from './unread'
 import { shellAnalysisOf, VIEW_OF } from './shell-rules'
 
 /**
@@ -81,7 +82,7 @@ export function isLooking(c: ShellCommand): boolean {
       const g = gitInvocation(c)
       if (!g || g.configs.length > 0 || hasFlag(c, /^(?:-O|--(?:ou|ext|exec|up|no-i|std|paths))/)) return false
       if (g.sub === 'remote') return g.rest.every((w) => w === '-v' || w === '--verbose')
-      return ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe'].includes(g.sub)
+      return ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'describe', 'check-ignore'].includes(g.sub)
     }
     default:
       return false
@@ -91,27 +92,33 @@ export function isLooking(c: ShellCommand): boolean {
 /** `$d/project/src/*`: two folders or more below a folder that is not known. What `.velar` keeps secret lies directly in it. */
 const FAR_BELOW_RE = /^(?:\$\w+|\$\{\w+\}|__VELAR_SUBST\w*__)(?:\/(?!\.\.?\/)[\w.-]+){2,}\/(?!\.\.?$)[\w.*-]+$/
 
+/** What Velar has recorded. The file-reading tools may show it too. */
+const EVENT_LOG_RE = /(?:^|[\\/])\.velar[\\/]events\.jsonl$/i
+
 /**
- * `ls ~/.velar/vendor`, `cat .claude/settings.json`: every command on the
- * line only looks, and nothing is written there. Files under `.velar` may be
- * listed, not shown: the login token is one of them. So nothing on the line
- * may read a file whose name comes from somewhere else either, and every
- * mention must be an argument (`cat < ~/.velar/config.json` has none).
+ * `ls ~/.velar/vendor`, `cat .claude/settings.json`: every command that names
+ * them only looks, and nothing is written there. Files under `.velar` may be
+ * listed, not shown: the login token is one of them. Only the event log may be
+ * shown. So nothing on the line may read a file whose name comes from
+ * somewhere else either, no other program may be handed what is listed, and
+ * every mention must be an argument (`cat < ~/.velar/config.json` has none).
  */
 export function onlyLooksAtVelar(op: NormalizedOperation, own: RegExp): boolean {
   if (op.shellDialect === 'powershell') return false
   const a = shellAnalysisOf(VIEW_OF.get(op) ?? op)
-  if (!a || a.commands.length === 0 || a.dynamic.some((d) => d.kind !== 'command-substitution') || a.inlineCode.length > 0) return false
+  if (!a || a.commands.length === 0 || a.dynamic.some((d) => d.kind !== 'command-substitution') || a.inlineCode.some((p) => inlineCodeRisks(p).length > 0)) return false
   if (a.redirectWrites.some((t) => own.test(t) || /[$*?[]|__VELAR_SUBST/.test(t))) return false
   const mentions = (text: string) => text.match(new RegExp(own.source, 'gi'))?.length ?? 0
   if (mentions(a.normalized) !== a.commands.reduce((n, c) => n + mentions(c.argv.join(' ')), 0)) return false
   const folder = /\.velar\b/i.test(a.normalized)
+  let listed = false
   return a.commands.every((c) => {
     const touches = mentions(c.argv.join(' ')) > 0
+    listed = touches || (listed && c.pipelineIndex > 0)
     if (c.name === 'cd') return !touches
-    if (!isLooking(c)) return false
-    if (!folder || NAMES_ONLY.has(c.name)) return true
-    return !c.argsFromStdin && c.argv.every((w, k) => (isFixed(c, k) || FAR_BELOW_RE.test(w)) && !/\.velar\b/i.test(w))
+    if (!isLooking(c) && (listed || !folder)) return false
+    if (!folder || NAMES_ONLY.has(c.name) || (c.name === 'git' && ['check-ignore', 'ls-files', 'status'].includes(gitInvocation(c)?.sub ?? '') && !c.argsFromStdin)) return true
+    return !c.argsFromStdin && c.argv.every((w, k) => EVENT_LOG_RE.test(w) || ((isFixed(c, k) || FAR_BELOW_RE.test(w)) && !/\.velar\b/i.test(w)))
   })
 }
 
@@ -168,14 +175,14 @@ const SHELL_NAMES = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'source', '.'])
 const SCRIPT_RUNNERS = new Set(['node', 'nodejs', 'tsx', 'ts-node'])
 export const isPython = (name: string) => /^python[0-9.]*$/.test(name)
 /** Commands that may run a file they are given. Any command that is not known is taken to run whatever was just written. */
-const RUNNERS = new Set([...SHELL_NAMES, 'node', 'nodejs', 'tsx', 'ts-node', 'pnpm', 'npm', 'yarn', 'npx', 'tsc', 'vitest', 'jest', 'eslint', 'prettier', 'cp', 'mv', 'sed', 'rsync'])
+const RUNNERS = new Set([...SHELL_NAMES, 'node', 'nodejs', 'tsx', 'ts-node', 'pnpm', 'npm', 'yarn', 'npx', 'tsc', 'vitest', 'jest', 'eslint', 'prettier', 'cp', 'mv', 'ln', 'sed', 'rsync', 'gzip', 'gunzip', 'tar', 'zip', 'unzip'])
 /** Files that tools read and run without being named on the line. */
 const RUN_BY_TOOLS_RE = new RegExp(
   [
     // Folders: hooks, CI, editors, scheduled jobs.
     String.raw`(?:^|[\\/])(?:\.git|\.husky|\.githooks|hooks|bin|\.ssh|\.config|\.vscode|\.github|\.gitlab|\.circleci|\.buildkite|\.woodpecker|\.devcontainer|cron\.\w+|systemd|LaunchAgents|LaunchDaemons|autostart)(?:[\\/]|$)`,
-    // Dot files, and what lies in a dot folder and is no document: `.bashrc`, `.gitlab-ci.yml`, `.cursor/mcp.json`, `.cargo/config.toml`.
-    String.raw`(?:^|[\\/])\.[^\\/]*$`,
+    // Dot files, and what lies in a dot folder and is no document: `.bashrc`, `.gitlab-ci.yml`, `.cursor/mcp.json`, `.cargo/config.toml`. A list of names to leave out (`.gitignore`) starts nothing.
+    String.raw`(?:^|[\\/])\.(?!\w*ignore$)[^\\/]*$`,
     String.raw`(?:^|[\\/])\.(?!\.?[\\/])[^\\/]*[\\/](?!.*\.(?:md|markdown|txt|rst|log)$)`,
     // An agent runs the commands that these documents hold.
     String.raw`(?:^|[\\/])\.(?:claude|codex|cursor|agents)[\\/](?:.*[\\/])?(?:commands|skills|plugins|prompts)[\\/]`,
@@ -225,7 +232,7 @@ export function isQuiet(c: ShellCommand): boolean {
   if (c.name === 'git') {
     const g = gitInvocation(c)
     // `--pathspec-from-file=x`: names out of a file.
-    return !!g && g.configs.length === 0 && !hasFlag(c, /^--(?:std|paths)/) && ['add', 'commit', 'tag', 'push', 'fetch', 'switch', 'checkout', 'branch', 'stash', 'restore', 'worktree'].includes(g.sub)
+    return !!g && g.configs.length === 0 && !hasFlag(c, /^--(?:std|paths)/) && ['add', 'commit', 'tag', 'push', 'fetch', 'switch', 'checkout', 'branch', 'stash', 'restore', 'worktree', 'init', 'clone', 'grep', 'rm', 'reset', 'merge', 'cherry-pick', 'pull', 'blame', 'cat-file', 'rev-list', 'reflog'].includes(g.sub)
   }
   return c.name === 'gh' && ['pr', 'issue', 'release', 'run', 'api', 'repo', 'label', 'search'].includes(c.argv[1])
 }
@@ -255,6 +262,12 @@ export function takesNames(commands: ShellCommand[], own: OwnText | undefined, n
 
 type Use = 'none' | 'program' | 'unknown'
 
+/** `node judge.cjs cases.txt`, `python3 tools/check_rules.py a.txt`: the name of the script says that it looks at what the file holds. */
+const JUDGING_SCRIPT_RE = /^(?:[\w.]+-)?(?:judge|probe|check|lint|classify|explain|verify|validate|compare|bench|count|why|review)(?:[-_.][\w.-]*)?\.(?:[cm]?[jt]s|py)$/i
+
+/** `$S/tools/check.sh`: which folder it is is not known, the name of the file is. `$PWD` names no file. */
+const NAME_IS_FIXED_RE = /^(?:\$(?:PWD|HOME)\/?|\$\w+(?:\/[\w.-]+)*\/[\w-][\w.-]*)$/
+
 /** What the rest of the line does, for judging one heredoc on it. */
 export interface Line {
   commands: ShellCommand[]
@@ -263,7 +276,8 @@ export interface Line {
   /** Names of the program files written here that do no harm. */
   programs: Set<string>
   /** The programs themselves, put together. */
-  programTexts: string
+  /** Asked for only when a shell runs a file: following a Python program takes a few milliseconds. */
+  programTexts: () => string
   /** Those of them that write no file either. */
   silent: Set<string>
   /** All files written here, with their folder where it is known. */
@@ -274,9 +288,12 @@ export interface Line {
   cwd: string | undefined
 }
 
+/** They run no file, and nothing that a file holds comes out of them. */
+const SHOWS_NO_TEXT = new Set(['cd', 'mkdir', 'rmdir', 'rm', 'touch', 'chmod', 'umask', 'mktemp', 'seq', 'sleep', 'wait', 'set', 'exit', 'return', 'date', 'kill', 'unset', 'pwd', 'true', 'false', ':'])
+
 /** The words that can name a file to run. `pnpm exec vitest run`, `node x.js packages/cli`: a bare word or a folder after the program is not one. */
 function fileWords(c: ShellCommand): string[] {
-  const every = SHELL_NAMES.has(c.name) || ['cp', 'mv', 'rsync', 'sed'].includes(c.name)
+  const every = SHELL_NAMES.has(c.name) || ['cp', 'mv', 'ln', 'rsync', 'sed', 'gzip', 'gunzip', 'tar', 'zip', 'unzip'].includes(c.name)
   const program = isPython(c.name) || SCRIPT_RUNNERS.has(c.name) ? c.argv.findIndex((w, k) => k > 0 && !w.startsWith('-')) : -1
   return c.argv.filter((w, k) => k > 0 && (every || k === program || !isFixed(c, k) || (/[*?[$]|\.\w+$/.test(baseName(w)) && !/^\$(?:PWD|HOME)\/?$/.test(w))))
 }
@@ -285,19 +302,21 @@ function fileWords(c: ShellCommand): string[] {
  * How the other commands of the line may use what one of them writes.
  * 'program' = only as a Python or JavaScript file that is run; 'unknown' = in any way.
  */
-export function useBy(others: ShellCommand[], { readers, programs: harmless, programTexts: programs, writes }: Line, isWritten: (word: string) => boolean): Use {
+export function useBy(others: ShellCommand[], { readers, programs: harmless, programTexts: programs, writes, written }: Line, isWritten: (word: string) => boolean): Use {
   let use: Use = 'none'
   // A program on the line can write or rename the file that a shell then runs.
-  if (programs && others.some((c) => SHELL_NAMES.has(c.name) && !readers.has(c) && !c.argv.slice(1).every((w, k) => isFixed(c, k + 1) && !mayWrite(programs, baseName(w))))) return 'unknown'
+  if (others.some((c) => SHELL_NAMES.has(c.name) && !readers.has(c) && programs() !== '' && !c.argv.slice(1).every((w, k) => (isFixed(c, k + 1) || NAME_IS_FIXED_RE.test(w)) && !mayWrite(programs(), baseName(w))))) return 'unknown'
   for (const c of others) {
-    if (c.loopHeader) continue
+    if (c.loopHeader || (isInstalledTool(c) && SHOWS_NO_TEXT.has(c.name))) continue
     if (isQuiet(c) || isChecker(c)) {
       // `cat x.txt > y.sh`: the same text under another name.
       if (writes.length > 0 && c.argv.some((w, k) => k > 0 && isWritten(w))) return 'unknown'
       continue
     }
     const runner = RUNNERS.has(c.name) || isPython(c.name)
-    const files = fileWords(c).filter((w) => /[*?[$]|__VELAR_SUBST/.test(baseName(w)) || isWritten(w))
+    const program = c.argv.find((w, k) => k > 0 && !w.startsWith('-')) ?? ''
+    // `bash check.sh $PWD`: a folder. `node $PWD` runs the program that lies in it.
+    const files = fileWords(c).filter((w) => (/[*?[$]|__VELAR_SUBST/.test(baseName(w)) && (w === program || !/^\$(?:PWD|HOME)\/?$/.test(w))) || isWritten(w))
     // `python3 - <<EOF`: its own program is on the line and judged by itself.
     if (runner && readers.has(c) && files.length === 0) continue
     if (!runner || c.argsFromStdin || c.argv.length < 2) return 'unknown'
@@ -307,8 +326,7 @@ export function useBy(others: ShellCommand[], { readers, programs: harmless, pro
       if (!first || first === '-' || first.startsWith('/dev/') || c.argv.includes('-s')) return 'unknown'
     }
     // `node probe.cjs cases.txt`: the program is on the line too, and it runs nothing of what it reads.
-    const program = c.argv.find((w, k) => k > 0 && !w.startsWith('-')) ?? ''
-    if (files.length === 0 || (!isWritten(program) && harmless.has(baseName(program)) && !SHELL_NAMES.has(c.name))) continue
+    if (files.length === 0 || (!isWritten(program) && (harmless.has(baseName(program)) || (JUDGING_SCRIPT_RE.test(baseName(program)) && !written.some((f) => baseName(f) === baseName(program)))) && !SHELL_NAMES.has(c.name))) continue
     if (SHELL_NAMES.has(c.name) || !files.every((w) => PROGRAM_FILE_RE.test(baseName(w)))) return 'unknown'
     use = 'program'
   }
@@ -333,6 +351,19 @@ function isHarmlessProgram(file: string, h: ReadHeredoc): boolean {
 }
 
 const placeOf = (file: string, dir: string | null | undefined) => (dir && !file.startsWith('/') ? path.posix.join(dir, file) : file)
+
+/** A program opens, reads or copies a file, or starts something that can. */
+const OPENS_RE =
+  /\b(?:open\w*|fdopen|createReadStream|readFile\w*|readlink\w*|readv?Sync|read_text|read_bytes|copy\w*|cp|cpSync|rename\w*|link\w*|symlink\w*|exec\w*|spawn\w*|fork|system|popen|Popen|check_\w+|run|require|import|Path|file|cat|source|load\w*)\s*\(/
+
+/**
+ * Pieces of source text that a line puts into a program file and then runs. A
+ * path alone does nothing: a test may hold the name of a secret file as an example.
+ */
+function holdsRiskyCode(pieces: string[]): boolean {
+  const risks = new Set(pieces.flatMap((code) => (['node', 'python'] as const).flatMap((interpreter) => inlineCodeRisks({ interpreter, code }))))
+  return risks.size > (risks.has('sensitive-path') ? 1 : 0) || (risks.size > 0 && pieces.some((p) => OPENS_RE.test(p)))
+}
 
 /** The body as the text rules should see it; null = as it is. */
 function bodyWithoutData(h: ReadHeredoc, line: Line): string | null {
@@ -359,11 +390,16 @@ function bodyWithoutData(h: ReadHeredoc, line: Line): string | null {
     if (text === null || inlineCodeRisks({ interpreter: 'python', code: h.body }).length > 0) return null
     const printed = targets.map(baseName)
     if (targets.some((f) => isShellScript(f, '')) || (printsToFile && others.some((x) => SHELL_NAMES.has(x.name)))) return null
-    const use = useBy(others, line, (w) => baseName(w).length > 2 && (printed.includes(baseName(w)) || h.body.includes(baseName(w))))
+    const strings = programStrings('python', h.body)
+    // The files it can open: named in it where a path is taken, or given to it as a word.
+    const touches = (name: string) => {
+      const opens = pythonPaths(h.body)?.concat(c.argv.slice(1)).map((f) => baseName(f.trim())).filter((f) => f.length > 1)
+      return opens ? opens.some((f) => f.includes(name) || name.includes(f)) : h.body.includes(name)
+    }
+    const use = useBy(others, line, (w) => baseName(w).length > 2 && (printed.includes(baseName(w)) || touches(baseName(w))))
     if (use === 'unknown') return null
-    if (programStrings('python', h.body).some((text) => /^\s*#!/.test(text) || (/^[^\s"'`;|&<>=(){}]+\.\w+$/.test(text) && isShellScript(text, '')))) return null
-    if (use === 'program' && programStrings('python', h.body).some((code) => (['node', 'python'] as const).some((interpreter) => inlineCodeRisks({ interpreter, code }).length > 0))) return null
-    return text
+    if (strings.some((s) => /^\s*#!/.test(s)) || (namesPlainFiles('python', h.body) ? [] : (pythonPaths(h.body) ?? strings)).some((s) => /^[^\s"'`;|&<>=(){}]+\.\w+$/.test(s) && isShellScript(s, ''))) return null
+    return use === 'program' && holdsRiskyCode(strings) ? null : text
   }
   if (c.name !== 'cat' && c.name !== 'tee') return null
   const named = c.argv.slice(1).filter((w) => !w.startsWith('-'))
@@ -391,21 +427,32 @@ function bodyWithoutData(h: ReadHeredoc, line: Line): string | null {
   if (!line.writes.every((f) => /\.(?:txt|log|out|md|csv)$/i.test(f))) return null
   const isOwn = (x: ShellCommand) => SCRIPT_RUNNERS.has(x.name) && !x.argsFromStdin && x.feed === undefined && isFixed(x, 1) && names.includes(baseName(x.argv[1] ?? ''))
   if (!others.every((x) => x.loopHeader || isQuiet(x) || isChecker(x) || (line.readers.has(x) ? ['cat', 'tee'].includes(x.name) : isOwn(x)))) return null
-  return startsText(h.body)
+  return orUnread('spawn-text', () => spawnText().startsText(h.body), null)
 }
 
 /** Takes a word out once, where it stands in quotes, between spaces or on lines of its own. `parts` is the text around the heredocs. */
-function cutWord(parts: string[], word: string): void {
+function cutWord(parts: string[], word: string): boolean {
   for (let p = 0; p < parts.length; p++) {
     const text = parts[p]
     for (let at = text.indexOf(word), n = 0; at >= 0 && n < 50; at = text.indexOf(word, at + 1), n++) {
       const before = text[at - 1] ?? ' '
       const after = text[at + word.length] ?? ' '
-      if (/['"]/.test(before) ? after !== before : !(/\s/.test(before) && /\s/.test(after))) continue
+      if (/['"]/.test(before) ? after !== before : !(/[\s(]/.test(before) && /[\s;|)]/.test(after))) continue
       parts[p] = text.slice(0, at) + 'DATA' + text.slice(at + word.length)
-      return
+      return true
     }
   }
+  return false
+}
+
+/** `--body='…'`, `/c:"…"`, `+/DROP\ TABLE`: the quotes stand inside the word, or its blanks are escaped. */
+function cutAnyForm(parts: string[], word: string): void {
+  if (cutWord(parts, word)) return
+  const value = /^(?:--?[\w-]+=|-a?m|\/[cC]:)([^]{2,})$/.exec(word)?.[1]
+  if (value !== undefined && cutWord(parts, value)) return
+  if (/\s/.test(word) && cutWord(parts, word.replace(/\s/g, '\\$&'))) return
+  // `"['\"]a"`, `"\$HOME/a"`: written with a backslash between double quotes.
+  if (/["$`]/.test(word)) cutWord(parts, word.replace(/["$`]/g, '\\$&'))
 }
 
 /** A heredoc of this line, or what it wrote, goes to a command through `<`. */
@@ -416,7 +463,7 @@ const MAX_HEREDOCS = 40
 const MAX_WORDS = 200
 
 /** A variable that decides which program runs is set on the line (`PATH=. ls`). */
-export const setsProgramVariable = (command: string) => [...command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)\+?=/g)].some((m) => PROGRAM_VARIABLE_RE.test(m[1]))
+export const setsProgramVariable = (command: string) => [...command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)\+?=/g)].some((m) => setsProgram(m[1]))
 
 /** The command in pieces, with the texts that are only data taken out: the text around the heredocs, and the heredocs between them. null = nothing can be taken out. */
 export function piecesWithoutData(op: NormalizedOperation): { parts: string[]; bodies: string[] } | null {
@@ -443,7 +490,7 @@ export function piecesWithoutData(op: NormalizedOperation): { parts: string[]; b
       if (body !== null) bodies[k] = body + '\n'
     })
   }
-  for (const w of a.data ?? []) if (w.length > 1) cutWord(parts, w)
+  for (const w of a.data ?? []) if (w.length > 1) cutAnyForm(parts, w)
   return { parts, bodies }
 }
 
@@ -453,7 +500,12 @@ export function lineOf(op: NormalizedOperation, a: ShellAnalysis): Line {
   const written = heredocs.flatMap((h) => h.targets.map((file) => ({ file: baseName(file), ok: isHarmlessProgram(file, h), silent: filesWritten(languageOf(file) ?? 'node', h.body)?.length === 0 })))
   const programs = new Set(written.filter((w) => written.every((x) => x.file !== w.file || x.ok)).map((w) => w.file))
   const silent = new Set([...programs].filter((n) => written.every((x) => x.file !== n || x.silent)))
-  const programTexts = heredocs.filter((h) => isPython(h.command.name) || SCRIPT_RUNNERS.has(h.command.name) || h.targets.some((file) => PROGRAM_FILE_RE.test(file))).map((h) => h.body).join('\n')
+  // Of a Python program, its code and the paths it takes: the text it puts into a file names many things.
+  let texts: string | undefined
+  const programTexts = () => (texts ??= heredocs
+    .filter((h) => isPython(h.command.name) || SCRIPT_RUNNERS.has(h.command.name) || h.targets.some((file) => PROGRAM_FILE_RE.test(file)))
+    .map((h) => (isPython(h.command.name) && pythonPaths(h.body) && programText('python', h.body)) || h.body)
+    .join('\n'))
   const filesOf = (c: ShellCommand) => c.argv.slice(1).filter((w) => !w.startsWith('-'))
   const tees = a.commands.filter((c) => c.name === 'tee' && !readers.has(c)).flatMap(filesOf)
   const writes = [...(a.otherWrites ?? []), ...tees].filter((f) => !/^\/dev\/(?:null|stderr|stdout|tty)$/.test(f))

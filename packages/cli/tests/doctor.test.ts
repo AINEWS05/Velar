@@ -419,12 +419,13 @@ describe('runDoctor — local-activity check (2026-09-05)', () => {
 })
 
 describe('runDoctor — records for the dashboard (2026-12-27)', () => {
-  const check = async () => (await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, ...noVersionCheck })).checks.find((c) => c.id === 'report-queue')
+  // The words for each case: report-queue-check.test.ts.
+  const check = async (language: 'ja' | 'en' = 'en') => (await runDoctor(tmpDir, { selfTest: passingSelfTest, configDir, language, ...noVersionCheck })).checks.find((c) => c.id === 'report-queue')
 
   it('says how many wait and how many the server refused', async () => {
     writeSettingsLocal(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
     writeMatchingReceipt(`"${NODE}" "${realFile('some', 'path', 'index.js')}" hook pre-tool-use`)
-    expect(await check()).toEqual({ id: 'report-queue', level: 'pass', message: 'Records for the dashboard: 0 waiting to be sent, 0 removed because the server refused them (400).' })
+    expect(await check()).toEqual({ id: 'report-queue', level: 'pass', message: 'Records for the dashboard: 0 waiting to be sent, 0 removed because the server refused them (400), 0 discarded because more than 1000 were waiting.' })
 
     const queue = path.join(tmpDir, '.velar', 'queue')
     fs.mkdirSync(queue, { recursive: true })
@@ -432,7 +433,9 @@ describe('runDoctor — records for the dashboard (2026-12-27)', () => {
     fs.writeFileSync(path.join(queue, 'refused.jsonl'), '{"actionId":"a","at":"2026-12-27T01:00:00.000Z"}\n{"actionId":"b","at":"2026-12-27T02:00:00.000Z"}\n')
     const found = await check()
     expect(found?.level).toBe('warn')
-    expect(found?.message).toContain('3 waiting to be sent, 2 removed because the server refused them (400), the last one at 2026-12-27T02:00:00.000Z.')
+    expect(found?.message).toContain('3 waiting to be sent, 2 removed because the server refused them (400), 0 discarded because more than 1000 were waiting.')
+    expect(found?.message).toContain('the last one at 2026-12-27T02:00:00.000Z')
+    expect((await check('ja'))?.message).toContain('送り待ち 3 件')
   })
 })
 

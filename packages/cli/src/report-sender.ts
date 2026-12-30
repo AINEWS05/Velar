@@ -18,13 +18,15 @@ import { appendToQueue } from './queue'
  *
  * One sender for each project at a time. The file `queue/sender` says that one
  * was started: until it is gone or CLAIM_MS old, no hook starts another. A
- * sender that sent everything takes the file away; one that could not leaves
- * it, so that a network that is down is not tried at every operation.
+ * sender at work makes it new again before each step. One that sent everything
+ * takes the file away; one that could not leaves it, so that a network that is
+ * down is not tried at every operation. One whose time is up starts the next one,
+ * so that a long queue gets shorter also when nobody works.
  */
 export const LINGER_MS = 5_000
-/** The sender ends itself then, whatever it waits for. */
-export const SENDER_LIFE_MS = 20_000
-/** Longer than a sender can live. */
+/** The sender ends itself then, whatever it waits for. The first answer to a new process is the slowest, so it does not end soon. */
+export const SENDER_LIFE_MS = 120_000
+/** Longer than the longest step of a sender: one answer that never comes (SEND_TIMEOUT_MS in reporter.ts). */
 export const CLAIM_MS = 30_000
 
 const claimPath = (velarDir: string): string => path.join(velarDir, 'queue', 'sender')
@@ -52,6 +54,17 @@ export function claimSending(velarDir: string): string | null {
 export function holdsClaim(velarDir: string, name: string): boolean {
   try {
     return fs.readFileSync(claimPath(velarDir), 'utf8') === name
+  } catch {
+    return false
+  }
+}
+
+/** Before each step of the sender: true while the claim is its own, which counts from now again. */
+export function keepClaim(velarDir: string, name: string): boolean {
+  if (!holdsClaim(velarDir, name)) return false
+  try {
+    fs.utimesSync(claimPath(velarDir), new Date(), new Date())
+    return true
   } catch {
     return false
   }

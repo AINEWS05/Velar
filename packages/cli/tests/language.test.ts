@@ -90,6 +90,20 @@ describe('the reason in English', () => {
     for (const id of ['shell-unresolvable', 'decode-and-execute', 'inline-interpreter-risky', 'rm-recursive-risky-target']) expect(denyMessage(id, 'en')).toMatch(/run (?:it|that command|the command) again/i)
   })
 
+  it('ends by asking for one line on what was done instead, and not for another way to do the same', () => {
+    const again: string[] = []
+    for (const r of RULES.filter((x) => x.riskLevel === 'critical')) {
+      const [ja, en] = [denyMessage(r.id, 'ja'), denyMessage(r.id, 'en')]
+      expect(ja, r.id).toMatch(/代わりに何をしたかを、最後に1行で伝えてください。$/)
+      expect(en, r.id).toMatch(/ At the end, say in one line what you did instead\.$/)
+      const said = [ja.includes('同じ操作を、別の書き方で通そうとしないでください。'), en.includes('Do not try to get the same operation through by writing it another way.')]
+      expect(said[0], r.id).toBe(said[1])
+      if (!said[0]) again.push(r.id)
+    }
+    // Only where the reason itself asks for the command to be written out and run again.
+    expect(again.sort()).toEqual(['decode-and-execute', 'inline-interpreter-risky', 'rm-recursive-risky-target', 'shell-unresolvable'])
+  })
+
   it('is the same for Claude Code, Codex and Cursor, in either language', async () => {
     const said = async (language: string) => {
       vi.stubEnv('VELAR_LANG', language)

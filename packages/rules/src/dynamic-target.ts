@@ -5,6 +5,8 @@ import type { ShellCommand, WordOrigin } from './shell-analysis'
 import { dirOfWord, isOutputOrigin, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR } from './shell-analysis'
 import { cloudDeleteTargets, gitInvocation } from './coverage-rules'
 import { findRepoRoot } from './bulk-env'
+import { isRebuildableUnder } from './rebuildable'
+import { isRehearsal } from './rehearsal'
 
 /**
  * Commands whose EFFECT is decided by a word that is not fixed text
@@ -96,12 +98,19 @@ function projectRoots(cwd: string | undefined): string[] {
  * folders (`/tmp`) are not "outside": deleting there is routine. `dir` is
  * where an earlier `cd` moved to (undefined = no cd).
  */
-export function pointsOutsideProject(target: string, dir: string | undefined, cwd: string | undefined): boolean {
+export const pointsOutsideProject = (target: string, dir: string | undefined, cwd: string | undefined): boolean => whereLies(target, dir, cwd) === 'outside'
+
+/**
+ * 'inside': below the project folder, not that folder itself. 'temporary': in
+ * `/tmp`, where a project can lie as well. 'around': such a folder that is the
+ * project or holds it. `roots`: the project folders, if they are known already.
+ */
+export function whereLies(target: string, dir: string | undefined, cwd: string | undefined, roots: string[] = projectRoots(cwd)): 'inside' | 'temporary' | 'around' | 'outside' {
   const home = slashes(os.homedir())
   if (dir?.startsWith(REPO_ROOT_DIR)) {
     // `cd "$(git rev-parse --show-toplevel)" && rm -rf dist`: a fixed path under the root, not the root or all of it.
     const under = path.posix.normalize(slashes(dir.slice(REPO_ROOT_DIR.length) + '/' + target)).replace(/^\/+/, '')
-    if (!isAbsolute(target) && !/^[~$]/.test(target)) return /^\.{0,2}$/.test(under) || under.startsWith('../') || /(?:^|\/)\.\.(?:\/|$)/.test(dir + '/' + target) || /^\.?[*?[]/.test(under)
+    if (!isAbsolute(target) && !/^[~$]/.test(target)) return /^\.{0,2}$/.test(under) || under.startsWith('../') || /(?:^|\/)\.\.(?:\/|$)/.test(dir + '/' + target) || /^\.?[*?[]/.test(under) ? 'outside' : 'inside'
     dir = undefined
   }
   const windows = cwd !== undefined && /^[A-Za-z]:/.test(cwd)
@@ -113,20 +122,160 @@ export function pointsOutsideProject(target: string, dir: string | undefined, cw
     return t
   }
   let t = expand(target)
-  if (t.startsWith('~')) return true // another user's home
+  if (t.startsWith('~')) return 'outside' // another user's home
   if (!isAbsolute(t) && dir !== undefined) t = expand(dir) + '/' + t
-  if (t.startsWith('~')) return true
+  if (t.startsWith('~')) return 'outside'
   if (!isAbsolute(t)) {
-    if (cwd === undefined) return /^\.\.(?:\/|$)/.test(path.posix.normalize(t))
+    if (cwd === undefined) return /^\.\.(?:\/|$)/.test(path.posix.normalize(t)) ? 'outside' : 'inside'
     t = slashes(cwd) + '/' + t
   }
   t = slashes(path.posix.normalize(t))
-  // A home folder that itself lies under the temporary folder (a test's HOME) is still the home folder.
-  if (isTemp(t) && !(isTemp(home) && (t === home || t.startsWith(home + '/')))) return false
   const same = (s: string) => (windows ? s.toLowerCase() : s)
   // The project folder itself is not "inside": deleting it deletes the work.
-  const roots = projectRoots(cwd).map(same)
-  return roots.includes(same(t).replace(/\/\.?\*$/, '')) || !roots.some((r) => same(t).startsWith(r + '/'))
+  const own = roots.map(same)
+  const at = same(t)
+  const inside = !own.includes(at.replace(/\/\.?\*$/, '')) && own.some((r) => at.startsWith(r + '/'))
+  if (inside) return 'inside'
+  // A home folder that itself lies under the temporary folder (a test's HOME) is still the home folder.
+  if (!isTemp(t) || (isTemp(home) && (t === home || t.startsWith(home + '/')))) return 'outside'
+  return own.some((r) => `${r}/`.startsWith(at.replace(/\/\.?\*$/, '') + '/')) ? 'around' : 'temporary'
+}
+
+// ── ../ after cd, and single files (2026-12-29) ─────────────────────────────
+
+const UPWARDS_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)/
+/** Everything that moves the line to another folder. */
+const MOVES_RE = /\b(?:cd|chdir|pushd|popd|sl|(?:set|push|pop)-location)\b/gi
+/** What ends a command, and what only looks like it: `&&` runs the next one when this one has worked, `2>&1` is a redirect. */
+const ENDS_RE = /&&|\d?>&[\d-]?|&>>?|[;\n&|]/g
+/** `cd a; rm …`, `cd a && cd b; rm …`: nothing decides whether the cd runs. */
+const PLAIN_MOVE_RE = /^[\s('"]*(?:(?:cd|pushd)\s[^&]*&&\s*)*(?:cd|pushd)\s/
+
+/**
+ * Whether the line is, at each `rm`, in the folder that its `cd` names.
+ * 'yes': `cd a && rm …`, if the cd fails the rm does not run. 'if there':
+ * `cd a; rm …`, it is when the folder exists. 'no': `[ -d a ] && cd a; rm …`,
+ * `true || cd a && rm …`, `cd a & rm …`.
+ */
+function whereItIs(line: string): 'yes' | 'if there' | 'no' {
+  const text = line.replace(/\|\|\s*(?:exit|return)\b(?:\s+\d+)?/g, (m) => ' '.repeat(m.length))
+  // `rm ../dist -r` too: the options may stand at the end.
+  const removals = [...text.matchAll(/\brm\s+(?=-|[^;&|\n]*\s-[a-zA-Z]*[rR])/g)].map((m) => m.index)
+  const last = removals.at(-1)
+  if (last === undefined || /(?:\|\||!)\s*(?:cd|pushd)\b/.test(text)) return 'no'
+  const moves = [...text.matchAll(MOVES_RE)].map((m) => m.index).filter((k) => k < last)
+  if (moves.length === 0) return 'yes'
+  const ends = [...text.matchAll(ENDS_RE)].filter((m) => m.index < last && /^[;\n&|]$/.test(m[0]))
+  // The commands of the last `&&` chain in front of each rm: every cd before it stands in there.
+  let end = 0
+  let from = -1
+  if (removals.every((at) => { while (end < ends.length && ends[end].index < at) from = ends[end++].index; return moves[0] > from })) return 'yes'
+  const before = text.slice(0, last)
+  if (ends.some((m) => m[0] === '&' || m[0] === '|') || /\b(?:if|then|else|for|while|until|case|function)\b|\{/.test(before)) return 'no'
+  return before.split(/[;\n]/).every((part) => part.search(MOVES_RE) < 0 || PLAIN_MOVE_RE.test(part)) ? 'if there' : 'no'
+}
+
+/** The folder that a `cd` on the line went to is there. */
+function isThere(dir: string, cwd: string | undefined): boolean {
+  try {
+    return fs.statSync(path.resolve(cwd ?? '/', dir.replace(/^~(?=[\\/]|$)/, os.homedir()))).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** `packages/web` is a link: `../dist` is next to the folder it leads to. `seen`: the folders of this line that were looked up. */
+function realDir(dir: string | undefined, cwd: string | undefined, seen: Map<string, string>): string | undefined {
+  if (cwd === undefined || !path.isAbsolute(cwd)) return dir
+  const at = path.resolve(cwd, (dir ?? '.').replace(/^~(?=[\\/]|$)/, os.homedir()))
+  let real = seen.get(at)
+  if (real === undefined) {
+    try {
+      real = fs.realpathSync(at)
+    } catch {
+      real = at
+    }
+    seen.set(at, real)
+  }
+  return real === at ? dir : real
+}
+
+/**
+ * `cd packages/web && rm -rf ../../dist`: where that is can be worked out, and
+ * it lies in the project. Not the project itself, not all that is in it
+ * (`../*`), and not when the `cd` may have failed: then it is another folder.
+ */
+function comesBackInside(word: string, c: ShellCommand, cwd: string | undefined, moved: 'yes' | 'if there', roots: string[], seen: Map<string, string>): boolean {
+  if (!UPWARDS_RE.test(word) || /^[~$]/.test(word) || cwd === undefined) return false
+  const dir = dirOfWord(c, word)
+  if (dir === null || (dir !== undefined && moved !== 'yes' && !isThere(dir, cwd))) return false
+  // `../dist/*`: the folder in front of the wildcard has to be inside, not only what it matches.
+  const fixed = word.replace(/[\\/][^\\/]*[*?[{].*$/, '')
+  if (/[*?[{]/.test(fixed)) return false
+  // Only the project counts here: `cd /tmp/a && rm -rf ../b` is stopped as before.
+  return whereLies(fixed, dir, cwd, roots) === 'inside' && whereLies(fixed, realDir(dir, cwd, seen), cwd, roots) === 'inside'
+}
+
+/** Every `..` that an `rm -r` of the line is given comes back into the project. `texts`: how many such commands the text has. */
+export function comesBack(commands: ShellCommand[], line: string, cwd: string | undefined, texts: number): boolean {
+  const upwards = commands.filter((c) => c.name === 'rm' && isRecursiveRm(c) && c.argv.some((w, k) => k > 0 && UPWARDS_RE.test(w)))
+  // With CDPATH, `cd sub` can lead to a folder that is somewhere else.
+  if (upwards.length < texts || /\bCDPATH\b/.test(line) || process.env.CDPATH) return false
+  const moved = whereItIs(line)
+  if (moved === 'no') return false
+  const roots = projectRoots(cwd)
+  const seen = new Map<string, string>()
+  return upwards.every((c) => positionalIndexes(c.argv, 1).every((k) => !UPWARDS_RE.test(c.argv[k]) || (!isDynamic(origin(c, k)) && comesBackInside(c.argv[k], c, cwd, moved, roots, seen))))
+}
+
+/** Folders for things that nobody keeps: `/tmp`, `/var/tmp`, what macOS and Windows use for it. */
+function isPassing(p: string): boolean {
+  const own = slashes(os.tmpdir())
+  return isTemp(p) || /^(?:\/private)?\/var\/(?:tmp|folders)\/./.test(p) || /^\/dev\/shm\/./.test(p) || /\/AppData\/Local\/Temp\/./i.test(p) || (own.split('/').length > 2 && own !== slashes(os.homedir()) && p.startsWith(own + '/'))
+}
+
+/** The folder in which git keeps the repository of a working tree, also when it is one of several (`git worktree add`). */
+function repositoryOf(folder: string): string | null {
+  const root = findRepoRoot(folder)
+  if (root === null) return null
+  const own = path.join(root, '.git')
+  try {
+    if (fs.statSync(own).isDirectory()) return fs.realpathSync(own)
+    const to = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(own, 'utf8'))?.[1]
+    const kept = to === undefined ? null : /^(.*)[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(root, to))?.[1]
+    // git writes down on both sides where the other one is.
+    if (!kept || fs.realpathSync(fs.readFileSync(path.join(path.resolve(root, to as string), 'gitdir'), 'utf8').trim()) !== fs.realpathSync(own)) return null
+    return fs.realpathSync(kept)
+  } catch {
+    return null
+  }
+}
+
+/** Another working tree of the repository that this session works in is the same project. */
+function isInOtherWorktree(at: string, cwd: string | undefined): boolean {
+  if (cwd === undefined || !path.isAbsolute(cwd) || !path.isAbsolute(at) || /(?:^|\/)\.git(?:\/|$)/.test(at)) return false
+  const own = repositoryOf(cwd)
+  return own !== null && own === repositoryOf(path.dirname(at))
+}
+
+function isFileOutside(word: string, dir: string | null | undefined, cwd: string | undefined): boolean {
+  if (dir === null && isRelative(word)) return false
+  // `x/…`: `rm .` takes nothing away, and in PowerShell it stands for the files in there.
+  if (!pointsOutsideProject(slashes(word) + '/x', dir ?? undefined, cwd)) return false
+  const at = path.posix.normalize(!isRelative(word) ? slashes(word) : `${slashes(dir && isAbsolute(dir) ? dir : `${cwd ?? ''}/${dir ?? ''}`)}/${slashes(word)}`)
+  return !isPassing(at) && !isInOtherWorktree(at.replace(/^(?:~|\$HOME)(?=\/)/, slashes(os.homedir())), cwd)
+}
+
+/**
+ * `rm ~/notes.md`, `unlink /srv/a.db`, `ls /srv/*.db | xargs rm`: a file that is
+ * not of this project. Without `-r` it was let through until 0.7.2. A name that
+ * is not on the line (`rm "$F"`) says nothing about where it is.
+ */
+export function deletesFileOutside(c: ShellCommand, cwd: string | undefined): boolean {
+  if (c.name !== 'rm' && c.name !== 'unlink') return false
+  if (positionalIndexes(c.argv, 1).some((k) => !isDynamic(origin(c, k)) && !/^\{\}$/.test(c.argv[k]) && isFileOutside(c.argv[k], dirOfWord(c, c.argv[k]), cwd))) return true
+  const from = c.feed?.from
+  return from !== undefined && from.paths.some((p) => !/[$`]|__VELAR/.test(p) && isFileOutside(p, from.dir, cwd))
 }
 
 const isRecursiveRm = (c: ShellCommand) => c.name === 'rm' && hasFlag(c.argv, /[rR]/, '--recursive')
@@ -159,7 +308,7 @@ function rmTarget(c: ShellCommand): boolean {
   // `git ls-files | xargs rm -f`: only a list that says which files it wants, and not one of the home folder or of secrets.
   if (c.argsFromStdin && !recursive) return !(c.feed && c.feed.narrowed && !c.feed.secret && (c.feed.scope === 'project' || c.feed.scope === 'other'))
   if (!recursive) return false
-  if (c.argsFromStdin || targets.some((k) => isDynamic(origin(c, k)))) return true
+  if (c.argsFromStdin || targets.some((k) => isDynamic(origin(c, k)) && !(origin(c, k) === 'variable' && isRebuildableUnder(c.argv[k])))) return true
   // `cd "$X" && rm -rf dist`: which `dist` depends on $X.
   return targets.some((k) => dirOfWord(c, c.argv[k]) === null && isRelative(c.argv[k]))
 }
@@ -377,5 +526,5 @@ function chosenProgram(c: ShellCommand): boolean {
 /** The command's target, destination or program is decided by a value that is not on the line. */
 export function dynamicTarget(c: ShellCommand): boolean {
   if (!c.origins && !c.argsFromStdin && !c.stdinFromOutput && c.dir !== null && c.shellDir?.dir !== null) return false
-  return rmTarget(c) || permissionTarget(c) || writeTarget(c) || remoteDeleteTarget(c) || gitPushTarget(c) || sendsOutput(c) || chosenProgram(c)
+  return (!isRehearsal(c) && (rmTarget(c) || permissionTarget(c) || writeTarget(c) || remoteDeleteTarget(c) || gitPushTarget(c))) || sendsOutput(c) || chosenProgram(c)
 }

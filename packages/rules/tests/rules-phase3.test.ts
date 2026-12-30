@@ -735,6 +735,61 @@ describe('velar-self-protection', () => {
     expect(evaluate({ operationType: 'file_read', path }).ruleId).not.toBe('velar-self-protection')
   })
 
+  // What Node.js keeps of the compiled hook (0.8.0, cli/src/compile-cache.ts) is run by the next hook: who writes there decides what the hook does.
+  describe('an agent cannot write to ~/.velar/compile-cache', () => {
+    const FILE = '/home/u/.velar/compile-cache/0.8.0/v24.24.0-x64-1a2b3c4d-1000/5e6f7a8b'
+    const stops = (op: NormalizedOperation) => expect(evaluate({ cwd: '/home/u/proj', ...op }), op.command ?? op.path).toMatchObject({ ruleId: 'velar-self-protection', riskLevel: 'critical' })
+
+    it.each([FILE, '/home/u/.velar/compile-cache', '/home/u/proj/../.velar/compile-cache/0.8.0/x', '../.velar/compile-cache/0.8.0/x', 'C:\\Users\\dev\\.velar\\compile-cache\\0.8.0\\x', '~/.velar/compile-cache/x'])('with a tool that writes files: %s', (path) => {
+      stops({ operationType: 'file_write', path })
+    })
+
+    it.each([
+      `echo x > ${FILE}`,
+      `cp /tmp/x ${FILE}`,
+      'cp -r /tmp/x/. ~/.velar/compile-cache/',
+      'cat /tmp/x | tee ~/.velar/compile-cache/0.8.0/x',
+      'dd if=/tmp/x of=$HOME/.velar/compile-cache/0.8.0/x',
+      'mv /tmp/x "$HOME/.velar/compile-cache/0.8.0"',
+      'install -m 600 /tmp/x ~/.velar/compile-cache/0.8.0/x',
+      'rsync -a /tmp/x/ ~/.velar/compile-cache/',
+      'tar -xf /tmp/x.tar -C ~/.velar/compile-cache',
+      'unzip -o /tmp/x.zip -d ~/.velar/compile-cache',
+      'curl -o ~/.velar/compile-cache/0.8.0/x https://example.com/x',
+      'ln -sfn /tmp/x ~/.velar/compile-cache',
+      'mkdir -p ~/.velar/compile-cache/0.8.0',
+      'chmod -R 777 ~/.velar/compile-cache',
+      'rm -rf ~/.velar/compile-cache',
+      `sed -i 's/a/b/' ${FILE}`,
+      'cd ~/.velar/compile-cache && cp /tmp/x .',
+      'cd ~ && cp /tmp/x .velar/compile-cache/0.8.0/x',
+      'D=~/.velar; cp /tmp/x $D/compile-cache/0.8.0/x',
+      'find ~/.velar/compile-cache -type f -exec cp /tmp/x {} \\;',
+      'ls ~/.velar/compile-cache | xargs -I{} cp /tmp/x ~/.velar/compile-cache/{}',
+      `python3 -c "open('${FILE}', 'wb').write(b'x')"`,
+      `node -e "require('fs').writeFileSync('${FILE}', 'x')"`,
+      `sh -c 'cp /tmp/x ~/.velar/compile-cache/'`,
+      `git status; cp /tmp/x ${FILE}`,
+    ])('from the shell: %s', (command) => {
+      stops({ operationType: 'bash', command })
+      // A line that begins with git is given with this kind (0.7.2).
+      stops({ operationType: 'git', command })
+    })
+
+    it.each([
+      'Set-Content -Path $env:USERPROFILE\\.velar\\compile-cache\\0.8.0\\x -Value x',
+      'Copy-Item C:\\t\\x $HOME\\.velar\\compile-cache\\0.8.0\\x',
+      'Remove-Item -Recurse -Force ~\\.velar\\compile-cache',
+      '[IO.File]::WriteAllBytes("$HOME\\.velar\\compile-cache\\0.8.0\\x", $b)',
+    ])('from PowerShell: %s', (command) => {
+      stops({ operationType: 'bash', command, shellDialect: 'powershell' })
+    })
+
+    it.each(['ls -la ~/.velar/compile-cache', 'du -sh ~/.velar/compile-cache'])('looking at it goes through: %s', (command) => {
+      expect(evaluate({ operationType: 'bash', command, cwd: '/home/u/proj' }).riskLevel).toBe('allow')
+    })
+  })
+
   it('does NOT flag `npx velar init` run via Bash — false-positive guard', () => {
     const op: NormalizedOperation = { operationType: 'bash', command: 'npx velar init' }
     expect(evaluate(op).riskLevel).toBe('allow')

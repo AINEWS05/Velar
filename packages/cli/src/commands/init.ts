@@ -1,18 +1,19 @@
 import path from 'node:path'
 import { findClaudeHookFile } from '../agent-hooks'
 import { findAgents, type AgentId } from '../agents'
-import { isVelarCodexHookHandler } from '../codex-hooks-merge'
-import { codexNextStep } from '../codex-next-step'
-import { readCodexHookTrust } from '../codex-version'
+import { codexLeftToDo } from '../codex-next-step'
+import { connectedText } from '../connected'
 import { notToCommit, setUpLine, setUpOthers, type SetUp } from '../init-agents'
 import { runInit, type InitResult } from '../settings-merge'
 import { findLegacyHookFiles, legacyReplacedNotice } from '../legacy-package'
 import { atLeast, CLAUDE_CODE_MIN_ON_FAILURE, CLAUDE_CODE_MIN_POWERSHELL_HOOK_BLOCKS } from '../claude-code-version'
 import { parseFlag } from '../argv'
+import { keepOutOfGit } from '../git-exclude'
 import { loadConfig } from '../config'
 import { detectVersionManagedNode } from '../hook-launch'
 import { setUpLanguage, type Language } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
+import { setUpSummary } from '../turn-setting'
 import { testCommand } from './test'
 import { loginCommand } from './login'
 
@@ -88,7 +89,7 @@ function tellAboutNode(): void {
  */
 export async function initCommand(cwd: string = process.cwd(), argv: string[] = [], options: InitOptions = {}): Promise<number> {
   const language = setUpLanguage(argv, options.configDir)
-  if (!language) return 1
+  if (!language || !setUpSummary(argv, cwd, language)) return 1
   const vendor = { vendorBaseDir: options.vendorBaseDir, vendorCliRoot: options.vendorCliRoot }
   // `--target claude-code`: that one only. The hooks that other agents have here already are still brought up to date with it.
   const only = parseFlag(argv, 'target') === 'claude-code'
@@ -123,6 +124,7 @@ export async function initCommand(cwd: string = process.cwd(), argv: string[] = 
     for (const s of setUps) if (s.backupPath) console.log(`  Existing settings backed up to ${s.backupPath}`)
     const local = notToCommit(setUps)
     if (local.length > 0) console.log(DO_NOT_COMMIT[language](local.join(', ')))
+    keepOutOfGit(cwd, language)
     if (result?.migratedFromSharedSettings) {
       console.log(`✔ Migrated the Velar hook out of the shared .claude/settings.json into ${result.settingsPath}`)
       console.log('  (a machine-specific path has no business in a file your teammates pull via git)')
@@ -144,7 +146,7 @@ export async function initCommand(cwd: string = process.cwd(), argv: string[] = 
       const token = parseFlag(argv, 'token')
       const orgId = parseFlag(argv, 'org-id')
       // With both, loginCommand has nothing to ask and only writes them down.
-      if (token && orgId) await loginCommand(argv, { configDir })
+      if (token && orgId) await loginCommand(argv, { configDir, duringInit: true })
       else if (token || orgId) console.error('✖ --token and --org-id are needed together. Nothing was saved.')
       config = loadConfig(configDir)
     }
@@ -169,14 +171,12 @@ export async function initCommand(cwd: string = process.cwd(), argv: string[] = 
       console.error('\n  Run `velar doctor` for a full diagnosis before relying on Velar in this project.')
     }
 
-    console.log(config ? `\n✔ Already connected to Velar (org ${config.orgId}).` : `\n${HOW_TO_CONNECT[language]}`)
+    console.log(`\n${config ? connectedText(config, language, configDir) : HOW_TO_CONNECT[language]}`)
 
     // Last on the screen: the one thing Velar cannot do itself. Codex is asked only about a hook that has not just been written.
     const codex = setUps.find((s) => s.id === 'codex')
-    if (codex?.codex) {
-      const trust = codex.state === 'already' ? await readCodexHookTrust(cwd, isVelarCodexHookHandler) : 'untrusted'
-      if (trust !== 'trusted' && trust !== 'managed') console.log(codexNextStep(language))
-    }
+    const next = codex?.codex && (await codexLeftToDo(cwd, codex.codex, language))
+    if (next) console.log(next)
     return testExitCode === 0 && setUps.some((s) => s.state === 'failed') ? 1 : testExitCode
   } catch (err) {
     console.error(`✖ velar init failed: ${err instanceof Error ? err.message : String(err)}`)

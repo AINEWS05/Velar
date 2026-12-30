@@ -79,9 +79,14 @@ export function openNameInLoginFolder(p: string): boolean {
 
 // ── search terms of grep / rg ───────────────────────────────────────────────
 
-const GREP_NAMES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ripgrep'])
+/** grep, and those that look into packed files with the options of grep. */
+const GREP_NAMES = new Set(
+  ['grep', 'rg', 'ripgrep', 'ag', 'ack', 'ack-grep', 'zipgrep', 'zstdgrep', 'ugrep', 'ggrep', 'gegrep', 'gfgrep'].concat(['', 'z', 'bz', 'xz', 'lz'].flatMap((p) => [`${p}grep`, `${p}egrep`, `${p}fgrep`])),
+)
 const GREP_VALUED = new Set(['-A', '-B', '-C', '-m', '-d', '-D', '--after-context', '--before-context', '--context', '--max-count', '--include', '--exclude', '--exclude-dir', '--label', '--binary-files', '--directories', '--devices'])
 const RG_VALUED = new Set(['-A', '-B', '-C', '-m', '-g', '-t', '-T', '-j', '-M', '-E', '-r', '-d', '--after-context', '--before-context', '--context', '--max-count', '--glob', '--iglob', '--type', '--type-not', '--threads', '--max-columns', '--encoding', '--replace', '--max-depth', '--sort', '--sortr', '--max-filesize', '--color', '--colors', '--engine'])
+
+const AG_VALUED = new Set(['-A', '-B', '-C', '-G', '-m', '-p', '-W', '--after', '--before', '--context', '--file-search-regex', '--ignore', '--ignore-dir', '--ignore-directory', '--ignore-file', '--max-count', '--path-to-ignore', '--depth', '--width', '--type', '--after-context', '--before-context'])
 
 export interface SearchWords {
   /** Indexes in argv of the words that are search terms. */
@@ -104,7 +109,8 @@ export function searchWords(c: ShellCommand): SearchWords | null {
     start = 2
   } else if (!GREP_NAMES.has(c.name)) return null
   const isRg = c.name === 'rg' || c.name === 'ripgrep'
-  const valued = isRg ? RG_VALUED : GREP_VALUED
+  const isAg = c.name === 'ag' || c.name.startsWith('ack')
+  const valued = isRg ? RG_VALUED : isAg ? AG_VALUED : GREP_VALUED
   const terms: number[] = []
   const words: number[] = []
   for (let k = start; k < a.length; k++) {
@@ -118,7 +124,8 @@ export function searchWords(c: ShellCommand): SearchWords | null {
       continue
     }
     if (w.startsWith('--')) {
-      if (/^--(?:file|files|pre)(?:=|$)/.test(w)) return null
+      // `--pager` starts a program.
+      if (/^--(?:file|files|pre|pager|output|match)(?:=|$)/.test(w)) return null
       if (w === '--regexp') terms.push(++k)
       else if (w.startsWith('--regexp=')) return null
       else if (valued.has(w)) k++
@@ -130,8 +137,8 @@ export function searchWords(c: ShellCommand): SearchWords | null {
     }
     // A cluster of short options: `-rn`, `-ie PATTERN`, `-nA3`.
     const letters = w.slice(1)
-    const e = letters.indexOf('e')
-    if (letters.includes('f')) return null
+    const e = isAg ? -1 : letters.indexOf('e')
+    if (letters.includes('f') || (isAg && letters.includes('g'))) return null
     if (e >= 0) {
       if (e !== letters.length - 1) return null
       terms.push(++k)
@@ -145,24 +152,107 @@ export function searchWords(c: ShellCommand): SearchWords | null {
   return { terms: terms.filter((k) => k < a.length), files: words }
 }
 
-/** Options of `git commit` / `git tag` and `gh pr|issue|release` whose value is a message. */
-const GIT_MESSAGE_RE = /^(?:-[a-z]*m|--message)$/
-const GH_MESSAGE_RE = /^(?:-[tbn]|--title|--body|--notes)$/
+/** Options of `git commit`, `tag`, `merge`, `notes`, `stash` and `gh pr|issue|release` whose value is a message or something to look for. `joined`: in one word with it. */
+const GIT_MESSAGE = { flag: /^(?:-[a-z]*m|--message)$/, joined: /^(?:--message=|-a?m)[^]/ }
+const GH_MESSAGE = { flag: /^(?:-[tbnS]|--title|--body|--notes|--search)$/, joined: /^--(?:title|body|notes|search)=[^]/ }
+const JOURNAL_SEARCH = { flag: /^(?:-g|--grep)$/, joined: /^--grep=[^]/ }
 
-/** Indexes in argv of messages written on the line: `git commit -m …`, `gh pr create --title … --body …`. */
+const isFixedWord = (c: ShellCommand, k: number): boolean => (c.origins?.[k] ?? 'fixed') === 'fixed'
+
+/** Indexes in argv of messages written on the line: `git commit -m …`, `gh pr create --title … --body …`; and of what `journalctl --grep` and `gh pr list --search` look for. */
 function messageWords(c: ShellCommand): number[] {
   const sub = c.name === 'git' ? gitInvocation(c)?.sub : undefined
-  const flag = sub === 'commit' || sub === 'tag' ? GIT_MESSAGE_RE : c.name === 'gh' && ['pr', 'issue', 'release'].includes(c.argv[1]) ? GH_MESSAGE_RE : null
-  if (!flag) return []
-  return c.argv.flatMap((_w, k) => (k > 1 && flag.test(c.argv[k - 1]) && (c.origins?.[k] ?? 'fixed') === 'fixed' ? [k] : []))
+  const option =
+    sub !== undefined && ['commit', 'tag', 'merge', 'notes', 'stash'].includes(sub)
+      ? GIT_MESSAGE
+      : c.name === 'gh' && ['pr', 'issue', 'release'].includes(c.argv[1])
+        ? GH_MESSAGE
+        : c.name === 'journalctl'
+          ? JOURNAL_SEARCH
+          : null
+  if (!option) return []
+  return c.argv.flatMap((w, k) => (k > 0 && ((k > 1 && option.flag.test(c.argv[k - 1])) || option.joined.test(w)) && isFixedWord(c, k) ? [k] : []))
+}
+
+/** Options of test runners that pick the tests whose name fits a text, from the documentation of each (2026-12-29). */
+const PICKS_TESTS: Record<string, string> = {
+  vitest: '-t|--testNamePattern|--test-name-pattern',
+  jest: '-t|--testNamePattern',
+  'bun test': '-t|--test-name-pattern',
+  playwright: '-g|--grep|-G|--grep-invert',
+  mocha: '-g|--grep|-f|--fgrep',
+  pytest: '-k',
+  'go test': '-run|--run|-skip|--skip|-bench|--bench',
+  'dotnet test': '--filter',
+  rspec: '-e|--example',
+  phpunit: '--filter',
+  node: '--test-name-pattern|--test-skip-pattern',
+  // `pnpm test -- -t "…"`: which of them the script starts is not on the line.
+  script: '-t|--testNamePattern|--test-name-pattern|-g|--grep',
+}
+const RUNNER_VALUED = new Set(['-p', '--package', '-F', '--filter', '-C', '--dir', '--cwd', '--prefix', '-w', '--workspace'])
+
+/** `vitest -t "rm -rf / is stopped"`, `pnpm exec jest --testNamePattern="…"`, `npm test -- -t "…"`: the names of tests. */
+function testNames(c: ShellCommand): number[] {
+  const a = c.argv
+  let k = 0
+  let tool = c.name
+  const viaRunner = /^(?:npx|pnpx|bunx|npm|pnpm|yarn|bun)$/.test(c.name)
+  if (viaRunner) {
+    const next = () => {
+      while (a[++k]?.startsWith('-')) if (RUNNER_VALUED.has(a[k]) && !(c.name === 'pnpm' && a[k] === '-w')) k++
+    }
+    next()
+    if (c.name === 'yarn' && a[k] === 'workspace') {
+      k++
+      next()
+    }
+    while (/^(?:exec|dlx|x|run|run-script)$/.test(a[k] ?? '')) next()
+    tool = (a[k] ?? '').replace(/(?<=.)@[^/]*$/, '')
+    if (/^(?:t|test)(?:[:.-][\w:.-]+)?$/.test(tool)) tool = c.name === 'bun' && tool === 'test' ? 'bun test' : 'script'
+  } else if (tool === 'go' || tool === 'dotnet') tool = `${tool} ${a[++k] ?? ''}`
+  else if (/^python[0-9.]*$/.test(tool) && a[1] === '-m') tool = a[(k = 2)] ?? ''
+  else if (/^(?:uv|poetry|pipenv|pdm|hatch)$/.test(tool) && a[1] === 'run') tool = a[(k = 2)] ?? ''
+  else if (tool === 'bundle' && a[1] === 'exec') tool = a[(k = 2)] ?? ''
+  const names = Object.prototype.hasOwnProperty.call(PICKS_TESTS, tool) ? PICKS_TESTS[tool] : undefined
+  if (!names) return []
+  const flag = new RegExp(`^(?:${names})$`)
+  const joined = new RegExp(`^(?:${names})=[^]`)
+  // A runner may hand the words to a shell once more: `$(…)` would then be run.
+  const isText = (w: string) => !viaRunner || !/`|\$[({\w]/.test(w)
+  return a.flatMap((w, n) => (n > k && ((n > k + 1 && flag.test(a[n - 1])) || joined.test(w)) && isFixedWord(c, n) && isText(w) ? [n] : []))
+}
+
+/** What other tools look for: `less +/WORD`, `findstr /s "WORD" *.md`, `gh search code WORD`. */
+function soughtWords(c: ShellCommand): number[] {
+  const some = (test: (w: string, k: number) => boolean) => c.argv.flatMap((w, k) => (k > 0 && isFixedWord(c, k) && test(w, k) ? [k] : []))
+  switch (c.name) {
+    case 'less':
+    case 'more':
+      // After a line break, less would take the rest for its own commands (`!…` starts a program).
+      // eslint-disable-next-line no-control-regex
+      return some((w) => /^\+\/[^\x00-\x1f]+$/.test(w))
+    case 'gh':
+      return c.argv[1] === 'search' ? some((w, k) => k > 2 && !w.startsWith('-')) : []
+    case 'findstr': {
+      if (c.argv.some((w) => /^\/[gG]:/.test(w))) return []
+      const named = some((w) => /^\/[cC]:/.test(w))
+      const first = c.argv.findIndex((w, k) => k > 0 && !w.startsWith('/'))
+      return named.length > 0 || first < 0 || !isFixedWord(c, first) ? named : [first]
+    }
+    default:
+      return testNames(c)
+  }
 }
 
 /**
  * Words that a command looks for or writes down, and never runs or opens:
- * the search terms of grep / rg, and commit, tag and pull request messages.
+ * the search terms of grep / rg and the like, the names by which a test runner
+ * picks tests, and commit, tag and pull request messages.
  */
 export function dataWords(c: ShellCommand): number[] {
-  return searchWords(c)?.terms ?? messageWords(c)
+  const terms = searchWords(c)?.terms ?? messageWords(c)
+  return terms.length > 0 ? terms : soughtWords(c)
 }
 
 // ── filters ─────────────────────────────────────────────────────────────────
@@ -241,6 +331,8 @@ export interface Listing {
   secret: boolean
   /** It can name the folders and files at the top of the home folder. */
   homeEntries: boolean
+  /** The folders and files it was pointed at, and the folder it ran in. */
+  from: { paths: string[]; dir: string | null | undefined }
   /** Plain names of files in the project: find / git ls-files / git diff --name-only, only filtered. */
   projectFiles: boolean
 }
@@ -423,7 +515,7 @@ export function listingOf(stages: ShellCommand[]): Listing | null {
     secret = through(['.ssh/id_rsa', '.ssh/id_ed25519', '.aws/credentials', '.codex/auth.json', '.env', '.npmrc'])
   }
   if (!secret && src.hidden) secret = wanted.some((f) => f.unreadable || !ORDINARY_NAMES.some((n) => f.keeps(n))) && through(SECRET_NAMES)
-  return { scope, narrowed, secret, homeEntries: scope === 'home' && through(HOME_ENTRY_NAMES), projectFiles: plain && scope === 'project' && !secret }
+  return { scope, narrowed, secret, from: { paths: src.paths, dir: stages[0].dir }, homeEntries: scope === 'home' && through(HOME_ENTRY_NAMES), projectFiles: plain && scope === 'project' && !secret }
 }
 
 /** Splits commands into pipelines: each begins with a command that is not fed by a pipe. */
@@ -436,10 +528,57 @@ export function pipelines(commands: ShellCommand[]): ShellCommand[][] {
   return out
 }
 
+const WC_RE = /^-[lwcmL]$|^--(?:lines|words|bytes|chars|max-line-length)$/
+const GREP_NUMBERED_RE = /^-(?=[A-Za-z]*n)[niEFGPwxvsa]+$/
+const GREP_PLAIN_RE = /^(?:-[niEFGPwxvsao]+|-m\d*|--max-count=\d+|--(?:line-number|ignore-case|extended-regexp|fixed-strings|perl-regexp|word-regexp|line-regexp|invert-match|no-messages))$/
+
+/**
+ * The output is a number, or one number on each line: `wc -l < a`,
+ * `grep -c x a`, `grep -n x a | head -1 | cut -d: -f1`. It can be no option,
+ * no path out of a folder and no command.
+ */
+export function printsNumber(commands: ShellCommand[]): boolean {
+  if (commands.length === 0 || commands.length > 5 || pipelines(commands).length !== 1) return false
+  if (commands.some((c) => c.argsFromStdin || c.origins?.some((o) => o !== 'fixed' && o !== 'variable'))) return false
+  const last = commands[commands.length - 1]
+  const a = last.argv.slice(1)
+  const piped = commands.length > 1
+  if (last.name === 'wc') return a.length > 0 && a.every((w) => WC_RE.test(w)) && a.length === 1 && (piped || last.stdinFile !== undefined)
+  if (!piped) {
+    if (last.name === 'nproc') return a.length === 0
+    if (last.name === 'date') return a.length === 1 && /^\+(?:%[sYmdHMSjuN])+$/.test(a[0])
+    if (last.name === 'id') return a.length === 1 && /^-[ug]$/.test(a[0])
+    if (last.name === 'git') return a[0] === 'rev-list' && a.includes('--count') && !a.some((w) => /^--(?:left-right|cherry)/.test(w))
+  }
+  const grepOnOneFile = (c: ShellCommand, option: RegExp, first: boolean) => {
+    if (!/^[ef]?grep$/.test(c.name)) return false
+    const own = c.argv.slice(1)
+    // `grep pattern file -n`: the options may stand behind.
+    const last = own.findIndex((w, k) => k > 0 && own.slice(k).every((o) => option.test(o)))
+    const words = last > 0 && !own.slice(0, last).some((w) => /^-[em]?$|^--$/.test(w)) ? [...own.slice(last), ...own.slice(0, last)] : own
+    const at = words.findIndex((w) => !w.startsWith('-'))
+    // `-m 1`
+    const valued = at > 0 && words[at - 1] === '-m' && /^\d+$/.test(words[at]) ? 1 : 0
+    if (at < 0 || !words.slice(0, at).every((w) => option.test(w))) return false
+    const files = words.slice(at + valued + 1)
+    return files.length === (first && c.stdinFile === undefined ? 1 : 0) && files.every((f) => !/[*?[{]|^-/.test(f))
+  }
+  if (grepOnOneFile(last, /^(?:-[a-zA-Z]*c[a-zA-Z]*|--count|-[niEFGPwxvsa]+)$/, !piped)) return last.argv.some((w) => /^(?:-[niEFGPwxvsa]*c[niEFGPwxvsa]*|--count)$/.test(w))
+  // `grep -n pattern file | cut -d: -f1`, also with head, tail and sort between them.
+  if (last.name !== 'cut' || !/^-d ?:$/.test(a.slice(0, a.length > 2 ? 2 : 1).join(' ')) || !/^-f ?1$/.test(a.slice(a.length > 2 ? 2 : 1).join(' '))) return false
+  const [from, ...between] = commands.slice(0, -1)
+  return (
+    from !== undefined &&
+    from.argv.some((w) => GREP_NUMBERED_RE.test(w) || w === '--line-number') &&
+    grepOnOneFile(from, GREP_PLAIN_RE, true) &&
+    between.every((c) => ['head', 'tail', 'sort'].includes(c.name) && c.argv.slice(1).every((w) => /^-(?:n|n?\d+|r|rn|nr)$|^\d+$/.test(w)))
+  )
+}
+
 /** What the output of these commands is, for a rule that looks at where a word comes from. */
 export function listingOrigin(commands: ShellCommand[]): WordOrigin | null {
   const lists = pipelines(commands).map(listingOf)
   if (lists.some((l) => l?.secret)) return 'secret-files'
   if (lists.some((l) => l?.homeEntries)) return 'home-files'
-  return lists.length === 1 && lists[0]?.projectFiles ? 'project-files' : null
+  return lists.length === 1 && lists[0]?.projectFiles ? 'project-files' : printsNumber(commands) ? 'number' : null
 }

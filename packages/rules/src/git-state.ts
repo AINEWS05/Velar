@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { NormalizedOperation } from '@usevelar/shared'
 import { gitInvocation, positionals } from './coverage-rules'
-import { dirOfWord, REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
+import { analyzeShellCommand, dirOfWord, REPO_ROOT_DIR, type ShellCommand } from './shell-analysis'
 
 /**
  * `git reset --hard` and `git branch -D` destroy work only when there is
@@ -25,15 +25,17 @@ const TIMEOUT_MS = 1500
 const TOTAL_MS = 4000
 
 /** Where git is asked, and the git that is asked. */
-interface Place {
+export interface Place {
   dir: string
   program: string
   time: { left: number }
+  /** The repository is the one in `dir`, whatever GIT_DIR says: asked for `rm`, which does not know that variable. */
+  byFolder?: true
 }
 
 const TIME = new WeakMap<NormalizedOperation, { left: number }>()
 
-const realPath = (p: string): string => {
+export const realPath = (p: string): string => {
   try {
     return fs.realpathSync(p)
   } catch {
@@ -41,7 +43,7 @@ const realPath = (p: string): string => {
   }
 }
 
-const isInside = (parent: string, child: string): boolean => {
+export const isInside = (parent: string, child: string): boolean => {
   const rel = path.relative(parent, child)
   return rel === '' || !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel))
 }
@@ -74,11 +76,11 @@ function gitProgram(folders: string[]): string | null {
 }
 
 /** stdout, or the exit code when git says no. null = could not be asked. */
-function git(at: Place, args: string[]): string | number | null {
+export function git(at: Place, args: string[]): string | number | null {
   if (at.time.left <= 0) return null
   const start = performance.now()
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_PAGER: 'cat', LC_ALL: 'C' }
-  for (const k of Object.keys(env)) if (/^GIT_(?:TRACE|EXTERNAL_DIFF|CONFIG_PARAMETERS)/.test(k)) delete env[k]
+  for (const k of Object.keys(env)) if (/^GIT_(?:TRACE|EXTERNAL_DIFF|CONFIG_PARAMETERS)/.test(k) || (at.byFolder && /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE)$/.test(k))) delete env[k]
   try {
     return execFileSync(at.program, ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', ...args], {
       cwd: at.dir,
@@ -98,7 +100,7 @@ function git(at: Place, args: string[]): string | number | null {
   }
 }
 
-const isFixed = (p: string): boolean => p !== '' && !/[$`*?[\u0001]|__VELAR/.test(p)
+export const isFixed = (p: string): boolean => p !== '' && !/[$`*?[\u0001]|__VELAR/.test(p)
 
 /** `~/x`, `$HOME/x`, `./x`, `/x` (and `/c/x` of Git Bash) as an absolute path; null when it is not fixed text. */
 export function resolveFolder(p: string, base: string): string | null {
@@ -126,8 +128,20 @@ const NAMES_REPOSITORY_RES = [
   /\bSetEnvironmentVariable\b/i,
 ]
 
+function timeOf(op: NormalizedOperation): { left: number } {
+  const time = TIME.get(op) ?? { left: TOTAL_MS }
+  TIME.set(op, time)
+  return time
+}
+
+/** git in a folder that is known, for commands other than git. null = there is no git to ask. */
+export function placeAt(dir: string, op: NormalizedOperation): Place | null {
+  const program = gitProgram([...(op.cwd ? [op.cwd] : []), dir])
+  return program === null ? null : { dir, program, time: timeOf(op), byFolder: true }
+}
+
 /** The folder `git` works in: that folder and `-C`. null = not known, or another repository is named in some other way. */
-function placeOf(c: ShellCommand, op: NormalizedOperation): Place | null {
+export function placeOf(c: ShellCommand, op: NormalizedOperation): Place | null {
   let dir = folderOf(c, op.cwd)
   if (dir === null || NAMES_REPOSITORY_RES.some((re) => re.test(op.command ?? ''))) return null
   for (let i = 1; i < c.argv.length; i++) {
@@ -141,20 +155,18 @@ function placeOf(c: ShellCommand, op: NormalizedOperation): Place | null {
       dir = next
     } else if (w === '-c') {
       // `-c core.worktree=…`, `-c submodule.recurse=true`: only settings that change nothing here.
-      if (!/^(?:color|advice|user|pager)\.|^core\.(?:quotepath|pager)=/i.test(c.argv[++i] ?? '')) return null
+      if (!/^(?:color|advice|user|pager|gc)\.|^core\.(?:quotepath|pager)=/i.test(c.argv[++i] ?? '')) return null
     } else if (w.startsWith('-')) {
       if (!/^(?:--no-pager|-P|-p|--paginate|--no-optional-locks|--literal-pathspecs)$/.test(w)) return null
     } else break
   }
   const program = gitProgram([op.cwd!, dir])
   if (program === null) return null
-  const time = TIME.get(op) ?? { left: TOTAL_MS }
-  TIME.set(op, time)
-  return { dir, program, time }
+  return { dir, program, time: timeOf(op) }
 }
 
 /** Settings that switch every configured clean / process filter off; null = cannot be done, or submodules are reset too. */
-function withoutFilters(at: Place): string[] | null {
+export function withoutFilters(at: Place): string[] | null {
   const listed = git(at, ['config', '-z', '--get-regexp', '^(filter\\..*|submodule\\.recurse)$'])
   if (listed === 1) return [] // none
   if (typeof listed !== 'string') return null
@@ -171,8 +183,23 @@ function withoutFilters(at: Place): string[] | null {
 
 const hasShort = (words: string[], letter: string): boolean => words.some((w) => /^-[A-Za-z]+$/.test(w) && w.includes(letter))
 /** `--delete` and the prefixes git accepts (`least` characters or more), or the short form. */
-const hasFlag = (words: string[], long: string, least: number, short?: string): boolean =>
+export const hasFlag = (words: string[], long: string, least: number, short?: string): boolean =>
   words.some((w) => w.length >= least && w.startsWith('--') && long.startsWith(w)) || (short !== undefined && hasShort(words, short))
+
+/** What the names in a push stand for in this repository: `v2` can be a tag or a branch. Left out = neither, or it could not be asked. */
+export function refKinds(c: ShellCommand, op: NormalizedOperation, names: string[]): Map<string, 'tag' | 'branch'> {
+  const kinds = new Map<string, 'tag' | 'branch'>()
+  const plain = names.filter((n) => /^\w[\w.-]*$/.test(n)).slice(0, 20)
+  const at = plain.length === 0 ? null : placeOf(c, op)
+  const found = at === null ? null : git(at, ['for-each-ref', '--format=%(refname)', ...plain.flatMap((n) => [`refs/heads/${n}`, `refs/tags/${n}`])])
+  if (typeof found !== 'string') return kinds
+  // `refs/heads/v2/x` lies under `refs/heads/v2` and is another one.
+  for (const ref of found.split('\n')) {
+    const [, kind, name] = /^refs\/(heads|tags)\/([^/]+)$/.exec(ref) ?? []
+    if (name !== undefined) kinds.set(name, kind === 'tags' ? 'tag' : 'branch')
+  }
+  return kinds
+}
 
 // ── git reset --hard ────────────────────────────────────────────────────────
 
@@ -250,10 +277,52 @@ function resetLoses(c: ShellCommand, before: ShellCommand[], op: NormalizedOpera
   return target !== undefined && target !== 'HEAD' && target !== '@' && replacesUntracked(at, off, target)
 }
 
+// ── git submodule foreach 'git reset --hard' ────────────────────────────────
+
+/** The `git reset --hard` that `git submodule foreach` runs in every submodule. */
+function resetsInSubmodules(c: ShellCommand): ShellCommand[] {
+  const g = gitInvocation(c)
+  if (g?.sub !== 'submodule') return []
+  const at = g.rest.findIndex((w) => w === 'foreach')
+  if (at < 0) return []
+  const program = g.rest.slice(at + 1)
+  while (/^(?:--recursive|--quiet|-q|--)$/.test(program[0] ?? '')) program.shift()
+  return program.length === 0 ? [] : analyzeShellCommand(program.join(' ')).commands.filter(isHardReset)
+}
+
+const MAX_SUBMODULES = 60
+
+/** The folders of the submodules that are checked out, and of theirs. null = cannot be told. */
+function submoduleFolders(at: Place, op: NormalizedOperation, deep: boolean, found: string[] = []): string[] | null {
+  const top = git(at, ['rev-parse', '--show-toplevel'])
+  if (typeof top !== 'string') return null
+  const root = top.replace(/\r?\n$/, '')
+  if (!fs.existsSync(path.join(root, '.gitmodules'))) return found
+  const listed = git({ ...at, dir: root }, ['config', '--no-includes', '-z', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'])
+  if (listed === 1) return found
+  if (typeof listed !== 'string') return null
+  for (const entry of listed.split('\0').filter(Boolean)) {
+    const folder = path.resolve(root, entry.slice(entry.indexOf('\n') + 1))
+    if (!isInside(root, folder) || !fs.existsSync(path.join(folder, '.git')) || found.includes(folder)) continue
+    if (found.push(folder) > MAX_SUBMODULES) return null
+    const own = deep ? placeAt(folder, op) : null
+    if (deep && (own === null || submoduleFolders(own, op, deep, found) === null)) return null
+  }
+  return found
+}
+
+function submoduleResetLoses(c: ShellCommand, resets: ShellCommand[], op: NormalizedOperation): boolean {
+  const at = placeOf(c, op)
+  // `foreach 'cd x && git reset --hard'`: not where the submodule itself is.
+  if (at === null || resets.some((r) => r.dir !== undefined)) return true
+  const folders = submoduleFolders(at, op, c.argv.includes('--recursive'))
+  return folders === null || folders.some((dir) => resets.some((r) => resetLoses({ ...r, dir }, [], op)))
+}
+
 // ── git branch -D ───────────────────────────────────────────────────────────
 
 /** The branches of `git branch -D a b`; null when the command deletes none by force. Remote-tracking ones (`-r`) come back with a fetch. */
-function forceDeletedBranches(c: ShellCommand): string[] | null {
+export function forceDeletedBranches(c: ShellCommand): string[] | null {
   const g = gitInvocation(c)
   if (g?.sub !== 'branch') return null
   const force = hasShort(g.rest, 'D') || (hasFlag(g.rest, '--delete', 5, 'd') && hasFlag(g.rest, '--force', 5, 'f'))
@@ -291,7 +360,7 @@ function listsMergedOnly(others: ShellCommand[], at: () => Place | null): boolea
 }
 
 /** The kinds of refs that still hold commits when the whole line has run. null = cannot be told. */
-function holdersLeft(line: ShellCommand[], before: ShellCommand[], at: Place): string[] | null {
+export function holdersLeft(line: ShellCommand[], before: ShellCommand[], at: Place): string[] | null {
   // `git commit -am wip && git checkout main && git branch -D x`: what is committed there is not in git yet.
   if (before.some((c) => ['commit', 'am', 'cherry-pick'].includes(gitInvocation(c)?.sub ?? ''))) return null
   let remotes = true
@@ -352,7 +421,11 @@ function once(c: ShellCommand, ask: () => boolean): boolean {
 
 /** `git reset --hard` with uncommitted changes, or where that cannot be told. */
 export function hardResetLosesWork(commands: ShellCommand[], op: NormalizedOperation): boolean {
-  return commands.some((c, i) => isHardReset(c) && once(c, () => resetLoses(c, commands.slice(0, i), op)))
+  return commands.some((c, i) => {
+    if (isHardReset(c)) return once(c, () => resetLoses(c, commands.slice(0, i), op))
+    const inside = resetsInSubmodules(c)
+    return inside.length > 0 && once(c, () => submoduleResetLoses(c, inside, op))
+  })
 }
 
 /** `git branch -D` of a branch with commits that are nowhere else, or where that cannot be told. */

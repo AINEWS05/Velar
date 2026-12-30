@@ -25,6 +25,6 @@ The hash that stands for you is made with a random key that stays on your machin
 
 ## What is kept on your machine
 
-- `.velar/` in your project and `~/.velar/`: the settings, a log of the decisions, the records that wait to be sent, the ids of those that the server refused, the random keys, and a copy of the CLI that the hook runs.
+- `.velar/` in your project and `~/.velar/`: the settings, a log of the decisions, the records that wait to be sent, the ids of those that the server refused, the random keys, and a copy of the CLI that the hook runs. From 0.8.0 also what Node.js has compiled of that copy (`~/.velar/compile-cache/`): it makes the hook faster, holds nothing of your work, and can be deleted at any time. With an account also from 0.8.0: when a record was last sent and what came of it (one word or the HTTP number), and how many records were discarded because more than 1000 were waiting.
 - From 0.5.1, `~/.velar/judged/`: time, agent, ids and verdict of each operation, and nothing of the operation itself. `coverage` needs it. It is deleted after 30 days.
 - From 0.7.0, a note of each key or password that was hidden in the output of a command: time, agent, kind and number, and never the value. It is not sent. The pages that `report` makes are only on your machine too.

@@ -2,11 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { vendorCli, buildHookInvocation } from './vendor'
-import { ensureObservingHook, removeMatchingHooks } from './settings-merge'
+import { ensureObservingHook, ensureTurnEndHook, removeMatchingHooks } from './settings-merge'
 import { writeInstallReceipt, type InstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import { ownCliVersion } from './cli-version'
-import { buildCodexGuardedHookCommand, buildPlainHookCommand } from './hook-launch'
+import { buildCodexGuardedHookCommand, buildPlainHookCommand, buildQuietHookCommand } from './hook-launch'
 import { codexSupportsOnFailure, detectCodexVersion } from './codex-version'
+import { summaryIsOn } from './turn-setting'
 
 const VELAR_CODEX_HOOK_SUFFIX = 'hook codex-pre-tool-use'
 /** The launch-guarded form (fix/codex-deny-protocol) has `|| { … }` after the subcommand, the one for PowerShell `; …`. */
@@ -33,6 +34,14 @@ export function isVelarCodexPostHookHandler(handler: unknown): boolean {
   return !!h && typeof h === 'object' && (isVelarCodexPostCommand(h.command) || isVelarCodexPostCommand(h.commandWindows))
 }
 
+/** The hook at the end of a reply (0.8.0, commands/hook-turn-end.ts). It can be trusted or not by itself, like the one above. */
+const VELAR_CODEX_TURN_END_RE = /\bhook codex-turn-end(?: 2>(?:\/dev\/null|\$null))?(?: \|\| exit 0|; exit 0)?$/
+const isVelarCodexTurnEndCommand = (command: unknown): boolean => typeof command === 'string' && VELAR_CODEX_TURN_END_RE.test(command.trim())
+export function isVelarCodexTurnEndHookHandler(handler: unknown): boolean {
+  const h = handler as Record<string, unknown> | null
+  return !!h && typeof h === 'object' && (isVelarCodexTurnEndCommand(h.command) || isVelarCodexTurnEndCommand(h.commandWindows))
+}
+
 /** Velar's handlers before an operation in this project's hooks.json. Empty too when the file cannot be read. */
 function velarCodexHandlers(cwd: string): Array<Record<string, unknown>> {
   try {
@@ -47,7 +56,7 @@ export const hasCodexHook = (cwd: string): boolean => velarCodexHandlers(cwd).le
 
 /** Removes every handler of Velar from a Codex hooks.json object — shared by runCodexInit's exact-match check style and runUninstall. */
 export function removeVelarCodexHooks(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: boolean } {
-  return removeMatchingHooks(settings, (h) => isVelarCodexHookHandler(h) || isVelarCodexPostHookHandler(h))
+  return removeMatchingHooks(settings, (h) => isVelarCodexHookHandler(h) || isVelarCodexPostHookHandler(h) || isVelarCodexTurnEndHookHandler(h))
 }
 
 function timestampForFilename(): string {
@@ -87,6 +96,8 @@ export interface CodexInitResult {
   codexVersion: string | null
   /** `onFailure: "block"` was written (Codex 0.173.0 or later). */
   onFailure: boolean
+  /** The hook before an operation is as it was, so Codex goes on running it, whatever was done to the others. */
+  gateUnchanged: boolean
 }
 
 /**
@@ -163,6 +174,9 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   const hooks: Record<string, unknown> = { ...existingHooks }
   const after = (form: 'bash' | 'powershell') => buildPlainHookCommand(invocation.executable, vendorEntryPath, 'codex-post-tool-use', form)
   const postChanged = ensureObservingHook(hooks, CODEX_POST_EVENT, 'Bash', { type: 'command', command: after('bash'), commandWindows: after('powershell'), timeout: CODEX_HOOK_TIMEOUT }, isVelarCodexPostCommand)
+  const atEnd = (form: 'bash' | 'powershell') => buildQuietHookCommand(invocation.executable, vendorEntryPath, 'codex-turn-end', form)
+  const turnEnd = { type: 'command', command: atEnd('bash'), commandWindows: atEnd('powershell') }
+  const endChanged = ensureTurnEndHook(hooks, summaryIsOn(cwd) ? turnEnd : null, isVelarCodexTurnEndCommand)
   const preToolUse = Array.isArray(hooks.PreToolUse) ? [...(hooks.PreToolUse as unknown[])] : []
 
   const existingGroupIndex = preToolUse.findIndex((group) => {
@@ -179,9 +193,9 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
     const handlerList = group.hooks as Array<Record<string, unknown>>
     const alreadyExact = handlerList.some((h) => isDeepStrictEqual(h, handlerEntry))
 
-    if (alreadyExact && !postChanged) {
+    if (alreadyExact && !postChanged && !endChanged) {
       const receiptPath = writeReceipt(false)
-      return { ...common, created: !fileExisted, alreadyInstalled: true, upgraded: false, receiptPath }
+      return { ...common, gateUnchanged: true, created: !fileExisted, alreadyInstalled: true, upgraded: false, receiptPath }
     }
 
     let backupPath: string | undefined
@@ -198,9 +212,10 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
     hooks.PreToolUse = preToolUse
     settings.hooks = hooks
     fs.writeFileSync(hooksPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
-    const receiptPath = writeReceipt(true, backupPath)
+    // Codex asks for its trust hook by hook: only a change of this one takes it out of effect.
+    const receiptPath = writeReceipt(!alreadyExact, backupPath)
 
-    return { ...common, created: !fileExisted, alreadyInstalled: false, upgraded: true, backupPath, receiptPath }
+    return { ...common, gateUnchanged: alreadyExact, created: !fileExisted, alreadyInstalled: false, upgraded: true, backupPath, receiptPath }
   }
 
   let backupPath: string | undefined
@@ -215,5 +230,5 @@ export function runCodexInit(cwd: string, options: { vendorBaseDir?: string; ven
   fs.writeFileSync(hooksPath, JSON.stringify(settings, null, 2) + '\n', 'utf8')
   const receiptPath = writeReceipt(true, backupPath)
 
-  return { ...common, created: !fileExisted, alreadyInstalled: false, upgraded: false, backupPath, receiptPath }
+  return { ...common, gateUnchanged: false, created: !fileExisted, alreadyInstalled: false, upgraded: false, backupPath, receiptPath }
 }

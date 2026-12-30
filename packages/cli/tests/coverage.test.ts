@@ -123,7 +123,9 @@ describe('the record of judged calls', () => {
       ['codex', 'c-1', 'call_1', 'start'],
       ['codex', 'c-1', 'call_1', 'critical'],
     ])
-    for (const l of lines) expect(Object.keys(l)).toEqual(['t', 'a', 's', 'i', 'v'])
+    // A verdict also has the id of the rule, when it is a stop.
+    for (const l of lines) expect(Object.keys(l)).toEqual(l.v === 'start' ? ['t', 'a', 's', 'i', 'v'] : ['t', 'a', 's', 'i', 'v', 'r'])
+    expect(lines.filter((l) => l.v !== 'start').map((l) => l.r)).toEqual(['secret-in-command', '', 'hook-input-unreadable', 'rm-rf-risky-path'])
     expect(text()).not.toMatch(/FAKE|corp|merger|curl|Bash|rm /)
     if (process.platform !== 'win32') for (const f of files()) expect(fs.statSync(path.join(judgedFolder(home), f)).mode & 0o077).toBe(0)
   })

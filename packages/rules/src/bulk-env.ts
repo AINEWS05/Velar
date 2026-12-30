@@ -26,7 +26,7 @@ import type { ShellCommand } from './shell-analysis'
  */
 
 /** `.env`, `.env.local`, `.env.production` … — not the templates. */
-export const ENV_FILE_NAME_RE = /^\.env(?:\.(?!(?:example|sample|template)$)[A-Za-z0-9_-]+)?$/i
+export const ENV_FILE_NAME_RE = /^\.env(?:\.(?!(?:example|sample|template|dist|tmpl|tpl)$)[A-Za-z0-9_-]+)?$/i
 
 const MAX_ENTRIES = 20_000
 const MAX_DEPTH = 16

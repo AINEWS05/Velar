@@ -86,7 +86,7 @@ export interface DynamicFinding {
  *  - secret-files: names from a login folder, or picked for `.env`-type files (listing.ts);
  *  - home-files: what lies at the top of the home folder.
  */
-export type WordOrigin = 'fixed' | 'variable' | 'substitution' | 'branch-name' | 'temp-path' | 'temp-child' | 'repo-root' | 'project-files' | 'tool-prefix' | 'agent-env' | 'secret-files' | 'home-files'
+export type WordOrigin = 'fixed' | 'number' | 'variable' | 'substitution' | 'branch-name' | 'temp-path' | 'temp-child' | 'repo-root' | 'project-files' | 'tool-prefix' | 'agent-env' | 'secret-files' | 'home-files'
 
 /** The word holds another command's output, whatever is known about it. */
 export const isOutputOrigin = (o: WordOrigin | undefined): boolean => o !== undefined && o !== 'fixed' && o !== 'variable'
@@ -118,22 +118,40 @@ export interface ShellCommand {
   maybeIn?: Array<string | null>
   /** Written as a PowerShell cmdlet (`Get-Content`); `name` is the program that does the same. */
   cmdlet?: true
+  /** Inside `$(…)`, backticks or `<(…)`: the text in there. Its output is a word of another command, or the value of a variable. */
+  captured?: string
   /** `for f in a b`: no command, only what the loop goes through. */
   loopHeader?: true
   /** PATH as this line sets it for the command (path-shadow.ts); more than one when a substitution could see several. Absent = not set. */
   paths?: PathState[]
-  /** Variables of the line that say which database the command works on (`PGHOST=x dropdb y`), or how an agent starts (AGENT_VARIABLE_RE). A value that is not known begins with `$`. Absent = none. */
+  /** Variables of the line that say which database, cluster or environment the command works on (`PGHOST=x dropdb y`), or how an agent starts (AGENT_VARIABLE_RE). A value that is not known begins with `$`. Absent = none. */
   places?: Record<string, string>
+  /** PowerShell: `-WhatIf`. It says what it would do, and does nothing (rehearsal.ts). */
+  whatIf?: true
+  /** PowerShell: `-Body`, `-Headers` and `-Form` of a web cmdlet, as written. `argv` is that of curl with the address alone. */
+  sent?: string
   /** Which words of argv are wildcards that match nothing Velar could see: the folder is another one, or not known (env-wildcard.ts). Absent = none. */
   wild?: number[]
 }
 
 /** See ShellCommand.places. */
-const PLACE_VARIABLE_RE = /^(?:PGHOST|PGHOSTADDR|DATABASE_URL|FIRESTORE_EMULATOR_HOST)$/
+export const PLACE_VARIABLE_RE = /^(?:PGHOST|PGHOSTADDR|MYSQL_HOST|CQLSH_HOST|VALKEYCLI_HOST|PGDATABASE|DATABASE_URL|FIRESTORE_EMULATOR_HOST|CLOUDFLARE_ENV|HELM_NAMESPACE|HELM_KUBECONTEXT|KUBECONFIG|RAILS_ENV|RACK_ENV|AWS_PROFILE|AWS_DEFAULT_PROFILE|VAULT_ADDR|AWS_ENDPOINT_URL|DOCKER_HOST|DOCKER_CONTEXT|CONTAINER_HOST|CONTAINER_CONNECTION|COMPOSE_PROJECT_NAME|TF_WORKSPACE|PULUMI_STACK|FLY_APP|HEROKU_APP|CLOUDSDK_CORE_PROJECT)$/
+/** They only say which environment is meant: a program that is started with them is still the program on the line. */
+export const ENVIRONMENT_VARIABLE_RE = /^(?:RAILS_ENV|RACK_ENV|AWS_PROFILE|AWS_DEFAULT_PROFILE|CLOUDFLARE_ENV)$/
+/** Only the table of tools (tool-table.ts) asks for these; to everything else a line with them is the same as without. */
+export const TOOL_VARIABLE_RE = /^(?:NODE_ENV|APP_ENV|MIX_ENV|DJANGO_SETTINGS_MODULE|SST_STAGE|CONSUL_HTTP_ADDR|NOMAD_ADDR|ETCDCTL_ENDPOINTS|INFLUX_HOST|FLYWAY_URL|LIQUIBASE_COMMAND_URL)$/
 /** Variables that can take the hook away from an agent that starts with them (hooks-off.ts). */
 export const AGENT_VARIABLE_RE =
   /^(?:HOME|NODE_OPTIONS|BASH_ENV|LD_PRELOAD|DYLD_INSERT_LIBRARIES|CLAUDE_CODE_(?:SIMPLE|SAFE_MODE|SHELL_PREFIX)|CODEX_HOME|COPILOT_(?:HOME|BASH_PATH)|GROK_(?:HOME|CLAUDE_HOOKS_ENABLED)|VELAR_(?!LANG$)[A-Z_]+)$/
-const isPlace = (name: string) => PLACE_VARIABLE_RE.test(name) || AGENT_VARIABLE_RE.test(name)
+/**
+ * Written by Velar itself in front of a command that it has taken out of
+ * `ssh host …` and the like (far-place.ts). The letters are new for each start,
+ * and spell no word. LIVES is one of the words for which rules.ts looks at a
+ * line more closely: the name of the machine can hold one, and it is not to be
+ * read in the value. It is not taken for the word "live" (production).
+ */
+export const PLACE_MARK = '__VELAR_LIVES_AT_' + Array.from({ length: 10 }, () => 'BDFGHJ'[Math.floor(Math.random() * 6)]).join('')
+const isPlace = (name: string) => PLACE_VARIABLE_RE.test(name) || TOOL_VARIABLE_RE.test(name) || AGENT_VARIABLE_RE.test(name) || name === PLACE_MARK
 
 /** The folder a word is read from: the shell puts its own in place of `$PWD` before `env -C` moves away. */
 export const dirOfWord = (c: ShellCommand, word: string): string | null | undefined => (c.shellDir && /^\$PWD(?:[\\/]|$)/.test(word) ? c.shellDir.dir : c.dir)
@@ -197,6 +215,8 @@ export interface LineStep {
   stages: ShellCommand[]
   /** What it reads on stdin, when that is on the line: a heredoc or a here-string. */
   input?: string
+  /** It reads what a group prints: `{ echo a; echo b; } | x`, `(…) | x`, `for …; done | x`. */
+  grouped?: true
 }
 
 export interface FileWrite {
@@ -258,11 +278,22 @@ export interface AnalyzeOptions {
 export const PROGRAM_VARIABLE_RE =
   /^(?:PATH|SHELL|BASH_ENV|PROMPT_COMMAND|PS[04]|LD_(?:PRELOAD|LIBRARY_PATH|AUDIT)|DYLD_\w+|GIT_(?:SSH|SSH_COMMAND|EDITOR|SEQUENCE_EDITOR|PAGER|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR|CONFIG\w*)|EDITOR|VISUAL|PAGER|MANPAGER|LESSOPEN|LESSCLOSE|BROWSER|SSH_ASKPASS|SUDO_ASKPASS|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5(?:LIB|OPT|DB)|RUBY(?:LIB|OPT)|_?JAVA_(?:TOOL_)?OPTIONS|JDK_JAVA_OPTIONS|RUSTC(?:_WRAPPER)?|CC|CXX|LD|PSMODULEPATH|npm_config_script_shell)$/i
 
+/** In a shell of Linux and macOS `editor=…` is a variable of the line itself: only the names in capitals reach a program. */
+export const setsProgram = (name: string): boolean => PROGRAM_VARIABLE_RE.test(name) && (name === name.toUpperCase() || /^npm_config/i.test(name))
+/** Read by build tools only. */
+const COMPILER_VARIABLE_RE = /^(?:CC|CXX|LD|RUSTC(?:_WRAPPER)?)$/
+/** With one of these on the line, such a variable can reach a build. */
+const MAY_BUILD_RE =
+  /\b(?:export|declare|typeset|allexport|make|gmake|ninja|cmake|configure|cargo|rustc|rustup|npm|pnpm|yarn|bun|npx|pip\w*|uv|poetry|go|meson|bazel|node-gyp|gcc|g\+\+|clang|setup\.py|build\w*|source|(?:ba|z|da|k)?sh)\b|\bset\s+[-+]|(?:^|[\s;&])\.\s/
+
 const VAR_MARK = '\u0001'
+/** `cd dir && …`, with a folder that stands on the line. */
+const BEGINS_WITH_CD_RE = /^\s*cd\s+(?:--\s+)?(?:'[^'\n]*'|"[^"\n$`\\]*"|(?!-)[^\s'"$`\\;&|<>(){}*?[~#]+)[ \t]*(?:;(?!;)|&&|\n)/
 const SUBST_PLACEHOLDER = '__VELAR_SUBST__'
 /** The placeholder of an output whose nature is known. `branch-name`: it can never be an option, a URL or a `+refspec`. */
 const KNOWN_OUTPUT: ReadonlyArray<readonly [WordOrigin, string]> = [
   ['branch-name', '__VELAR_SUBST_BRANCH__'],
+  ['number', '__VELAR_SUBST_NUMBER__'],
   ['temp-path', '__VELAR_SUBST_TEMP__'],
   ['temp-child', '__VELAR_SUBST_PACK__'],
   ['repo-root', '__VELAR_SUBST_ROOT__'],
@@ -292,8 +323,8 @@ const MAX_LEN = 64 * 1024
 const MAX_LOOP_JUDGEMENTS = 512
 const MAX_LOOP_VALUES = 24
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish', 'busybox'])
-const STDIN_INTERPRETERS = new Set([...SHELLS, 'python', 'python2', 'python3', 'node', 'nodejs', 'deno', 'bun', 'perl', 'ruby', 'php', 'pwsh', 'powershell', 'lua', 'tclsh', 'osascript'])
+export const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish', 'busybox'])
+export const STDIN_INTERPRETERS = new Set([...SHELLS, 'python', 'python2', 'python3', 'node', 'nodejs', 'deno', 'bun', 'perl', 'ruby', 'php', 'pwsh', 'powershell', 'lua', 'tclsh', 'osascript'])
 const INLINE_FLAGS: Record<string, RegExp> = {
   python: /^-[A-Za-z]*c$/,
   node: /^(?:-[A-Za-z]*[ep]|--eval|--print)$/,
@@ -346,6 +377,10 @@ function interpreterOptionsEnd(family: string, argv: string[], perhaps = false):
   return argv.length
 }
 
+/** `perl -c`, `perl -MO=Deparse`: the program is read and shown, and only these parts of it run. */
+const onlyCompiles = (argv: string[], programs: string[]) =>
+  argv.some((w) => /^-(?:w?c|MO=(?:Deparse|Concise)(?:,[\w-]+)*)$/.test(w)) && !argv.some((w) => /^-[mMI](?!O=)/.test(w)) && !programs.some((p) => hasVar(p) || SUBST_RE.test(p) || /\b(?:BEGIN|UNITCHECK|CHECK|INIT|END|use|no|require)\b/.test(p))
+
 /** The programs an interpreter gets on its command line: the word, and where in it the program starts. Perl and Ruby run several `-e` as one. */
 export function inlinePrograms(family: string, argv: string[]): Array<{ at: number; from: number }> {
   const found: Array<{ at: number; from: number }> = []
@@ -359,7 +394,7 @@ export function inlinePrograms(family: string, argv: string[]): Array<{ at: numb
   }
   return found
 }
-const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', '{', '}', '!', '[[', ']]', 'function', 'select', 'coproc'])
+export const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', '{', '}', '!', '[[', ']]', 'function', 'select', 'coproc'])
 /** Set variables for the rest of the line. */
 const SETS_VARIABLES = new Set(['export', 'declare', 'typeset', 'local', 'readonly'])
 const PATH_SETTING_RE = /^PATH(\+?)=([\s\S]*)$/
@@ -422,10 +457,76 @@ export function commandBasename(word: string): string {
 }
 
 /** Index of the `)` that closes the `(` at `open`, honouring quotes and nesting; -1 if unbalanced. */
-function matchParen(src: string, open: number): number {
+/** `<<EOF`, `<<-'EOF'`, `<<"EOF"`, `<<\EOF`: [1] the dash, [2]–[4] the word that ends the text. */
+const HEREDOC_START_RE = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_0-9.\-]+))/y
+
+/** Behind the text of a heredoc that begins at `from`: after the line that ends it, or before the `)` in `EOF)`. -1 = it does not end. */
+export function heredocEnd(src: string, from: number, delim: string, stripTabs: boolean): number {
+  for (let at = from; at <= src.length; ) {
+    let eol = src.indexOf('\n', at)
+    if (eol < 0) eol = src.length
+    const raw = src.slice(at, eol)
+    const line = raw.replace(/\r$/, '')
+    const tabs = stripTabs ? /^\t*/.exec(line)![0].length : 0
+    if (line.slice(tabs) === delim) return at + line.length
+    if (line.startsWith(delim + ')', tabs)) return at + tabs + delim.length
+    if (eol === src.length) return -1
+    at = eol + 1
+  }
+  return -1
+}
+
+/**
+ * Index of the bracket that closes the one at `open`; -1 if there is none. The
+ * text of a heredoc is skipped (2026-12-29): the quotes, brackets and backticks
+ * in `$(cat <<'EOF' … EOF)` are plain characters, so one apostrophe in a
+ * commit message does not hide where the substitution ends.
+ */
+const MAX_NESTED = 40
+export function matchParen(src: string, open: number, nested = 0): number {
+  if (nested > MAX_NESTED) return -1
   let depth = 0
   let quote = ''
+  // `$((1 << 2))` shifts bits.
+  const arithmetic = src[open + 1] === '('
+  const waiting: Array<{ delim: string; stripTabs: boolean }> = []
   for (let i = open; i < src.length; i++) {
+    if (quote === '' && !arithmetic) {
+      // `$(echo $((1 << 2)))`
+      if (i > open && src.startsWith('$((', i)) {
+        i = matchParen(src, i + 1, nested + 1)
+        if (i < 0) return -1
+        continue
+      }
+      // `# don't` ends with its line.
+      if (src[i] === '#' && /[\s;&|(]/.test(src[i - 1] ?? '')) {
+        const end = src.indexOf('\n', i)
+        if (end < 0) return -1
+        i = end - 1
+        continue
+      }
+      if (src.startsWith('<<<', i)) {
+        i += 2
+        continue
+      }
+      if (src.startsWith('<<', i)) {
+        HEREDOC_START_RE.lastIndex = i
+        const m = HEREDOC_START_RE.exec(src)
+        if (m) {
+          waiting.push({ delim: m[2] ?? m[3] ?? m[4], stripTabs: m[1] === '-' })
+          i += m[0].length - 1
+          continue
+        }
+      }
+      if (src[i] === '\n' && waiting.length > 0) {
+        for (const h of waiting.splice(0)) {
+          const end = heredocEnd(src, i + 1, h.delim, h.stripTabs)
+          if (end < 0) return -1
+          i = src[end] === ')' ? end - 1 : end
+        }
+        continue
+      }
+    }
     const c = src[i]
     if (quote === "'") {
       if (c === "'") quote = ''
@@ -437,6 +538,11 @@ function matchParen(src: string, open: number): number {
     }
     if (quote === '"') {
       if (c === '"') quote = ''
+      // `"$(cat <<'EOF' … EOF)"`: the quotes in it are its own.
+      else if (c === '$' && src[i + 1] === '(') {
+        i = matchParen(src, i + 1, nested + 1)
+        if (i < 0) return -1
+      }
       continue
     }
     if (c === "'" || c === '"') quote = c
@@ -449,11 +555,21 @@ function matchParen(src: string, open: number): number {
   return -1
 }
 
-const STATIC_HEREDOC_CAT_RE = /^\s*cat\s*<<-?\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\2[ \t]*\r?\n?\s*$/
-
-function escapeForDoubleQuotes(s: string): string {
-  return s.replace(/[\\"$`]/g, (m) => '\\' + m)
+/**
+ * `cat <<'EOF' … EOF` and nothing else: the text it prints. The quotes around
+ * the word mean that bash changes nothing in the text. null = something else.
+ */
+function staticHeredoc(inner: string): string | null {
+  const m = /^\s*cat[ \t]*<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|\\([\w.-]+))[ \t]*\r?\n/.exec(inner)
+  if (!m) return null
+  const delim = m[2] ?? m[3] ?? m[4]
+  const end = heredocEnd(inner, m[0].length, delim, m[1] === '-')
+  // The text ends at the first such line; what comes after it runs.
+  if (end < 0 || inner.slice(end).trim() !== '') return null
+  const lines = inner.slice(m[0].length, end).replace(/\r\n/g, '\n').split('\n').slice(0, -1)
+  return (m[1] === '-' ? lines.map((l) => l.replace(/^\t+/, '')) : lines).join('\n').replace(/\n+$/, '')
 }
+
 
 interface Nested {
   text: string
@@ -482,7 +598,7 @@ interface Prescan {
 }
 
 /** Index of the closing backtick (a backslash-escaped one does not close); -1 if there is none. */
-function closingBacktick(src: string, start: number): number {
+export function closingBacktick(src: string, start: number): number {
   for (let i = start; i < src.length; i++) {
     if (src[i] === '\\') i++
     else if (src[i] === '`') return i
@@ -627,9 +743,11 @@ function prescan(src: string): Prescan {
         break
       }
       const inner = src.slice(i + 2, end)
-      const lit = STATIC_HEREDOC_CAT_RE.exec(inner)
-      if (lit) {
-        out += markBraces(quote === '"' ? escapeForDoubleQuotes(lit[3]) : `'${lit[3].replace(/'/g, `'\\''`)}'`)
+      const lit = staticHeredoc(inner)
+      if (lit !== null) {
+        // In single quotes also inside "…" (which ends before it and goes on after it): the word reader keeps the backslash of an escaped backtick.
+        const plain = `'${lit.replace(/'/g, `'\\''`)}'`
+        out += markBraces(quote === '"' ? `"${plain}"` : plain)
       } else {
         dynamic.push({ kind: 'command-substitution' })
         out += outputWord(inner)
@@ -763,9 +881,9 @@ const TOOL_PREFIX_RE = /^[ \t]*(?:npm[ \t]+(?:bin|prefix)[ \t]+(?:-g|--global)|b
 const AGENT_ENV_RE = /^[ \t]*(?:ssh-agent[ \t]+-s|fnm[ \t]+env)[ \t]*$/
 /** One of these commands may not be the real one here, or is told to look elsewhere. */
 const REDEFINED_RE =
-  /(?:^|[\s;&|(){}])(?:mktemp|git|pwd|find|ls|npm|brew|fnm|ssh-agent|grep|head|tail|sort|uniq|command|builtin)[ \t]*\([ \t]*\)|\bfunction[ \t]+(?:mktemp|git|pwd|find|ls|npm|brew|fnm|ssh-agent|grep|head|tail|sort|uniq)\b|(?:^|[\s;&|(){}])alias[ \t]|\bhash[ \t]+-p\b|\bGIT_(?:DIR|WORK_TREE|CONFIG\w*)\b|core\.worktree|\bnpm_config_|\bHOMEBREW_/i
+  /(?:^|[\s;&|(){}])(?:mktemp|git|pwd|find|ls|npm|brew|fnm|ssh-agent|[ef]?grep|head|tail|sort|uniq|wc|cut|date|id|nproc|command|builtin)[ \t]*\([ \t]*\)|\bfunction[ \t]+(?:mktemp|git|pwd|find|ls|npm|brew|fnm|ssh-agent|[ef]?grep|head|tail|sort|uniq|wc|cut|date|id|nproc)\b|(?:^|[\s;&|(){}])alias[ \t]|\bhash[ \t]+-p\b|\bGIT_(?:DIR|WORK_TREE|CONFIG\w*)\b|core\.worktree|\bnpm_config_|\bHOMEBREW_/i
 /** These say that something may be trusted, so they are dropped when the command could be another one. */
-export const WHOLE_WORD_ORIGINS: ReadonlySet<WordOrigin> = new Set<WordOrigin>(['temp-path', 'temp-child', 'repo-root', 'project-files', 'tool-prefix', 'agent-env'])
+export const WHOLE_WORD_ORIGINS: ReadonlySet<WordOrigin> = new Set<WordOrigin>(['number', 'temp-path', 'temp-child', 'repo-root', 'project-files', 'tool-prefix', 'agent-env'])
 
 /** What a substitution's output is. `inner` is its own analysis, `around` the text it stands in. */
 function outputOrigin(text: string, inner: ShellAnalysis, around: string): WordOrigin {
@@ -775,12 +893,32 @@ function outputOrigin(text: string, inner: ShellAnalysis, around: string): WordO
   if (!WHOLE_WORD_ORIGINS.has(known)) return known
   if (REDEFINED_RE.test(around)) return 'substitution'
   // A list of names is only that when nothing else on the inside could print or change something.
-  return known === 'project-files' && (inner.dynamic.length > 0 || inner.redirectWrites.length > 0) ? 'substitution' : known
+  return (known === 'project-files' || known === 'number') && (inner.dynamic.length > 0 || inner.redirectWrites.length > 0) ? 'substitution' : known
+}
+
+/** `exec > x.sh`, `command exec 3> x`. Not `pnpm exec tsc` or `docker exec`, where the word belongs to the tool. */
+function runsExec(body: string[]): boolean {
+  const at = body.findIndex((w) => !ASSIGNMENT_RE.test(w))
+  return body[at] === 'exec' || ((body[at] === 'command' || body[at] === 'builtin' || body[at] === 'eval' || SUBST_RE.test(body[at] ?? '') || (body[at] ?? '').includes(VAR_MARK)) && body.includes('exec'))
+}
+
+const FOR_WORDS_RE = /(?:^|[\s;&|({])for[ \t]+([A-Za-z_]\w*)[ \t]+in((?:[ \t]+[\w./@:-]+){1,12})[ \t]*[;\n]\s*do\b/g
+
+/** The text of a `$(…)` with each value of the loop variable it uses, when the loop names plain words and nothing else sets the variable. */
+function perLoopValue(text: string, around: string): string[] | null {
+  for (const m of around.matchAll(FOR_WORDS_RE)) {
+    const uses = new RegExp(String.raw`\$(?:${m[1]}\b|\{${m[1]}\})`, 'g')
+    if (!uses.test(text)) continue
+    const set = around.match(new RegExp(String.raw`(?<![\w$.{])${m[1]}(?=\+?=|\[)|\b(?:for|read|select|unset|printf[ \t]+-v|mapfile|readarray)\b[^;&|\n]*\b${m[1]}\b|\$\{${m[1]}[^}\w]`, 'g'))?.length ?? 0
+    return set === 1 ? m[2].trim().split(/[ \t]+/).map((v) => text.replace(uses, v)) : null
+  }
+  return null
 }
 
 /** Same for the PowerShell analyzer: `$(…)` in a line that may just as well run in Git Bash. */
 export function outputOriginOf(text: string, around: string, depth: number): WordOrigin {
-  return outputOrigin(text, analyze(text, depth + 1), around)
+  const origin = outputOrigin(text, analyze(text, depth + 1), around)
+  return origin === 'number' ? 'substitution' : origin
 }
 
 const SETTER_RE = /\b(?:read|mapfile|readarray|getopts|for|select|coproc|printf[ \t]+-v|(?:declare|local|typeset)[ \t]+-[A-Za-z]*n[A-Za-z]*|wait[ \t]+-[A-Za-z]*p|(?:set|new|clear)-variable|sv|nv)\b([^;&|\n]{0,400})/gi
@@ -815,7 +953,7 @@ export function changedVariables(text: string): (name: string) => boolean {
 }
 
 /** Decodes the body of `$'…'` starting at `start` (just after the opening quote). */
-function decodeAnsiC(src: string, start: number): { text: string; end: number } | null {
+export function decodeAnsiC(src: string, start: number): { text: string; end: number } | null {
   let text = ''
   const simple: Record<string, string> = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' }
   for (let i = start; i < src.length; i++) {
@@ -885,7 +1023,7 @@ type Token = { word: string; glob?: boolean } | { op: string }
 function tokenize(text: string, dynamic: DynamicFinding[]): Token[] {
   let entries: ParseEntry[]
   try {
-    entries = parse(text, (key: string) => (key === 'IFS' ? ({ op: '\u0002IFS' } as unknown as string) : VAR_MARK + unmarkBraces(key.replaceAll(SPACE_MARK, ' ')) + VAR_MARK))
+    entries = parse(text, (key: string) => (key === 'IFS' ? ({ op: '\u0002IFS' } as unknown as string) : key === '' ? '$' : VAR_MARK + unmarkBraces(key.replaceAll(SPACE_MARK, ' ')) + VAR_MARK))
   } catch {
     dynamic.push({ kind: 'unparseable' })
     return []
@@ -923,7 +1061,7 @@ interface Wrappers {
 }
 
 /** Strips VAR=x prefixes, shell keywords and wrappers (sudo, env, nohup, xargs, …) to reach the real command. */
-function unwrap(words: string[], dynamic: DynamicFinding[], xargs: Wrappers): string[] {
+export function unwrap(words: string[], dynamic: DynamicFinding[], xargs: Wrappers): string[] {
   let w = [...words]
   for (let guard = 0; guard < 16 && w.length > 0; guard++) {
     if (ASSIGNMENT_RE.test(w[0])) {
@@ -984,6 +1122,14 @@ function unwrap(words: string[], dynamic: DynamicFinding[], xargs: Wrappers): st
     if (name === 'timeout') {
       const k = skipFlags(1, new Set(['-s', '-k', '--signal', '--kill-after']))
       w = w.slice(k + 1)
+      continue
+    }
+    if (name === 'flock') {
+      // `flock file command …`, `flock file -c 'command'`, `flock 9` (no command)
+      const k = skipFlags(1, new Set(['-w', '--wait', '--timeout', '-E', '--conflict-exit-code']))
+      const rest = w.slice(k + 1)
+      if (rest.length === 0) return w
+      w = rest[0] === '-c' || rest[0] === '--command' ? ['sh', '-c', ...rest.slice(1)] : rest
       continue
     }
     if (name === 'xargs') {
@@ -1109,6 +1255,8 @@ function originOf(word: string, assigned: Map<string, WordOrigin>): WordOrigin {
     whole ||= m[0] === word
     if (m.index === 0) rest = word.slice(m[0].length)
   }
+  // A number cannot be a path, an option or a command, whatever stands around it.
+  found.delete('number')
   if (found.size === 0) return 'fixed'
   for (const o of ['secret-files', 'home-files', 'substitution', 'variable'] as const) if (found.has(o)) return o
   const [only] = found
@@ -1243,8 +1391,17 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
   let decoded = false
   const outputs: WordOrigin[] = []
   for (const n of pre.nested) {
-    const inner = analyze(n.text, depth + 1, opts, { piped: n.piped })
+    let inner = analyze(n.text, depth + 1, opts, { piped: n.piped })
+    if (inner.dynamic.length > 0 && inner.dynamic.every((d) => d.kind === 'interpreter-string-dynamic')) {
+      // `for p in a b; do echo "$(node -p "require('./$p/package.json').name")"; done`: read it once for each value.
+      const each = perLoopValue(n.text, command)?.map((text) => analyze(text, depth + 1, opts, { piped: n.piped }))
+      if (each?.every((x) => x.dynamic.length === 0)) {
+        for (const x of each.slice(1)) merge(x)
+        inner = each[0]
+      }
+    }
     if (inner.commands.some(decodes)) decoded = true
+    for (const c of inner.commands) c.captured ??= n.text
     outputs.push(n.numbered ? outputOrigin(n.text, inner, command) : 'substitution')
     merge(inner)
   }
@@ -1382,6 +1539,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     const words: string[] = []
     // The words that are wildcards and were not replaced by names of the folder.
     const wildWords = new Set<number>()
+    /** Where a value that became several words begins, and the value: in double quotes it is one word. */
+    const wholeWords = new Map<number, string>()
     const display: string[] = []
     // display[wordAt[k]] shows words[k].
     const wordAt: number[] = []
@@ -1436,7 +1595,9 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         continue
       }
       const res = resolveVars(it.word, vars)
-      const parts = res.substituted && /\s/.test(res.word) && !ASSIGNMENT_RE.test(it.word) ? res.word.split(/\s+/).filter(Boolean) : [res.word]
+      // `"DROP DATABASE $DB"`: a blank in the word itself means that it stood in quotes, and stays one word.
+      const parts = res.substituted && /\s/.test(res.word) && !/\s/.test(it.word) && !ASSIGNMENT_RE.test(it.word) ? res.word.split(/\s+/).filter(Boolean) : [res.word]
+      if (parts.length > 1) wholeWords.set(words.length, res.word)
       for (const part of parts) {
         const isGlob = (it.glob || (res.substituted && /[*?]/.test(part))) && !hasVar(part)
         // The pattern itself is kept next to its matches (`rm -rf *` must still look like `rm -rf *`).
@@ -1454,7 +1615,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     // `PATH="$(…)"`, `export LD_PRELOAD=$(…)`, `env GIT_SSH_COMMAND="$(…)" git fetch`: see PROGRAM_VARIABLE_RE.
     for (const w of words) {
       const m = /^([A-Za-z_]\w*)\+?=([\s\S]*)$/.exec(w)
-      if (!m || !PROGRAM_VARIABLE_RE.test(m[1])) continue
+      if (!m || !setsProgram(m[1])) continue
+      if (COMPILER_VARIABLE_RE.test(m[1]) && words.every((x) => ASSIGNMENT_RE.test(x) || LEADING_KEYWORDS.has(x)) && !MAY_BUILD_RE.test(command)) continue
       if (isOutputOrigin(originOf(m[2], assigned)) && !(m[1] === 'PATH' && addsToolFolders(m[2], assigned))) dynamic.push({ kind: 'program-variable' })
     }
     // A segment made only of assignments sets shell variables for later segments.
@@ -1500,7 +1662,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     }
     if (targets.length > 0 && ((afterGroup && words.length === 0) || body[0] === 'exec' || /^(?:\}|done|fi|esac)$/.test(words[0] ?? ''))) groupWrites.push(...targets)
     const functionBody = defines ? { from: commands.length, moves } : undefined
-    if (functionBody || body.includes('exec') || words.includes('coproc') || ((redirects || seg.endOp === '|' || seg.endOp === '|&') && ((afterGroup && words.length === 0) || /^(?:\}|done|fi|esac)$/.test(words[0] ?? '')))) redirected = true
+    if (functionBody || runsExec(body) || words.includes('coproc') || ((redirects || seg.endOp === '|' || seg.endOp === '|&') && ((afterGroup && words.length === 0) || /^(?:\}|done|fi|esac)$/.test(words[0] ?? '')))) redirected = true
     for (const w of words) {
       if (OPENS_BLOCK.has(w) && !seg.again) blocks.push(pipelineIndex)
       if (!LEADING_KEYWORDS.has(w) && w !== 'time') break
@@ -1558,6 +1720,9 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         else if (/[*?[]/.test(head) && head !== '[' && head !== '[[') dynamic.push({ kind: 'glob-command' })
         const name = commandBasename(showVars(head))
         const shown = argv.map(showVars)
+        // `$env:CLOUDFLARE_ENV = "staging"; wrangler deploy`
+        const setting = psAssignmentShape && shown.length === 3 && shown[1] === '=' ? /^\$env:(\w+)$/i.exec(shown[0])?.[1].toUpperCase() : undefined
+        if (setting !== undefined && ENVIRONMENT_VARIABLE_RE.test(setting)) vars.set(setting, shown[2])
         const cmd: ShellCommand = { name, argv: shown, pipelineIndex }
         if (origins.some((o) => o !== 'fixed')) cmd.origins = origins
         if (xargs.used && xargs.replace === undefined) cmd.argsFromStdin = true
@@ -1589,7 +1754,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
         if (stdinFile !== undefined) cmd.stdinFile = stdinFile
         commands.push(cmd)
         stages.push(cmd)
-        steps.push({ command: cmd, targets, stages, ...(stdinText !== undefined ? { input: stdinText } : {}) })
+        steps.push({ command: cmd, targets, stages, ...(stdinText !== undefined ? { input: stdinText } : pipelineIndex > 0 && stages.length === 1 ? { grouped: true } : {}) })
         if (heredoc && depth === 0) heredocs.push({ command: cmd, start: heredoc.start, end: heredoc.end, body: heredoc.text, targets, piped: seg.endOp === '|' || seg.endOp === '|&', expands: heredoc.expandsSubst || heredoc.expandsVar })
         const isData = dataWords({ ...cmd, argv, origins })
         // unwrap() only takes words off the front.
@@ -1679,7 +1844,10 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
           const ci = argv.findIndex((a, k) => k > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(a))
           if (ci > 0 && ci + 1 < argv.length) {
             const script = argv[ci + 1]
-            if (hasVar(script) || SUBST_RE.test(script)) dynamic.push({ kind: 'interpreter-string-dynamic' })
+            // `C='npm publish'; bash -c "$C"`: the whole value is the program.
+            const whole = wholeWords.get(ci + 1 + words.length - argv.length)
+            if (whole !== undefined && !hasVar(whole) && !SUBST_RE.test(whole)) merge(analyze(whole, depth + 1, opts, { dir: runsIn, path: ownPath, places: cmd.places }))
+            else if (hasVar(script) || SUBST_RE.test(script)) dynamic.push({ kind: 'interpreter-string-dynamic' })
             else merge(analyze(script, depth + 1, opts, { dir: runsIn, path: ownPath, places: cmd.places }))
           }
         }
@@ -1713,7 +1881,7 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
             // `$PWD` is a path, not code.
             if (hasVar(assigned.has('PWD') ? code : code.split(VAR_MARK + 'PWD' + VAR_MARK).join('')) || SUBST_RE.test(code)) dynamic.push({ kind: 'interpreter-string-dynamic' })
           }
-          if (programs.length > 0) inlineCode.push({ interpreter: fam, code: programs.map(showVars).join('\n'), by: cmd })
+          if (programs.length > 0 && !(fam === 'perl' && onlyCompiles(argv, programs))) inlineCode.push({ interpreter: fam, code: programs.map(showVars).join('\n'), by: cmd })
         }
       }
     }
@@ -1753,8 +1921,11 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
       if (c.shellDir) c.shellDir = { dir: null }
     }
   }
-  // A substitution runs in the folder the line has moved to by then; its own order against `cd` is not tracked.
+  // A substitution runs in the folder the line has moved to by then; its own order against `cd` is not tracked,
+  // but when the line begins with its only `cd`, every substitution comes behind it.
   if (cwdChanged) {
+    const only = moves === 1 && BEGINS_WITH_CD_RE.test(cleaned) ? movedTo[movedTo.length - 1] : undefined
+    if (typeof only === 'string') movedTo.splice(0, movedTo.length, only)
     // Its own `cd sub` starts from there too.
     const seenFrom = (c: { dir?: string | null; maybeIn?: Array<string | null> }) => {
       const own = [c.dir === undefined ? '' : c.dir, ...(c.maybeIn ?? [])]
@@ -1763,7 +1934,8 @@ function analyze(command: string, depth: number, opts: AnalyzeOptions = {}, inhe
     for (const c of commands.slice(0, nestedCount)) {
       const from = seenFrom(c)
       const inner = c.dir
-      if (typeof inner !== 'string' || movedTo.some((d) => inFolder(d, inner) !== inner)) c.dir = null
+      if (typeof only === 'string' && inner !== null) c.dir = inner === undefined ? only : inFolder(only, inner)
+      else if (typeof inner !== 'string' || movedTo.some((d) => inFolder(d, inner) !== inner)) c.dir = null
       if (c.shellDir) c.shellDir = { dir: null }
       c.maybeIn = [...new Set([...from, ...(c.maybeIn ?? [])])].slice(0, MAX_PATH_STATES)
     }

@@ -64,10 +64,65 @@ export function appendToQueue(velarDir: string, event: ActionEnvelope, warn: (ms
   })
 }
 
-export function removeFromQueue(velarDir: string, actionId: string): void {
+/** For records that the server has, or will never take. */
+export function removeFromQueue(velarDir: string, ...actionIds: string[]): void {
   // After `velar uninstall` there is no folder any more, and none is made again.
   if (!fs.existsSync(queuePath(velarDir))) return
-  whileLocked(queuePath(velarDir), () => writeQueue(velarDir, readQueue(velarDir).filter((e) => e.actionId !== actionId)))
+  whileLocked(queuePath(velarDir), () => {
+    const before = readQueue(velarDir)
+    const ids = new Set(actionIds)
+    writeQueue(velarDir, before.filter((e) => !ids.has(e.actionId)))
+    // Discarded while it was on its way: it did arrive.
+    for (const e of before) ids.delete(e.actionId)
+    if (ids.size > 0) countDiscarded(velarDir, -ids.size)
+  })
+}
+
+const discardedPath = (velarDir: string): string => path.join(velarDir, 'queue', 'discarded.json')
+
+/** Records that the size limit of the queue has cost the dashboard: how many, and when the last one. Counted since 0.8.0. */
+export function readDiscarded(velarDir: string): { count: number; lastAt: string | null } {
+  try {
+    const { count, lastAt } = JSON.parse(fs.readFileSync(discardedPath(velarDir), 'utf8')) as { count?: unknown; lastAt?: unknown }
+    if (Number.isSafeInteger(count) && (count as number) > 0) return { count: count as number, lastAt: typeof lastAt === 'string' && !Number.isNaN(Date.parse(lastAt)) ? lastAt : null }
+  } catch {
+    // None yet.
+  }
+  return { count: 0, lastAt: null }
+}
+
+/** Within the lock of the queue. Never throws. */
+function countDiscarded(velarDir: string, more: number): void {
+  try {
+    const { count, lastAt } = readDiscarded(velarDir)
+    if (count + more !== count && count + more >= 0) fs.writeFileSync(discardedPath(velarDir), JSON.stringify({ count: count + more, lastAt: more > 0 ? new Date().toISOString() : lastAt }) + '\n', 'utf8')
+  } catch {
+    // The count is information only.
+  }
+}
+
+/** What came of sending one record: `sent`, no answer in time, no connection, or the number that the server answered (HTTP). */
+export type SendAnswer = 'sent' | 'timeout' | 'no-connection' | number
+
+const lastSendPath = (velarDir: string): string => path.join(velarDir, 'queue', 'last-send.json')
+
+/** For `velar doctor`: the time and the answer. Nothing of the login or of the records. Never throws. */
+export function noteLastSend(velarDir: string, answer: SendAnswer): void {
+  try {
+    fs.writeFileSync(lastSendPath(velarDir), JSON.stringify({ at: new Date().toISOString(), result: answer }) + '\n', 'utf8')
+  } catch {
+    // Information only. After `velar uninstall` there is no folder.
+  }
+}
+
+export function readLastSend(velarDir: string): { at: string; result: SendAnswer } | null {
+  try {
+    const { at, result } = JSON.parse(fs.readFileSync(lastSendPath(velarDir), 'utf8')) as { at?: unknown; result?: unknown }
+    if (typeof at === 'string' && !Number.isNaN(Date.parse(at)) && (result === 'sent' || result === 'timeout' || result === 'no-connection' || Number.isInteger(result))) return { at, result: result as SendAnswer }
+  } catch {
+    // Nothing was sent yet, or not since 0.8.0.
+  }
+  return null
 }
 
 const refusedPath = (velarDir: string): string => path.join(velarDir, 'queue', 'refused.jsonl')
@@ -104,11 +159,12 @@ export function readRefused(velarDir: string): { count: number; lastAt: string |
   return { count: ids.size, lastAt }
 }
 
+/** Every hook does this. So the records are counted as lines, and not read. */
 function enforceQueueLimit(velarDir: string, warn: (msg: string) => void): void {
-  const items = readQueue(velarDir)
-  if (items.length > QUEUE_MAX) {
-    const trimmed = items.slice(items.length - QUEUE_MAX)
-    writeQueue(velarDir, trimmed)
+  const lines = fs.readFileSync(queuePath(velarDir), 'utf8').split('\n').filter((l) => l.trim() !== '')
+  if (lines.length > QUEUE_MAX) {
+    fs.writeFileSync(queuePath(velarDir), lines.slice(-QUEUE_MAX).join('\n') + '\n', 'utf8')
+    countDiscarded(velarDir, lines.length - QUEUE_MAX)
     warn(`⚠ Velar: local event queue exceeded ${QUEUE_MAX} items — oldest entries were discarded.\n`)
   }
 }

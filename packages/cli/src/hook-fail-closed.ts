@@ -61,6 +61,12 @@ export interface HookFailClosedOptions {
   tell?: (reason: string) => void
 }
 
+let atTimeUp: (() => void) | null = null
+/** What to note when the hook is stopped by its own time limit before it has decided. */
+export function whenTimeIsUp(note: () => void): void {
+  atTimeUp = note
+}
+
 export function installHookFailClosed(
   proc: GuardedProcess = process,
   write: (msg: string) => void = writeStderr,
@@ -111,7 +117,13 @@ export function installHookFailClosed(
       proc.exitCode = exitCode === 0 ? 0 : denyCode('Velar blocked this operation.')
     },
     stop(message: string) {
-      if (!settled) end(message, message)
+      if (settled || ending) return
+      try {
+        atTimeUp?.()
+      } catch {
+        // The answer matters more.
+      }
+      end(message, message)
     },
   }
 }

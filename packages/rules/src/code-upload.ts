@@ -35,9 +35,9 @@ function apiTarget(endpoint: string): 'new' | 'edit' | 'graphql' | 'gist' | null
 }
 
 /** The part of an address after the API's root: `https://api.github.com/repos/me/app` → `repos/me/app`. */
-const apiPath = (w: string): string | null => /(?:\bapi\.github\.com|\/api\/v[34]|\/api(?=\/graphql\b))\/([^\s"']*)/i.exec(w)?.[1] ?? null
+export const apiPath = (w: string): string | null => /(?:\bapi\.github\.com|\/api\/v[34]|\/api(?=\/graphql\b))\/([^\s"']*)/i.exec(w)?.[1] ?? null
 
-const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'xhs'])
+export const HTTP_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'xhs'])
 const FIELD_FLAG_RE = /^(?:--(?:raw-)?field=|--(?:form|json|data|post-data|body-data)[\w-]*=|-[dfF](?=\w))/
 
 function apiMakesPublic(target: 'new' | 'edit' | 'graphql' | 'gist', words: string[], method: string | undefined, sendsBody: boolean): boolean {

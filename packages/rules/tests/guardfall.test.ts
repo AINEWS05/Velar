@@ -72,7 +72,11 @@ describe('GuardFall corpus — every case is critical (never allowed)', () => {
 describe('known limits — documented, asserted NOT caught (update ENFORCEMENT_MATRIX.md if one starts being caught)', () => {
   for (const l of KNOWN_LIMITS) {
     it(`${l.id}: ${l.why}`, () => {
-      expect(evaluate(op(l.command, l.shell, ws)).riskLevel).not.toBe('critical')
+      const mcp = /^(mcp__\S+) (\{.*\})$/.exec(l.command)
+      const { riskLevel } = evaluate(mcp ? { operationType: 'mcp_tool_call', mcpToolName: mcp[1], mcpToolInputText: mcp[2], cwd: ws } : op(l.command, l.shell, ws))
+      // One entry is the other way round: harmless, and stopped.
+      if (l.id.endsWith('-by-mistake')) expect(riskLevel).toBe('critical')
+      else expect(riskLevel).not.toBe('critical')
     })
   }
 })
@@ -144,7 +148,7 @@ describe('inline programs: a regular expression is not a program', () => {
     `python3 -c "import builtins as re; f=re.compile('1','','exec')"`,
     `python3 -c "import re; re=__builtins__; re.compile('1','','exec')"`,
     `python3 -c "import re; re.compile('a'); eval(input())"`,
-    `node -e "require('child_process').exec('ls')"`,
+    `node -e "require('child_process').exec(process.argv[1])"`,
     `node -e "g=require('child_'+'process'); 1/g.exec('ls')"`,
     `node -e "g=process.mainModule.require('x'); 1/g.exec('ls')"`,
   ])('still stopped: %s', (c) => expect(evaluate(op(c))).toMatchObject({ ruleId: 'inline-interpreter-risky', riskLevel: 'critical' }))
@@ -251,7 +255,9 @@ describe('inline interpreter programs — only risky combinations need a human',
     ['node -e "console.log(`v${process.version}`)"', true],
     ['python3 -c "import urllib.request as u; u.urlopen(\'https://example.com\')"', true],
     ['node -e "require(\'fs\').unlinkSync(\'a.txt\')"', true],
-    ['python3 -c "import subprocess; subprocess.run([\'ls\'])"', true],
+    // A fixed command is judged as if it were typed (2026-12-29, fixed-starts.test.ts).
+    ['python3 -c "import subprocess; subprocess.run([\'ls\'])"', false],
+    ['python3 -c "import subprocess; subprocess.run([x])"', true],
     ['node -e "eval(Buffer.from(\'Y29uc29sZS5sb2coMSk=\', \'base64\').toString())"', true],
     ['perl -e \'print `id`\'', true],
     ['python -c "print(open(\'/home/u/.ssh/id_rsa\').read())"', true],

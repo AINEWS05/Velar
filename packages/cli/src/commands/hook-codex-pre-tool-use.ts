@@ -1,8 +1,9 @@
 import path from 'node:path'
 import { evaluate } from '@usevelar/rules'
-import type { Decision } from '@usevelar/shared'
+import type { Decision, RuleMatch } from '@usevelar/shared'
 import { classifyCodexPayload } from '../adapters/codex-classify'
-import { startJudging } from '../judged-log'
+import { whenTimeIsUp } from '../hook-fail-closed'
+import { NO_ANSWER_RULE_ID, startJudging } from '../judged-log'
 import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
@@ -11,6 +12,8 @@ import { buildActionEnvelope } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
 import { emitCodexDeny } from '../codex-deny'
 import { denyMessage } from '../deny-message'
+import { policyFor } from '../policy-find'
+import { tellNotice } from '../policy-notice'
 import { parseHookStdin, checkToolPayload, readStdinText, HOOK_INPUT_UNREADABLE_RULE_ID, hookInputUnreadableMessage } from '../hook-input'
 import type { NormalizedOperation } from '@usevelar/shared'
 
@@ -27,6 +30,8 @@ export interface CodexHookOptions {
   startSender?: (velarDir: string) => void
   /** Writes Codex's JSON deny to stdout (codex-deny.ts); returns false when it could not. Override in tests. */
   emitDeny?: (reason: string) => boolean
+  /** Defaults to stdout. Only what a person should know of velar.yaml is written there. */
+  out?: (text: string) => void
 }
 
 /**
@@ -54,10 +59,13 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   const inputProblem = parsed.ok ? checkToolPayload('codex', parsed.payload) : parsed.problem
   const payload = parsed.ok ? parsed.payload : {}
   const judged = startJudging('codex', payload)
+  whenTimeIsUp(() => judged('critical', NO_ANSWER_RULE_ID))
   const classified = classifyCodexPayload(payload)
   const operation: NormalizedOperation = inputProblem ? { operationType: 'unclassified' } : classified.operation
   /** What the log records: for a multi-file patch, the file whose verdict was used. */
   let loggedOperation: NormalizedOperation = operation
+  /** The rule that an exception in velar.yaml took out. */
+  let exception: string | undefined
   const payloadCwd = classified.cwd
   const projectCwd = options.cwd ?? payloadCwd ?? process.cwd()
   const projectName = path.basename(projectCwd) || 'unknown-project'
@@ -78,6 +86,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
       riskLevel: params.riskLevel,
       decision: params.decision,
       approvalMethod: 'none',
+      exception,
     })
 
     await recordLifecycleMilestone(velarDir, 'first_real_decision', { tenantId: config?.orgId, projectName })
@@ -105,7 +114,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   }
 
   if (inputProblem) {
-    judged('critical')
+    judged('critical', HOOK_INPUT_UNREADABLE_RULE_ID)
     const reason = hookInputUnreadableMessage()
     warn(`✖ ${reason} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})\n`)
     await finalize({ decision: 'blocked', ruleId: HOOK_INPUT_UNREADABLE_RULE_ID, riskLevel: 'critical' })
@@ -116,8 +125,10 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   const RANK = { allow: 0, warn: 1, critical: 2 } as const
   // The organization's setting for tools Velar does not know, as in the other two hooks.
   const unknownIsCritical = resolveUnclassifiedToolRisk(config) === 'critical'
-  const judge = (op: NormalizedOperation) => {
-    const r = evaluate(op)
+  // The velar.yaml of the project. Velar's own test calls are about Velar's rules.
+  const policy = isSelfTest ? null : await policyFor(projectCwd)
+  const judge = (op: NormalizedOperation): RuleMatch & { exception?: string } => {
+    const r = policy ? policy.judge(op) : evaluate(op)
     return unknownIsCritical && (r.ruleId === 'mcp-unknown-tool-default' || r.ruleId === 'unclassified-tool-default') ? { ...r, riskLevel: 'critical' as const } : r
   }
   let decided = { op: operation, ...judge(operation) }
@@ -126,8 +137,10 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
     if (RANK[r.riskLevel] > RANK[decided.riskLevel]) decided = { op, ...r }
   }
   loggedOperation = decided.op
+  exception = decided.exception
   const { ruleId, riskLevel } = decided
-  judged(riskLevel)
+  judged(riskLevel, ruleId)
+  if (policy) tellNotice(policy, { host: 'codex', stopped: riskLevel === 'critical', velarDir, warn, out: options.out })
 
   if (riskLevel === 'allow') {
     await finalize({ decision: 'allowed', ruleId, riskLevel })
@@ -141,7 +154,7 @@ export async function hookCodexPreToolUseCommand(options: CodexHookOptions = {})
   }
 
   // riskLevel === 'critical': denied for every tool (Bash, apply_patch, MCP, …).
-  const reason = denyMessage(ruleId)
+  const reason = policy ? policy.stopMessage(ruleId, loggedOperation) : denyMessage(ruleId)
   warn(`✖ ${reason}\n`)
   await finalize({ decision: 'blocked', ruleId, riskLevel })
   // Written last, after logging and reporting, so nothing else reaches stdout after it.

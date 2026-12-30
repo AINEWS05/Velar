@@ -102,4 +102,4 @@ Pull Request を作らずに、同じことを[フォーム](https://github.com/
 
 **ルールを直す時:** 先に `packages/rules/tests/cases/` の一覧(`runs.txt` は通すもの、`stopped.txt` は止めるもの)にコマンドを足します。厳しくする時は、似ている普段のコマンドを `runs.txt` に足して、通ることを確かめます。止められない形は `guardfall-corpus.ts` の `KNOWN_LIMITS` に、理由と一緒に書きます。一覧を変えたら、`pnpm build && node conformance/generate.mjs` で JSON も作り直します。
 
-**危険なコマンドは、絶対に実行しないでください。** テストは、文字列として判定に渡すだけです。
+**危険なコマンドは、実行しないでください。** テストは、文字列として判定に渡すだけです。

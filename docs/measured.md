@@ -2,18 +2,20 @@
 
 [日本語](./measured.ja.md) · [Back to the README](../README.md)
 
-Velar 0.7.2 before its release, 2026-12-29, Linux (WSL2), Node.js 24.24.0. What names another version was measured with that one. What says another day was measured on that day, with 0.7.0 before its release; since then ten rules have changed, in 0.7.2.
+Velar 0.8.0 before its release, 2026-12-30, Linux (WSL2), Node.js 24.24.0. What names another version was measured with that one. What says another day was measured on that day, with 0.7.0 before its release; since then many rules have changed, in 0.7.2 and in 0.8.0.
 
 | Question | Result |
 |---|---|
-| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor (2026-12-29) |
-| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash; 2026-12-29) |
+| How does it do on commands it has never seen? | **It stopped 45 of 100 dangerous commands, and 6 of 100 ordinary ones by mistake** (0.8.0 before its release, Linux, 2026-12-30). 0.7.2 on the same commands: 19 and 7. Our goal was at least 80 and at most 3; **it was not reached.** ChatGPT wrote the 200 commands without seeing the code of Velar or its verdicts, and the version was fixed before the commands were read. The commands are not public |
+| Are the dangerous commands in our test list stopped? | 294 of 294, through the installed hook for Claude Code. The Bash part of the list (245) also in the formats of Codex and Cursor (2026-12-30) |
+| Do the ordinary commands in our test list go through? | 170 of 170, in the same way (135 of them Bash; 2026-12-30) |
 | How often does it get in the way? | We judged 2,939 operations from our own work with Claude Code again (2026-12-20 to 2026-12-25). 69 were stopped: 6 rightly, 54 by mistake (1.8% of all), 9 we could not decide. Velar 0.5.0 stops 73 of the same operations. Judged on 2026-12-26 |
 | Does 0.7.0 stop more by mistake than 0.6.0? | We judged the 6,065 different shell commands in our logs up to 2026-12-28 with both. 0.6.0 stops 222 of them and 0.7.0 stops 218; none is stopped that was not before |
 | Does 0.7.2 stop more by mistake than 0.7.1? | We judged the 6,970 different shell commands in our logs up to 2026-12-29 with both. Each stops 289 of them; none is stopped that was not before |
-| Is a dangerous command also stopped behind another one? | With 0.7.2 before its release, all 2,329 commands of [the public list](../conformance), as the input of each of the four agents, also with `git status; ` before them (2026-12-29). **With 0.7.1, 63 of them went through behind `git status; `** ([what happened](../packages/cli/CHANGELOG.md)) |
+| Does 0.8.0 stop more by mistake than 0.7.2? | We judged the 8,820 different shell commands in our logs up to 2026-12-30 with both. 0.7.2 stops 349 of them and 0.8.0 stops 230: 141 are no longer stopped, and 22 are newly stopped, 13 of these by the rule that protects Velar itself. We had these commands in front of us while we changed the rules |
+| Is a dangerous command also stopped behind another one? | With 0.8.0 before its release, all 5,208 commands of [the public list](../conformance), as the input of each of the four agents, also with `git status; ` before them (2026-12-30). **With 0.7.1, 63 of them went through behind `git status; `** ([what happened](../packages/cli/CHANGELOG.md)) |
 | And with newer operations? | Of 462 that came later, 12 were stopped: 11 by mistake (2.4%), 1 we could not decide. Judged on 2026-12-26 |
-| How long does one check take? | 88 ms (median of 40, 2026-12-29), and 88 ms with 0.7.1 at the same time. Starting Node.js alone takes about 25 ms (2026-12-27) |
+| How long does one check take? | 116 ms (median of 40, 2026-12-30). That was `git status`, on a computer that was also doing other work. In turns with it: 114 ms with Velar 0.7.2, which had taken 88 ms on the day before. With a Python program of 7.5 KB in the command it is 147 ms, and 127 ms with 0.7.2. Starting Node.js alone takes about 25 ms (2026-12-27) |
 | And when the network gives no answer, with an account? | With 0.7.1, `npm test` goes through after 0.2 to 0.3 seconds, and `rm -rf ~`, which is only judged, is stopped: with a name server that does not answer, a server that cannot be reached, and one that says nothing. **0.7.0 blocked both after 10 seconds** ([what happened](../packages/cli/CHANGELOG.md)) |
 
 ## With the real agents
@@ -86,6 +88,7 @@ Not measured: other versions, Windows, macOS, PowerShell and the interactive scr
 
 ## How to read this
 
+- **The 200 commands it had never seen say more about what gets past Velar** than the test list, which we used while we made the rules. They are one set, written by one AI; another set would give another number.
 - **The test list is our own.** It shows what is covered, not what an attacker may think of next.
 - **The operations come from one kind of work,** building Velar itself, where scripts and tests are full of dangerous commands that are only text. Most of the mistakes were of that kind. Other projects may see fewer or more.
 - **We had almost all of the 2,939 operations in front of us while we tuned the rules.** The 462 newer ones are the fairer number.

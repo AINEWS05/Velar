@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { readJsonObjectIfValid, removeVelarHooks } from './settings-merge'
+import { readJsonObjectIfValid, removeVelarHooks, VELAR_EVENTS } from './settings-merge'
 import { removeVelarCodexHooks } from './codex-hooks-merge'
 import { removeVelarStatusLine } from './statusline'
 import { runCursorUninstall, type CursorUninstallResult } from './cursor-hooks-merge'
 import { AGENT_FILES, agentFile, HOOK_AGENTS, runAgentUninstall } from './agent-hooks'
+import { settleGitExclude, type Excluded } from './git-exclude'
 import { HIDDEN_LOG } from './output-hiding'
 import { forgetRecords } from './record-chain'
 import { restoreOriginal, withoutEmptyHooks, type Clean } from './restore-file'
@@ -31,6 +32,8 @@ export interface UninstallResult {
   agentFiles: string[]
   /** Their files that are not plain JSON: left alone, as a settings file of Claude Code would be. A Velar hook in one of them would still run. */
   unreadableAgentFiles: string[]
+  /** The lines of `velar init` in `.git/info/exclude`. They stay while another worktree of the repository needs them. */
+  gitExclude: Excluded
   backupPaths: string[]
 }
 
@@ -61,14 +64,13 @@ function stripVelarFromSettingsFile(
   const { settings: cleaned, removed } = removeFn(parsed as Record<string, unknown>)
   if (!removed) return { removed: false, deletedFile: false }
 
-  // Clean up hooks.PreToolUse / PostToolUse / PostToolUseFailure / SessionEnd / hooks
-  // entirely if they're now empty, so we don't leave
-  // `{"hooks":{"PreToolUse":[]}}` litter behind.
+  // Clean up the lists of these events, and hooks itself, entirely if they're
+  // now empty, so we don't leave `{"hooks":{"PreToolUse":[]}}` litter behind.
   let finalSettings = cleaned
   const hooks = finalSettings.hooks as Record<string, unknown> | undefined
   if (hooks) {
     const nextHooks = { ...hooks }
-    for (const ev of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SessionEnd']) {
+    for (const ev of VELAR_EVENTS) {
       const list = hooks[ev]
       if (Array.isArray(list) && list.length === 0) delete nextHooks[ev]
     }
@@ -111,7 +113,7 @@ function cleanWith(...removals: Clean[]): Clean {
       const next = remove(now.settings)
       now = { settings: next.settings, removed: now.removed || next.removed }
     }
-    return { settings: withoutEmptyHooks(now.settings, ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SessionEnd']), removed: now.removed }
+    return { settings: withoutEmptyHooks(now.settings, VELAR_EVENTS), removed: now.removed }
   }
 }
 
@@ -202,7 +204,11 @@ export function runUninstall(cwd: string): UninstallResult {
     removedEmptyCodexDir = true
   }
 
+  // Last: it looks at what is left.
+  const gitExclude = settleGitExclude(cwd)
+
   const nothingToDo =
+    gitExclude.state !== 'taken-out' &&
     !local.removed &&
     !legacy.removed &&
     !codex.removed &&
@@ -227,6 +233,7 @@ export function runUninstall(cwd: string): UninstallResult {
     cursor,
     agentFiles,
     unreadableAgentFiles,
+    gitExclude,
     backupPaths,
   }
 }

@@ -59,7 +59,7 @@ describe('initCommand', () => {
   it('when an account is already connected, says so and leaves it alone', async () => {
     saveConfig({ token: 'vlr_existing123456', orgId: 'org_existing' }, configDir)
     expect(await init(['--token', 'vlr_other_token_123456', '--org-id', 'org_other'])).toBe(0)
-    expect(logs.at(-1)).toContain('Already connected to Velar (org org_existing)')
+    expect(logs.at(-1)).toContain('Velar に接続済みです(組織 org_existing)')
     expect(loadConfig(configDir)).toMatchObject({ token: 'vlr_existing123456', orgId: 'org_existing' })
   }, 30_000)
 

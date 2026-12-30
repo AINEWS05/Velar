@@ -5,8 +5,9 @@
 import { provideOnDemandModules, providePowerShellModule } from '@usevelar/rules'
 import * as envWildcard from '../../rules/src/env-wildcard'
 import * as hooksOff from '../../rules/src/hooks-off'
+import * as policyFile from '../../rules/src/policy-file'
 import * as powerShellAnalysis from '../../rules/src/powershell-analysis'
 
 providePowerShellModule(powerShellAnalysis)
 // The same for the parts in rules/src/on-demand.ts.
-provideOnDemandModules({ hooksOff, envWildcard })
+provideOnDemandModules({ hooksOff, envWildcard, policyFile })

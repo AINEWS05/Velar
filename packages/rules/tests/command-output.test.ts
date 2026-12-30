@@ -245,10 +245,10 @@ describe('PowerShell: the same split', () => {
 
 describe('rm -r outside the project', () => {
   const cwd = '/work/app'
-  it.each(['rm -rf /x', 'rm -r /srv/data', 'rm -rf /work/other', 'rm -rf /work/app', 'rm -rf /work/app/../other', 'rm -rf dist /srv/data', 'rm -rf /tmp/../srv', 'rm -rf /tmpfiles', 'cd /srv && rm -rf data'])('stopped: %s', (c) => {
+  it.each(['rm -rf /x', 'rm -r /srv/data', 'rm -rf /work/other', 'rm -rf /work/app', 'rm -rf /work/app/../other', 'rm -rf dist /srv/data', 'rm -rf /tmp/../srv', 'rm /srv/one-file.txt', 'rm -rf /tmpfiles', 'cd /srv && rm -rf data'])('stopped: %s', (c) => {
     expect(judge(c, undefined, cwd).riskLevel).toBe('critical')
   })
-  it.each(['rm -rf ./dist', 'rm -rf node_modules', 'rm -rf /work/app/dist', 'rm -rf /tmp/build', 'cd /work/app/packages && rm -rf dist', 'rm /srv/one-file.txt'])('not stopped: %s', (c) => {
+  it.each(['rm -rf ./dist', 'rm -rf node_modules', 'rm -rf /work/app/dist', 'rm -rf /tmp/build', 'cd /work/app/packages && rm -rf dist'])('not stopped: %s', (c) => {
     expect(judge(c, undefined, cwd).riskLevel).not.toBe('critical')
   })
 })

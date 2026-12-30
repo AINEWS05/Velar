@@ -203,8 +203,12 @@ export interface BuildActionEnvelopeParams {
   errorClass?: string | null
 }
 
+/** A rule from velar.yaml has a name that a person gave it, perhaps after a customer. It stays here. */
+const ruleIdForWire = (id: string): string => (id.startsWith('user-') ? 'user-rule' : id)
+
 /** Builds a Phase 4a-2 Action Envelope. See action-envelope.ts for the full field-by-field rationale. */
 export function buildActionEnvelope(params: BuildActionEnvelopeParams): ActionEnvelope {
+  const matchedRuleId = ruleIdForWire(params.matchedRuleId)
   return {
     envelopeVersion: ACTION_ENVELOPE_VERSION,
     actionId: randomUUID(),
@@ -223,12 +227,12 @@ export function buildActionEnvelope(params: BuildActionEnvelopeParams): ActionEn
     // of Claude Code's own built-in tool names, never an MCP/user string.
     unclassifiedToolName:
       params.operation.operationType === 'unclassified' ? (params.operation.originalToolName ?? null) : null,
-    targetClass: classifyTargetClass(params.matchedRuleId),
-    environment: classifyEnvironment(params.matchedRuleId),
+    targetClass: classifyTargetClass(matchedRuleId),
+    environment: classifyEnvironment(matchedRuleId),
     canonicalizedParameterDigest: computeCanonicalizedParameterDigest(params.operation, params.velarDir),
-    riskFactors: deriveRiskFactors(params.matchedRuleId),
+    riskFactors: deriveRiskFactors(matchedRuleId),
     riskLevel: params.riskLevel,
-    matchedRuleIds: [params.matchedRuleId],
+    matchedRuleIds: [matchedRuleId],
     policyVersion: resolvePolicyVersion(),
     requestedAt: new Date(params.requestedAt).toISOString(),
     expiry: params.expiryMs ? new Date(params.expiryMs).toISOString() : null,

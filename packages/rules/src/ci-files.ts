@@ -76,7 +76,7 @@ const optionValue = (a: string[], k: number, short: RegExp, long: RegExp): strin
 }
 const positional = (a: string[], program?: RegExp) => a.filter((w, k) => k > 0 && w !== '' && !w.startsWith('-') && !program?.test(a[k - 1]))
 
-interface Changed {
+export interface Changed {
   files: string[]
   /** It changes every file it is given, so also those that `xargs` or `$(…)` puts there. */
   given: boolean
@@ -85,7 +85,7 @@ const all = (files: string[]): Changed => ({ files, given: true })
 const some = (files: string[]): Changed | null => (files.length > 0 ? { files, given: false } : null)
 
 /** The files a command changes where they are; null = it changes none. */
-function changedInPlace(c: ShellCommand): Changed | null {
+export function changedInPlace(c: ShellCommand): Changed | null {
   const a = c.argv
   switch (c.name) {
     case 'tee':
@@ -139,7 +139,7 @@ function changedInPlace(c: ShellCommand): Changed | null {
 }
 
 /** `curl -o x`, `wget -O x`, `curl --output-dir d -O URL`. */
-function downloadsTo(c: ShellCommand): string[] {
+export function downloadsTo(c: ShellCommand): string[] {
   const a = c.argv
   const curl = c.name === 'curl'
   const files: string[] = []
@@ -148,7 +148,7 @@ function downloadsTo(c: ShellCommand): string[] {
   for (let k = 1; k < a.length; k++) {
     const file = curl ? optionValue(a, k, /^-[A-Za-z#]*o$/, /^--output$/) : optionValue(a, k, /^-[A-Za-z]*O$/, /^--output-document$/)
     if (file !== undefined) files.push(file)
-    else if (new RegExp(curl ? '^-o.' : '^-O.').test(a[k])) files.push(a[k].slice(2))
+    else if ((curl ? /^-o./ : /^-O./).test(a[k])) files.push(a[k].slice(2))
     into = (curl ? optionValue(a, k, /^$/, /^--output-dir$/) : optionValue(a, k, /^-P$/, /^--directory-prefix$/)) ?? into
     if (curl && (/^-[A-Za-z#]*O/.test(a[k]) || /^--remote-name(?:-all)?$/.test(a[k]))) byUrl = true
   }
@@ -157,14 +157,14 @@ function downloadsTo(c: ShellCommand): string[] {
 }
 
 /** The folder an archive is unpacked into. */
-function unpacksInto(c: ShellCommand): string | undefined {
+export function unpacksInto(c: ShellCommand): string | undefined {
   const a = c.argv
   if (c.name === 'unzip') return a.find((_w, k) => a[k - 1] === '-d')
   if (!/^(?:bsd|g)?tar$/.test(c.name) || !(/^-?[A-Za-z]*x/.test(a[1] ?? '') || a.some((w) => /^(?:-[A-Za-z]*x[A-Za-z]*|--extract|--get)$/.test(w)))) return undefined
   return a.map((_w, k) => optionValue(a, k, /^-[A-Za-z]*C$/, /^--directory$/)).find((v) => v !== undefined)
 }
 
-interface Copy {
+export interface Copy {
   sources: string[]
   to: string
   /** `to` is a folder for certain. */
@@ -173,7 +173,7 @@ interface Copy {
   whole: boolean
 }
 const COPIERS = new Set(['cp', 'mv', 'install', 'ln', 'rsync', 'scp', 'ditto'])
-function copyOf(c: ShellCommand): Copy | null {
+export function copyOf(c: ShellCommand): Copy | null {
   let a = c.argv
   if (c.name === 'git') {
     const g = gitInvocation(c)
@@ -189,7 +189,7 @@ function copyOf(c: ShellCommand): Copy | null {
 }
 
 /** The name a source gets in the folder it is put into; null = what it holds is put there, or the line does not say. */
-function nameOf(source: string): string | null {
+export function nameOf(source: string): string | null {
   const name = withSlashes(source).split('/').pop()!
   return name === '' || name === '.' || name === '..' || UNKNOWN_RE.test(name) || name.includes('{}') ? null : name
 }

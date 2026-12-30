@@ -3,12 +3,12 @@ import path from 'node:path'
 import { runHookSelfTest, type HookSelfTestResult, type HookSelfTestTarget } from './hook-selftest'
 import { launchProtectionChecks, resolveHookTarget } from './hook-target'
 import { detectClaudeCodeVersion } from './claude-code-version'
-import { defaultConfigDir } from './config'
+import { defaultConfigDir, loadConfig } from './config'
 import { readInstallReceipt } from './install-receipt'
 import { fetchLatestPublishedVersion, isOlderVersion, type VersionCheckFetchFn } from './version-check'
 import { isVelarStatuslineCommand } from './statusline'
 import { readLocalActivityStats, formatWindow } from './local-stats'
-import { readQueue, readRefused } from './queue'
+import { reportQueueCheck } from './report-queue-check'
 import { legacyPackageChecks } from './legacy-package'
 import { defaultVendorBaseDir } from './vendor'
 import { CLI_PACKAGE, UPGRADE_COMMAND } from './package-name'
@@ -17,9 +17,12 @@ import { codexChecks } from './codex-doctor'
 import { agentChecks } from './agent-selftest'
 import { agentStatuses, statusLevel, type AgentStatus, type AgentStatusOptions } from './agent-status'
 import type { AgentId } from './agents'
-import { hasCodexHook, isVelarCodexHookHandler, isVelarCodexPostHookHandler } from './codex-hooks-merge'
+import { hasCodexHook, isVelarCodexHookHandler, isVelarCodexPostHookHandler, isVelarCodexTurnEndHookHandler } from './codex-hooks-merge'
+import { turnEndChecks } from './turn-doctor'
 import { readCodexHookTrusts, type CodexHookTrust } from './codex-version'
 import { chooseLanguage, type Language } from './language'
+import { policyChecks } from './policy-check'
+import { gitChecks } from './git-exclude'
 
 export interface DoctorCheck {
   id: string
@@ -37,25 +40,6 @@ export interface DoctorResult {
 
 /** Above this, the hook still "works" but a warning is worth surfacing. */
 const SLOW_HOOK_THRESHOLD_MS = 200
-
-/**
- * A record that the server refuses is taken out of the queue, so that the ones
- * after it are sent (reporter.ts). Said here, or nobody would know of it.
- */
-function reportQueueCheck(cwd: string): DoctorCheck {
-  const velarDir = path.join(cwd, '.velar')
-  const waiting = readQueue(velarDir).length
-  const { count, lastAt } = readRefused(velarDir)
-  const numbers = `Records for the dashboard: ${waiting} waiting to be sent, ${count} removed because the server refused them (400)`
-  if (count === 0) return { id: 'report-queue', level: 'pass', message: `${numbers}.` }
-  return {
-    id: 'report-queue',
-    level: 'warn',
-    message:
-      `${numbers}${lastAt ? `, the last one at ${lastAt}` : ''}. The dashboard does not show the removed ones; the local log (.velar/events.jsonl) still has them. ` +
-      `If the number grows, update Velar: \`${UPGRADE_COMMAND}\`.`,
-  }
-}
 
 /**
  * Verifies that a project's Velar hook is registered AND actually works —
@@ -87,10 +71,14 @@ export async function runDoctor(
   } = {},
 ): Promise<DoctorResult> {
   const selfTest = options.selfTest ?? runHookSelfTest
-  // One question to Codex for both hooks: each one starts it.
+  const language = options.language ?? chooseLanguage().language
+  // One question to Codex for all three hooks: each one starts it.
   const known = options.codexTrust !== undefined || !hasCodexHook(cwd)
-  const [trust = null, postTrust = null] = known ? [options.codexTrust, options.codexTrust] : (await readCodexHookTrusts(cwd, [isVelarCodexHookHandler, isVelarCodexPostHookHandler])) ?? []
-  const agents = await agentStatuses(cwd, { language: options.language ?? chooseLanguage().language, found: options.found, versions: options.versions, codexTrust: trust })
+  const [trust = null, postTrust = null, endTrust = null] = known
+    ? [options.codexTrust, options.codexTrust, options.codexTrust]
+    : (await readCodexHookTrusts(cwd, [isVelarCodexHookHandler, isVelarCodexPostHookHandler, isVelarCodexTurnEndHookHandler])) ?? []
+  const agents = await agentStatuses(cwd, { language, found: options.found, versions: options.versions, codexTrust: trust })
+  const reportQueue = () => reportQueueCheck(cwd, language, loadConfig(options.configDir))
   const done = (checks: DoctorCheck[]): DoctorResult => ({ ok: checks.every((c) => c.level !== 'fail') && agents.every((a) => statusLevel(a) !== 'fail'), checks, agents })
   const codex = await codexChecks(cwd, { version: options.codexVersion !== undefined ? options.codexVersion : agents.find((a) => a.id === 'codex')?.version ?? undefined, trust, postTrust })
   const others = agentChecks(cwd, options.selfTest)
@@ -104,6 +92,8 @@ export async function runDoctor(
   // Old package name (@velar-dev/cli 0.4.7 or earlier) still wired in? (package-name.ts)
   checks.push(...legacyPackageChecks(cwd, options.vendorBaseDir ?? defaultVendorBaseDir()))
   checks.push(...codex, ...others)
+  checks.push(...policyChecks(cwd, options.language ?? chooseLanguage().language))
+  checks.push(...gitChecks(cwd, language))
   if (command && handler) {
     const version = options.claudeCodeVersion !== undefined ? options.claudeCodeVersion : detectClaudeCodeVersion()
     checks.push(...launchProtectionChecks(handler, command, version))
@@ -112,7 +102,7 @@ export async function runDoctor(
   if (withoutClaude) {
     // Nothing of Claude Code to run.
   } else if (!target) {
-    if (checks.some((c) => c.level === 'fail')) return done([...checks, reportQueueCheck(cwd)])
+    if (checks.some((c) => c.level === 'fail')) return done([...checks, reportQueue()])
     checks.push({
       id: 'hook-executes',
       level: 'warn',
@@ -183,6 +173,8 @@ export async function runDoctor(
     })
   }
 
+  checks.push(...turnEndChecks(cwd, language, endTrust))
+
   // Local activity summary (2026-09-05): reads only .velar/events.jsonl,
   // the same local-only log doctor/test already relies on — nothing here
   // changes what's reported to the cloud (see wire-mapper.ts). Surfaces the
@@ -217,7 +209,7 @@ export async function runDoctor(
     })
   }
 
-  checks.push(reportQueueCheck(cwd))
+  checks.push(reportQueue())
 
   // Version-currency check (2026-08-01): vendoring is version-pinned by
   // design (see vendor.ts) — publishing a fix to npm does nothing for a
@@ -244,6 +236,9 @@ export async function runDoctor(
           message: `Could not check npm for a newer ${CLI_PACKAGE} version (currently ${installedVersion}) — no network, or the registry was unreachable.`,
         })
       } else if (isOlderVersion(installedVersion, latest.version)) {
+        const changes = latest.changes[language]
+        // Named as what npm says: these are not Velar's words of now, and an agent may be reading.
+        const news = changes.length === 0 ? '' : `\n  ${language === 'ja' ? `${latest.version} で変わったこと(npm に書かれている説明)` : `New in ${latest.version} (as described on npm)`}:${changes.map((c) => `\n    - ${c}`).join('')}`
         if (latest.securityAdvisory) {
           checks.push({
             id: 'version-currency',
@@ -251,7 +246,7 @@ export async function runDoctor(
             message:
               `🔒 SECURITY UPDATE AVAILABLE: this project is running ${CLI_PACKAGE} ${installedVersion}; ` +
               `${latest.version} fixes a security-relevant issue and is available now. ` +
-              `${latest.securityAdvisory} Run \`${upgrade}\` in this project to upgrade.`,
+              `${latest.securityAdvisory} Run \`${upgrade}\` in this project to upgrade.${news}`,
           })
         } else {
           checks.push({
@@ -259,7 +254,7 @@ export async function runDoctor(
             level: 'warn',
             message:
               `A newer ${CLI_PACKAGE} version is available: ${installedVersion} -> ${latest.version}. ` +
-              `Run \`${upgrade}\` in this project to upgrade.`,
+              `Run \`${upgrade}\` in this project to upgrade.${news}`,
           })
         }
       } else {

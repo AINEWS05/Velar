@@ -43,7 +43,7 @@ const BEFORE_REGEX = {
 const RUBY_TAKES_REGEX_RE = /(?:^|[^\w$@:])(?:p|puts|print|sub!?|gsub!?|scan|match\??|split|grep|index|slice)$/
 
 /** The program without its texts and comments; null when it cannot be told what is code. */
-function codeOnly(src: string, language: Language): string | null {
+export function codeOnly(src: string, language: Language): string | null {
   const perl = language === 'perl'
   let out = ''
   /** The end of the code so far, without the space after it: decides what the next sign means. */

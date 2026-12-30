@@ -105,7 +105,9 @@ export function buildLifecycleEvent(
   }
 }
 
+/** For a command: a person waits for it. The sender has more time (reporter.ts). */
 const SEND_TIMEOUT_MS = 1500
+const SENDER_TIMEOUT_MS = 10_000
 /** How long one command may spend sending milestones. */
 const SEND_BUDGET_MS = 3000
 /** What the server answers when it will never take this one: malformed, or meant for an organization this token is not for. A proxy that says 403 does not count. */
@@ -121,9 +123,9 @@ export async function sendLifecycleEvent(config: ReporterConfig, event: Lifecycl
   return (await post(config, event, fetchImpl)) === 'sent'
 }
 
-async function post(config: ReporterConfig, event: LifecycleEvent, fetchImpl: FetchFn): Promise<'sent' | 'refused' | 'failed'> {
+async function post(config: ReporterConfig, event: LifecycleEvent, fetchImpl: FetchFn, timeoutMs = SEND_TIMEOUT_MS): Promise<'sent' | 'refused' | 'failed'> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetchImpl(`${config.apiBaseUrl}/api/v1/lifecycle`, {
       method: 'POST',
@@ -141,13 +143,13 @@ async function post(config: ReporterConfig, event: LifecycleEvent, fetchImpl: Fe
   }
 }
 
-/** Also called after each reported operation (reporter.ts): the init commands and the hooks only queue their milestones. */
-export async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn, deadlineMs?: number): Promise<void> {
+/** Also called by the sender after the operations (reporter.ts), then with a deadline: the init commands and the hooks only queue their milestones. */
+export async function flushLifecycleQueue(velarDir: string, config: ReporterConfig, fetchImpl: FetchFn, deadlineMs?: number, goOn: () => boolean = () => true): Promise<void> {
   const deadline = deadlineMs ?? Date.now() + SEND_BUDGET_MS
   for (const item of readLifecycleQueue(velarDir)) {
     // Of another organization: it waits for a login to that one, like the events in reporter.ts.
     if (config.orgId !== undefined && item.tenantId !== config.orgId) continue
-    if (Date.now() >= deadline || (await post(config, item, fetchImpl)) === 'failed') return
+    if (Date.now() >= deadline || !goOn() || (await post(config, item, fetchImpl, deadlineMs === undefined ? SEND_TIMEOUT_MS : SENDER_TIMEOUT_MS)) === 'failed') return
     if (!fs.existsSync(lifecycleQueuePath(velarDir))) return
     // Read again: another hook may have added one in the meantime.
     whileLocked(lifecycleQueuePath(velarDir), () => writeLifecycleQueue(velarDir, readLifecycleQueue(velarDir).filter((e) => e.eventId !== item.eventId)))

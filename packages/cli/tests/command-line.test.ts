@@ -21,6 +21,7 @@ const LINES = [
   'codex-init', 'codex-init --emit-policy', 'login', 'login --manual', 'login --token vlr_made_up --org-id org_made_up',
   'statusline', 'statusline install', 'statusline install --force', 'debug cursor on', 'debug cursor show', 'debug cursor off',
   'doctor', 'test', 'test --target copilot', 'replay', 'coverage', 'report', 'demo', 'explain', 'verify --target claude-code', 'verify --target cursor --live',
+  'policy check', 'policy trust', 'version',
 ]
 
 let root: string

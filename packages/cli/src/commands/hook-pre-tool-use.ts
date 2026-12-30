@@ -3,11 +3,14 @@ import type { ApprovalMethod, Decision } from '@usevelar/shared'
 import { readOperations } from '../hook-payload'
 import { hookHost, noteCaller, writeDeny } from '../hook-host'
 import { strictest } from '../judge-call'
-import { startJudging } from '../judged-log'
+import { whenTimeIsUp } from '../hook-fail-closed'
+import { NO_ANSWER_RULE_ID, startJudging } from '../judged-log'
 import { isSelfTestCall } from '../self-test-call'
 import { appendVelarEvent } from '../log'
 import { loadConfig, resolveUnclassifiedToolRisk, type VelarConfig } from '../config'
 import { denyMessage } from '../deny-message'
+import { policyFor, projectOf } from '../policy-find'
+import { tellNotice } from '../policy-notice'
 import { reportEvent } from '../report-sender'
 import { buildActionEnvelope } from '../wire-mapper'
 import { recordLifecycleMilestone } from '../lifecycle'
@@ -64,17 +67,19 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   const inputProblem = parsed.ok ? read.problem : parsed.problem
   const host = hookHost(parsed.ok ? parsed.payload : {})
   if (parsed.ok) noteCaller(host)
-  // For `velar coverage`, which compares with the logs of Claude Code and Codex only.
-  const judged = host === 'claude-code' ? startJudging(host, read.ids) : () => {}
+  const judged = startJudging(host, read.ids)
+  whenTimeIsUp(() => judged('critical', NO_ANSWER_RULE_ID))
+  const projectCwd = options.cwd ?? read.cwd ?? process.cwd()
+  const isSelfTest = isSelfTestCall(parsed.ok ? parsed.payload : null)
+  // The velar.yaml of the project. Velar's own test calls are about Velar's rules.
+  const policy = inputProblem || isSelfTest ? null : await policyFor(projectOf(host, projectCwd))
   // An input can name several files (a patch): the strictest verdict is the verdict of the input.
-  const verdict = inputProblem ? null : strictest(read.operations)
+  const verdict = inputProblem ? null : strictest(read.operations, policy?.judge)
   // Unreadable input: log no detail of it — only that it was unreadable.
   const operation: NormalizedOperation = verdict?.operation ?? { operationType: 'unclassified' }
-  const projectCwd = options.cwd ?? read.cwd ?? process.cwd()
   const projectName = path.basename(projectCwd) || 'unknown-project'
   const agentName = host
   const velarDir = path.join(projectCwd, '.velar')
-  const isSelfTest = isSelfTestCall(parsed.ok ? parsed.payload : null)
 
   const config = options.config !== undefined ? options.config : loadConfig()
 
@@ -98,6 +103,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
       riskLevel: params.riskLevel,
       decision: params.decision,
       approvalMethod: params.approvalMethod,
+      exception: verdict?.exception,
     })
 
     // Lifecycle milestones (first_real_decision / first_real_critical_block)
@@ -130,7 +136,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   }
 
   if (!verdict) {
-    judged('critical')
+    judged('critical', HOOK_INPUT_UNREADABLE_RULE_ID)
     const reason = `${hookInputUnreadableMessage()} (${HOOK_INPUT_UNREADABLE_RULE_ID}: ${inputProblem})`
     writeDeny(host, reason, options.out)
     warn(`✖ ${reason}\n`)
@@ -156,7 +162,8 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   ) {
     riskLevel = 'critical'
   }
-  judged(riskLevel)
+  judged(riskLevel, ruleId)
+  if (policy) tellNotice(policy, { host, stopped: riskLevel === 'critical', velarDir, warn, out: options.out })
 
   if (riskLevel === 'allow') {
     await finalize({ decision: 'allowed', approvalMethod: 'none', ruleId, riskLevel })
@@ -170,7 +177,7 @@ export async function hookPreToolUseCommand(options: HookOptions = {}): Promise<
   }
 
   // riskLevel === 'critical'. finalize() is a no-op for Velar's own test calls.
-  const reason = denyMessage(ruleId)
+  const reason = policy ? policy.stopMessage(ruleId, operation) : denyMessage(ruleId)
   writeDeny(host, reason, options.out)
   if (!isSelfTest) warn(`✖ ${reason}\n`)
   await finalize({ decision: 'blocked', approvalMethod: 'none', ruleId, riskLevel })

@@ -131,7 +131,7 @@ describe('events queued by an older version', () => {
     await recordLifecycleMilestone(velarDir, 'init_success', { tenantId: 'org_1', projectName: 'p' })
     const fetchImpl = vi.fn(async () => ({ ok: true })) as unknown as typeof fetch
     appendToQueue(velarDir, event('unknown'))
-    expect(await flushReports(velarDir, config, fetchImpl, Date.now() - 1)).toBe(false)
+    expect(await flushReports(velarDir, config, fetchImpl, Date.now() - 1)).toBe('time')
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 

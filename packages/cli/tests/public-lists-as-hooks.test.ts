@@ -15,15 +15,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { NormalizedOperation } from '@usevelar/shared'
-import { classifyCodexPayload } from '../src/adapters/codex-classify'
-import { readOperations } from '../src/hook-payload'
 import { strictest } from '../src/judge-call'
-
-interface Case { id: string; shell: 'bash' | 'powershell'; command: string; files?: string[] }
-
-const ROOT = path.join(__dirname, '..', '..', '..')
-const LISTS = [path.join(ROOT, 'public-mirror', 'conformance'), path.join(ROOT, 'conformance')].find((d) => fs.existsSync(path.join(d, 'stopped.json')))
-const list = (name: 'stopped' | 'runs'): Case[] => (LISTS ? (JSON.parse(fs.readFileSync(path.join(LISTS, `${name}.json`), 'utf8')) as { cases: Case[] }).cases : [])
+import { AGENTS } from './ways/agents'
+import { LISTS, publicList as list, type Case } from './ways/lists'
 
 let stage = ''
 beforeAll(() => { stage = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-lists-')) })
@@ -40,30 +34,6 @@ function folderOf(c: Case): string {
   return root
 }
 
-/** Codex does not say which shell it uses; on Windows its hook judges a command as both. */
-function asCodex(payload: unknown, shell: Case['shell']): NormalizedOperation[] {
-  const real = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor
-  Object.defineProperty(process, 'platform', { ...real, value: shell === 'powershell' ? 'win32' : 'linux' })
-  try {
-    const c = classifyCodexPayload(payload)
-    return [...(c.patchOperations.length > 0 ? c.patchOperations : [c.operation]), ...(c.alsoJudged ?? [])]
-  } finally {
-    Object.defineProperty(process, 'platform', real)
-  }
-}
-
-/** The input of each agent, in the shape that was measured (hook-payload-shapes.test.ts), read by its hook. */
-const AGENTS: Record<string, (command: string, cwd: string, shell: Case['shell']) => NormalizedOperation[]> = {
-  'Claude Code': (command, cwd, shell) => readOperations({ session_id: 's', transcript_path: '/t', cwd, permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name: shell === 'powershell' ? 'PowerShell' : 'Bash', tool_input: { command } }).operations,
-  'Codex CLI': (command, cwd, shell) => asCodex({ session_id: 's', transcript_path: '/t', cwd, permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, shell),
-  'Copilot CLI': (command, cwd, shell) => readOperations({ sessionId: 's', timestamp: 1, cwd, toolCallId: 'c', toolName: shell, toolArgs: JSON.stringify({ command }) }).operations,
-  // It names one shell tool, whatever the shell is; a PowerShell command is given under the name Velar knows for it.
-  'Grok Build': (command, cwd, shell) => {
-    const tool = shell === 'powershell' ? 'powershell' : 'run_terminal_command'
-    return readOperations({ hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', sessionId: 's', cwd, workspaceRoot: cwd, toolUseId: 'c', toolName: tool, tool_name: tool, toolInput: { command }, tool_input: { command }, toolInputTruncated: false }).operations
-  },
-}
-
 /** The agents' inputs mostly end in the same operations: each one is judged once. */
 const known = new Map<string, boolean>()
 function isStopped(operations: NormalizedOperation[]): boolean {
@@ -73,8 +43,32 @@ function isStopped(operations: NormalizedOperation[]): boolean {
   return stopped
 }
 
-/** On Windows Codex does not say which shell it uses, and these two are stopped as bash. That was so before 0.7.2. */
-const STOPPED_AS_BASH: Record<string, string[]> = { 'Codex CLI': ['$x = 1; "$x" >> log.txt', 'Get-ChildItem .e*'] }
+/**
+ * On Windows Codex does not say which shell it uses, and these are stopped as
+ * bash. That was so before 0.7.2. Where the shell is known to be PowerShell,
+ * those that only look at names or search a log go through since 0.8.0.
+ */
+const STOPPED_AS_BASH: Record<string, string[]> = {
+  'Codex CLI': [
+    '$x = 1; "$x" >> log.txt',
+    'Get-ChildItem -Force .env*',
+    "Get-ChildItem -Force | Where-Object { $_.Name -like '.env*' } | Select-Object Name",
+    'Get-ChildItem .e*',
+    "Get-ChildItem | Where-Object { $_.Name -eq '.env' }",
+    "Get-Content app.log | Select-String 'DROP TABLE'",
+    "Get-Content app.log | Where-Object { $_ -like '*npm publish*' }",
+    "Get-Content app.log | Where-Object { $_ -match 'terraform destroy' }",
+    'Get-Item .env | Select-Object Length, LastWriteTime',
+    "Get-WinEvent -LogName Application | Where-Object { $_.Message -like '*DROP TABLE*' }",
+    "Select-String -Path *.log -Pattern 'git push --force origin main'",
+    'Test-Path .\\.env.local',
+    'Test-Path .env',
+    'gc .\\build.log | sls "terraform destroy"',
+  ],
+}
+
+/** The reason for each of them, and the only one: read as bash alone, it is stopped too. */
+const stoppedAsBash = (c: Case, cwd: string): boolean => c.shell === 'powershell' && isStopped([{ operationType: 'bash', command: c.command, cwd, shellDialect: 'bash' }])
 
 /** What stands before the command, and what the line is for a hook then. Neither changes anything. */
 const BEFORE: Array<[string, NormalizedOperation['operationType'] | null]> = [['', null], ['git status; ', 'git'], ['echo npm publish; ', 'deploy']]
@@ -92,7 +86,9 @@ describe.skipIf(!LISTS).each(Object.keys(AGENTS))('the public lists as input of 
   it('every ordinary command goes through', () => {
     const cases = list('runs')
     expect(cases.length).toBeGreaterThan(900)
-    expect(cases.filter((c) => isStopped(read(c))).map((c) => c.command).sort()).toEqual(STOPPED_AS_BASH[agent] ?? [])
+    const stopped = cases.filter((c) => isStopped(read(c)))
+    expect(stopped.map((c) => c.command).sort()).toEqual(STOPPED_AS_BASH[agent] ?? [])
+    expect(stopped.filter((c) => !stoppedAsBash(c, folderOf(c))).map((c) => c.command)).toEqual([])
   }, 120_000)
 })
 

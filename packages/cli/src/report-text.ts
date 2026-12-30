@@ -1,6 +1,6 @@
 import { CODEX_MEASURED, COPILOT_MEASURED, GROK_MEASURED } from '@usevelar/shared'
 import type { Language } from './language'
-import { codeOf, type AgentRow, type Reason, type RecordRow, type ReportAgent, type ReportData } from './report'
+import { codeOf, type AgentRow, type ExceptionRow, type Reason, type RecordRow, type ReportAgent, type ReportData } from './report'
 import type { SecretKind } from './secret-output'
 
 /**
@@ -46,7 +46,14 @@ const REASON: Record<Reason, T> = {
   package_ci_config: { ja: '自動処理の設定や、使う部品を変える', en: 'Changing automated jobs or the parts a program is built from' },
   velar: { ja: 'この見張りの仕組み(Velar)を変える、止める', en: 'Changing or switching off this guard (Velar)' },
   unclear: { ja: '実行する前に、何が起きるかを確かめられない', en: 'What would happen cannot be told beforehand' },
+  own: { ja: 'このフォルダのために、自分たちで決めたこと', en: 'What was decided for this folder in particular' },
   other: { ja: 'その他(古い版のルール)', en: 'Other (rules of older versions)' },
+}
+
+const TARGET: Record<ExceptionRow['target'], T> = {
+  command: { ja: '決めた命令だけ', en: 'fixed commands only' },
+  path: { ja: '決めたファイルだけ', en: 'fixed files only' },
+  'mcp-tool': { ja: '決めた接続の道具だけ', en: 'fixed connected tools only' },
 }
 
 const KIND: Record<SecretKind, T> = {
@@ -162,6 +169,7 @@ export function reportBlocks(d: ReportData, language: Language, f: ReportFacts):
     [t('注意として記録し、通した操作', 'Noted with a warning and let through'), count(d.warned)],
   ]
   if (d.allowedByPerson > 0) totals.push([t('危ないと判断したが、人が許可して通した操作(古い版)', 'Judged dangerous, and let through because a person allowed it (older versions)'), count(d.allowedByPerson)])
+  if (d.excepted > 0) totals.push([t('ルールに当たったが、期限つきの例外で通した操作', 'Met a rule, and let through by an exception with an end date'), count(d.excepted)])
   if (d.asked > 0) totals.push([t('危ないと判断し、人に確認した操作(古い版)。実行されたかは分かりません', 'Judged dangerous, and a person was asked (older versions). Whether it ran is not known'), count(d.asked)])
   totals.push([t('AI に渡る前に伏せた、鍵やパスワード', 'Keys and passwords hidden from the AI'), count(d.hidden.total)])
   if (d.hidden.passedOn > 0) totals.push([t('見つけたが伏せられず、AI に渡った鍵やパスワード', 'Keys and passwords found but not hidden, so that the AI got them'), count(d.hidden.passedOn)])
@@ -186,6 +194,18 @@ export function reportBlocks(d: ReportData, language: Language, f: ReportFacts):
         ? t(`ルールの数は、作成した時に入っていた Velar ${f.velarVersion} のものです。期間の途中で版が変わった時は、当時のルールと違うことがあります。`, `The numbers of rules are those of Velar ${f.velarVersion}, installed when this was made. If the version changed during the period, the rules may have been others.`)
         : t(`ルールの数は、この報告を作った Velar ${f.velarVersion} のものです。フォルダに入っている版は ${d.installed.join('、')} なので、実際に効いているルールとは違うことがあります。`, `The numbers of rules are those of Velar ${f.velarVersion}, which made this report. The version in the folder is ${d.installed.join(', ')}, so the rules in effect may differ.`),
   )
+
+  // Said also when there is none: a rule that was set aside is not to be found out by asking.
+  if (d.exceptions.length === 0) text(t('ルールの例外: なし(作成した時)。', 'Exceptions to the rules: none (when this was made).'))
+  else {
+    text(t(`ルールの例外が、作成した時に ${count(d.exceptions.length)} 件ありました。どれも、人が確かめて有効にしたもので、期限が来ると自動で終わります。何のためのどの操作かは、パソコンの持ち主が velar policy check で見られます。`, `When this was made, ${count(d.exceptions.length)} ${d.exceptions.length === 1 ? 'exception' : 'exceptions'} to the rules ${d.exceptions.length === 1 ? 'was' : 'were'} in effect. A person confirmed each, and each ends by itself on its last day. For which operation and why, the owner of the computer can see with velar policy check.`))
+    out.push({
+      kind: 'table',
+      head: [t('どんな操作の例外か', 'What the operation does'), t('対象', 'For'), t('最後の日', 'Last day'), t('人が確かめた日', 'Confirmed on')],
+      rows: d.exceptions.map((e) => [REASON[e.reason][language], TARGET[e.target][language], dayText(Date.parse(`${e.until}T00:00:00Z`), language, 'UTC'), dayText(e.confirmed, language, f.timeZone)]),
+      numbers: false,
+    })
+  }
 
   heading(t('3. 使った AI', '3. AI tools used'))
   if (d.agents.length === 0) text(t('この期間に使った記録はありません。', 'None on record in this period.'))

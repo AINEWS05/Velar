@@ -1,3 +1,6 @@
+import { nodeReach, pythonReach } from './parts'
+import { orUnread } from './unread'
+
 /**
  * Tells a Python or JavaScript program's code from the text it carries
  * (2026-12-25).
@@ -20,6 +23,8 @@ interface ProgramParts {
   }>
   /** JavaScript: where each regular expression ends in `code`. */
   regexEnds: number[]
+  /** JavaScript: where each of them begins. */
+  regexStarts?: number[]
 }
 
 const TAKEN_RE = /^\s*(?:\[|\.\s*(?:r?split|splitlines|r?partition|format|replace(?:All)?|l?strip|rstrip|trim(?:Start|End)?|join|lower|toLowerCase|translate|slice|substr(?:ing)?|at|charAt|concat)\b)/
@@ -109,6 +114,8 @@ function importsOnlyPlainModules(code: string): boolean {
   return known === (code.match(/\bimport\b/g)?.length ?? 0)
 }
 
+/** After these words a value begins: `` return `a` `` is no call. */
+const WORD_BEFORE_VALUE_RE = /(?:^|[^\w$.])(?:return|of|in|case|typeof|else|do|yield|await|default|new|void|throw)\s*$/
 /** After these a `/` can only begin a regular expression; after a name or a bracket it can also be a division. */
 const BEFORE_REGEX_RE = /(?:[(,=:[&|?{;~^%]|=>|(?:^|[^\w$)\]!])!|\breturn)\s*$/
 const REGEX_RE = /^\/(?:[^/\\[\n]|\\[^\n]|\[(?:[^\]\\\n]|\\[^\n])*\])+\/[a-z]*/
@@ -132,6 +139,7 @@ function scriptParts(source: string, withTemplates: boolean): ProgramParts | nul
   if (/<\/[A-Za-z]/.test(src) || OTHER_LINE_END_RE.test(src)) return null
   const literals: ProgramParts['literals'] = []
   const regexEnds: number[] = []
+  const regexStarts: number[] = []
   const code: string[] = []
   let line = ''
   let length = 0
@@ -150,6 +158,15 @@ function scriptParts(source: string, withTemplates: boolean): ProgramParts | nul
       if (c === '}') templates.pop()
       const read = readTemplate(src, i + 1)
       if (read === null || (read.value && !withTemplates)) return null
+      // A template that takes in no value is a string like any other. `sql`…`` is a call.
+      const tag = c === '`' && !read.value ? /(?:^|[^\w$.)\]])(String\s*\.\s*raw)?\s*$/.exec(line) : null
+      const plain = tag ? readString(src, i + 1, '`', tag[1] !== undefined) : null
+      if (plain && plain.end === read.end && (tag![1] !== undefined || !/[\w$)\]]\s*$/.test(line) || WORD_BEFORE_VALUE_RE.test(line))) {
+        literals.push({ text: plain.text, taken: TAKEN_RE.test(src.slice(plain.end, plain.end + 60)), at: length })
+        add("''")
+        i = plain.end
+        continue
+      }
       add(src.slice(i, read.end))
       i = read.end
       if (read.value) templates.push(depth)
@@ -171,6 +188,7 @@ function scriptParts(source: string, withTemplates: boolean): ProgramParts | nul
       // Inside `${ … }` the end of the value must not be missed either.
       // A comment that ends on this line hides nothing: all of it counts as code.
       if (!regex && (/["'`]|\\u/.test(rest) || rest.replace(/\/\*.*?\*\//g, '').includes('/*') || (templates.length > 0 && /[{}]/.test(rest)))) return null
+      if (regex) regexStarts.push(length)
       add(rest)
       if (regex) regexEnds.push(length)
       i += rest.length
@@ -191,10 +209,110 @@ function scriptParts(source: string, withTemplates: boolean): ProgramParts | nul
   }
   const text = code.join('')
   // `<!--` and `-->` begin a comment in a script that is no module.
-  return templates.length > 0 || /<!--|^\s*-->/m.test(text) ? null : { code: text, literals, regexEnds }
+  return templates.length > 0 || /<!--|^\s*-->/m.test(text) ? null : { code: text, literals, regexEnds, regexStarts }
 }
 
-export const SCRIPT_REFLECTION_RE = /\b(?:(?:eval|Function|constructor|Reflect|globalThis|global|mainModule|binding|dlopen|getBuiltinModule|createRequire|_load|Worker|WebAssembly|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b|setTimeout\s*\(\s*''|import\s*\()/
+/** `require(path.join(dir, 'dist/index.js'))`, `require(R + 'x.js')`: the end shows that it is a file, not a module of Node.js. */
+const FILE_REQUIRED_RE = /\brequire\s*\(\s*(?:[\w$.\s?+()[\]]|''|,){0,200}?[+,]\s*''\s*\){1,2}/g
+const PROGRAM_END_RE = /[\w-]\.(?:[cm]?[jt]s|json)$/
+/** `import('./x.mjs')`, `import('file:///a/b.ts')` */
+const FILE_IMPORTED_RE = /\bimport\s*\(\s*(['"])(?:file:\/\/)?(?:\.{0,2}\/)[^'"\n]*\.(?:[cm]?[jt]s|json)\1\s*\)/g
+/** `const require = createRequire(import.meta.url)`: the usual line in a module. */
+const OWN_REQUIRE_RE = /\bimport\s*\{\s*createRequire\s*\}\s*from\s*(['"])(?:node:)?module\1|\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*createRequire\s*\(\s*(?:import\s*\.\s*meta\s*\.\s*url|''|__filename)\s*\)/g
+
+/** The code in which a file that is loaded is named plainly, whatever its path is put together from. */
+function withPlainLoads({ code, literals }: ProgramParts): string {
+  if (!/\b(?:require|import)\b/.test(code)) return code
+  const textAt = (at: number) => literals.find((l) => l.at === at)?.text
+  const swaps: Array<[from: number, to: number, by: string]> = []
+  for (const m of code.matchAll(FILE_REQUIRED_RE)) {
+    const text = textAt(m.index + m[0].lastIndexOf("''"))
+    if (text !== undefined && PROGRAM_END_RE.test(text) && !text.includes(':')) swaps.push([m.index, m.index + m[0].length, "require('./x.js')"])
+  }
+  if (/\bcreateRequire\b/.test(code)) {
+    for (const m of code.matchAll(OWN_REQUIRE_RE)) {
+      swaps.push([m.index, m.index + m[0].length, ' '])
+      const name = m[2]
+      if (name === undefined || name === 'require') continue
+      // Under another name it is `require` all the same, so it may be used for nothing but plain calls.
+      const calls = [...code.matchAll(new RegExp(String.raw`(?<![\w$.])${name}\s*\(\s*''\s*\)`, 'g'))]
+      if ((code.match(new RegExp(String.raw`(?<![\w$.])${name}(?![\w$])`, 'g'))?.length ?? 0) !== calls.length + 1) return code
+      for (const c of calls) {
+        const text = textAt(c.index + c[0].lastIndexOf("''")) ?? ''
+        if (!/^[\w@/.:-]+$/.test(text)) return code
+        swaps.push([c.index, c.index + c[0].length, `require('${text}')`])
+      }
+    }
+  }
+  let out = ''
+  let at = 0
+  for (const [from, to, by] of swaps.sort((x, y) => x[0] - y[0])) {
+    if (from < at) continue
+    out += code.slice(at, from) + by
+    at = to
+  }
+  return (out + code.slice(at)).replace(FILE_IMPORTED_RE, "require('./x.js')")
+}
+
+/** Functions whose name says that they look at what they are given: `evaluate`, `isRisky`. `parseFile`, `checkEnv` could open it. */
+const JUDGES_RE = /^(?!\w*(?:File|Path|Env|Config|Dir|Url|URL|Run|Exec|Fetch|Load|Read|Secret|Remote|Deploy))(?:(?:evaluate|judge|check|classify|analy[sz]e|explain|detect|match|matches|test|normali[sz]e|redact|mask|lint|validate|score|rank|count|tokeni[sz]e|compare)(?:[A-Z_]\w*)?|(?:is|has)[A-Z]\w*|[A-Z][A-Z\d]*(?:_[A-Z\d]+)*)$/
+/** `list[0]('…')`: a function that has no name here. */
+const CALLED_FROM_LIST_RE = /\]\s*(?:\(|\.\s*(?:call|apply|bind)\b)/
+/** Its quote is the second group of the expressions below. */
+const FROM_PROJECT = String.raw`(?:(?:await\s+)?require\s*\(\s*(['"])(?:file:\/\/)?\.{0,2}\/[^'"\n]*\2\s*\))`
+const NAMED_RE = new RegExp(String.raw`\b(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*${FROM_PROJECT}(?!\s*[.(\[])|\bimport\s*\{([^{}]*)\}\s*from\s*(['"])\.{0,2}\/[^'"\n]*\4`, 'g')
+const WHOLE_RE = new RegExp(String.raw`\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*${FROM_PROJECT}(?!\s*[.(\[])|\bimport\s+\*\s*as\s+([A-Za-z_]\w*)\s+from\s*(['"])\.{0,2}\/[^'"\n]*\4`, 'g')
+
+/**
+ * `const { judge } = require('./dist/index.js'); judge('terraform destroy')`:
+ * from the modules of the project it takes only functions that judge a text.
+ */
+function judgesOnly(parts: ProgramParts): boolean {
+  if (!/\b(?:require|import)\b/.test(parts.code)) return false
+  let plain = true
+  const modules: string[] = []
+  const rest = withPlainLoads(parts)
+    .replace(NAMED_RE, (_m, a: string | undefined, _q, b: string | undefined) => {
+      for (const n of (a ?? b ?? '').split(',')) if (n.trim() !== '' && !JUDGES_RE.test(n.trim().split(/\s*:\s*|\s+as\s+/)[0])) plain = false
+      return ' '
+    })
+    .replace(WHOLE_RE, (_m, a: string | undefined, _q, b: string | undefined) => {
+      modules.push((a ?? b)!)
+      return ' '
+    })
+  if (!plain || modules.length > 10 || SCRIPT_REFLECTION_RE.test(rest) || !requiresOnly(rest, BUILT_IN_ONLY_RE) || OTHER_BUILT_IN_RE.test(rest) || CALLED_FROM_LIST_RE.test(rest)) return false
+  return modules.every((name) => [...rest.matchAll(new RegExp(String.raw`(?<![\w$.])${name}(?![\w$])(?:\s*\.\s*(\w+)(?!\s*=(?!=)))?`, 'g'))].every((m) => m[1] !== undefined && JUDGES_RE.test(m[1])))
+}
+
+/** It is known which files the program opens (node-reach.ts). */
+export function opensOnlyNamed(program: string): boolean {
+  const parts = partsOf('node', program, true)
+  return parts !== null && (requiresOnly(withPlainLoads(parts), BUILT_IN_ONLY_RE) || judgesOnly(parts)) && orUnread('node-reach', () => nodeReach().nodePaths(parts), null) !== null
+}
+
+/** The same for a program as it is written. */
+export function onlyJudges(program: string): boolean {
+  const parts = partsOf('node', program, true)
+  return parts !== null && judgesOnly(parts)
+}
+
+/** The program gets names of files from somewhere: then an expression on names can choose the one it opens. */
+const GETS_NAMES_RE = /\b(?:readdir\w*|opendir\w*|glob\w*|walk\w*|stdin|child_process|createInterface)\b|\bread\w*\s*\(\s*0\b|\/dev\/stdin/i
+
+/** A regular expression is no path: it finds something in a text the program has. */
+function withoutRegexTexts({ code, regexStarts = [], regexEnds }: ProgramParts): string {
+  if (regexStarts.length === 0 || GETS_NAMES_RE.test(code)) return code
+  let out = ''
+  let from = 0
+  regexStarts.forEach((start, k) => {
+    // As long as before: others go by the places in the code.
+    out += code.slice(from, start) + '/' + ' '.repeat(regexEnds[k] - start - 2) + '/'
+    from = regexEnds[k]
+  })
+  return out + code.slice(from)
+}
+
+export const SCRIPT_REFLECTION_RE = /\b(?:(?:eval|Function|constructor(?!\s*\.\s*name\b)|Reflect|globalThis|global|mainModule|binding|dlopen|getBuiltinModule|createRequire|_load|Worker|WebAssembly|fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b|setTimeout\s*\(\s*''|import\s*\()/
 const PLAIN_SCRIPT_MODULE_RE = /^(?:\.{1,2}(?:\/.*)?|\/.*|(?:node:)?(?:fs|fs\/promises|path|os|util|url|assert|assert\/strict|crypto|readline|events|perf_hooks|test)|vitest|@jest\/globals|chai|typescript)$/
 
 /** Every module the program loads is named plainly, and `allowed`. */
@@ -211,7 +329,7 @@ export function partsOf(language: Language, program: string, withTemplates = fal
   const key = language + withTemplates + program
   let parts = PARSED.get(key)
   if (parts === undefined) {
-    parts = language === 'python' ? pythonParts(program) : scriptParts(program, withTemplates)
+    parts = orUnread(`${language}-text`, () => (language === 'python' ? pythonParts(program) : scriptParts(program, withTemplates)), null)
     if (PARSED.size > 20) PARSED.clear()
     PARSED.set(key, parts)
   }
@@ -236,8 +354,57 @@ export function programText(language: string, program: string, withTemplates = f
   if (language !== 'python' && language !== 'node') return null
   const parts = partsOf(language, program, withTemplates)
   if (!parts) return null
-  if (language === 'python' ? REFLECTION_RE.test(parts.code) || !importsOnlyPlainModules(parts.code) : SCRIPT_REFLECTION_RE.test(parts.code) || !requiresOnly(parts.code, PLAIN_SCRIPT_MODULE_RE)) return null
-  return [parts.code, ...parts.literals.flatMap((l) => (l.taken ? [l.text] : pathsIn(l.text))).map((t) => ` "${t}"`)].join('\n')
+  if (language === 'python') {
+    if (REFLECTION_RE.test(parts.code) || !importsOnlyPlainModules(parts.code)) return null
+  } else {
+    const code = withPlainLoads(parts)
+    if (SCRIPT_REFLECTION_RE.test(code) || !requiresOnly(code, PLAIN_SCRIPT_MODULE_RE)) return null
+  }
+  return [language === 'node' ? withoutRegexTexts(parts) : parts.code, ...programPaths(language, parts).map((t) => ` "${t}"`)].join('\n')
+}
+
+/** A file of source code or text, or one word. */
+const PLAIN_NAME_RE = /^(?:(?:[\w@-]+\/)*[\w@-]+(?:\.[\w-]+)*\.(?:[cm]?[jt]s|[jt]sx|py|md|css|html|txt)|\w{0,30})$/
+/** Words that some rule looks for in a path, and endings of a script. */
+const NAMED_IN_RULES_RE = /env|secret|credential|passw|shadow|sudoers|hosts|crontab|velar|claude|codex|copilot|cursor|gemini|grok|agent|mcp|ssh|key|token|auth|cookie|login|workflow|hook|git|npm|setting|config|permission|^(?:ba|z|k|fi)?sh$|^(?:command|ps1|psm1|bat|cmd|service|plist|timer|mk)$/i
+
+/**
+ * No rule looks for any of the paths this program names, so it makes no
+ * difference which of them it opens. Following a program (python-reach.ts)
+ * takes longer than all the rest of a judgement.
+ */
+function plainNames({ code, literals }: ProgramParts): boolean {
+  // Two strings side by side: one path in two pieces.
+  if (/''[\s\\]*''/.test(code)) return false
+  return literals.every((l) => (l.taken ? [l.text] : pathsIn(l.text)).every((p) => PLAIN_NAME_RE.test(p) && !NAMED_IN_RULES_RE.test(p)))
+}
+
+export function namesPlainFiles(language: Language, program: string): boolean {
+  const parts = partsOf(language, program)
+  return parts !== null && plainNames(parts)
+}
+
+/** The strings of a program that can be a path: those that can arrive where a path is taken, or that are printed (python-reach.ts, node-reach.ts). */
+function programPaths(language: Language, parts: ProgramParts): string[] {
+  const pathsOf = (l: { text: string; taken: boolean }) => (l.taken ? [l.text] : pathsIn(l.text))
+  if (language === 'python' && plainNames(parts)) return parts.literals.flatMap(pathsOf)
+  const reach = language === 'python' ? pythonReach().pythonReach(parts.code, parts.literals) : null
+  if (language === 'node') {
+    // A module of the project may open what it is given, unless it only judges it.
+    const used = requiresOnly(withPlainLoads(parts), BUILT_IN_ONLY_RE) || judgesOnly(parts) ? orUnread('node-reach', () => nodeReach().nodePaths(parts), null) : null
+    if (used) return parts.literals.filter((l) => used.includes(l.text)).flatMap(pathsOf)
+  }
+  if (!reach) return parts.literals.flatMap(pathsOf)
+  const reached = [...new Set([...reach.used, ...reach.printed])]
+  // Two strings side by side: Python makes one of them.
+  const joined = reached.filter((r) => !parts.literals.some((l) => l.text === r))
+  return [...parts.literals.filter((l) => reached.some((r) => r.includes(l.text))).flatMap(pathsOf), ...joined.flatMap(pathsIn)]
+}
+
+/** The strings that can arrive where a Python program takes a path. null = not known which. */
+export function pythonPaths(program: string): string[] | null {
+  const parts = partsOf('python', program)
+  return (parts && pythonReach().pythonReach(parts.code, parts.literals)?.used) ?? null
 }
 
 export function programStrings(language: Language, program: string): string[] {
@@ -255,8 +422,7 @@ export function loadsOnlyBuiltIns(language: Language, program: string): boolean 
   const code = partsOf(language, program)?.code
   if (code === undefined) return false
   if (language === 'python') return true // programText() has checked its imports
-  const names = [...code.matchAll(/(?:\brequire\s*\(\s*|\bfrom\s*|\bimport\s*)(['"])([^'"]*)\1/g)].map((m) => m[2])
-  return names.every((n) => BUILT_IN_ONLY_RE.test(n)) && !OTHER_BUILT_IN_RE.test(code) && !COMPUTED_CALL_RE.test(code)
+  return requiresOnly(code, BUILT_IN_ONLY_RE) && !OTHER_BUILT_IN_RE.test(code) && !COMPUTED_CALL_RE.test(code)
 }
 
 const MAX_REGEX_NAMES = 50
@@ -321,10 +487,13 @@ const PLAIN_OUTPUT: Record<Language, RegExp> = {
   node: /\bprocess\s*\.\s*std(?:out|err)\s*\.\s*(?:write|isTTY|columns)\b(?!\s*=[^=])/g,
 }
 
-/** JavaScript code that may write a file, or give one a new name. */
-export function mayWriteFiles(code: string): boolean {
-  const c = code.replace(PLAIN_OUTPUT.node, ' ')
-  return WRITES.node.test(c) || OTHER_WRITES.node.test(c)
+/** What Python prints goes somewhere else. */
+const PRINTS_INTO_RE = /\bstd(?:out|err)\s*=(?!=)|\bredirect_std\w+|\b(?:displayhook|logging|FileHandler)\b/
+
+/** Code that may write a file, or give one a new name. */
+export function mayWriteFiles(code: string, language: Language = 'node'): boolean {
+  const c = code.replace(PLAIN_OUTPUT[language], ' ')
+  return WRITES[language].test(c) || OTHER_WRITES[language].test(c) || (language === 'python' && PRINTS_INTO_RE.test(c.replace(/(?<=[(,]\s*)std(?:out|err)\s*=/g, ' ')))
 }
 
 /** The files a program writes, when each is spelled out where it is written (`open('a.md', 'w')`). null = it may write others. */

@@ -10,7 +10,8 @@ import { denyOutput } from '../src/hook-host'
 import { recordPendingAsk } from '../src/ask-evidence'
 import { appendToQueue, readQueue } from '../src/queue'
 import { CLAIM_MS, claimSending, holdsClaim, SENDER_LIFE_MS, startSender } from '../src/report-sender'
-import { sendReports } from '../src/send-reports'
+import { SEND_TIMEOUT_MS } from '../src/reporter'
+import { LAST_START_MS, sendReports } from '../src/send-reports'
 
 /**
  * A hook with an account must not depend on the network (0.7.1). In 0.7.0 it
@@ -152,6 +153,14 @@ describe('no hook uses the network itself', { timeout: 60_000 }, () => {
   it('the hook at the end of a session', () => {
     expect(networkOf(['hook', 'session-end'], { hook_event_name: 'SessionEnd', session_id: 's', cwd: project })).toEqual({ status: 0, loaded: [] })
   })
+
+  it.each(['turn-end', 'codex-turn-end'])('the hook at the end of a reply (%s), which also starts nothing that does', (sub) => {
+    const { args, input } = HOOKS[sub === 'turn-end' ? 'Claude Code' : 'Codex']
+    networkOf(args, { ...input('rm -rf ~'), transcript_path: 't' })
+    fs.rmSync(velarDir, { recursive: true, maxRetries: 10, retryDelay: 100 })
+    expect(networkOf(['hook', sub], { hook_event_name: 'Stop', session_id: 's', cwd: project, transcript_path: 't' })).toEqual({ status: 0, loaded: [] })
+    expect(fs.existsSync(velarDir)).toBe(false)
+  })
 })
 
 describe('the sender cannot be started', { timeout: 60_000 }, () => {
@@ -261,7 +270,7 @@ describe('the sender', () => {
     const claim = claimSending(velarDir) as string
     const fetchImpl = vi.fn().mockRejectedValue(new Error('offline'))
     await sendReports(velarDir, claim, { config, fetchImpl: fetchImpl as never, lingerMs: 0 })
-    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
     expect(readQueue(velarDir)).toHaveLength(1)
     expect(claimSending(velarDir)).toBeNull()
     // Later one does.
@@ -276,8 +285,56 @@ describe('the sender', () => {
     expect(ids).toEqual([])
   })
 
-  it('ends itself before another one may start', () => {
-    expect(SENDER_LIFE_MS + 5_000).toBeLessThan(CLAIM_MS)
+  it('at work it makes its claim new again; nothing it waits for is as long as a claim counts, or longer than it lives', async () => {
+    const old = new Date(Date.now() - CLAIM_MS + 5_000)
+    add('a')
+    const claim = claimSending(velarDir) as string
+    fs.utimesSync(claimFile(), old, old)
+    let age = Infinity
+    const { fetchImpl } = taking(() => (age = Date.now() - fs.statSync(claimFile()).mtimeMs))
+    await sendReports(velarDir, claim, { config, fetchImpl, lingerMs: 0 })
+    expect(age).toBeLessThan(2_000)
+    expect(SEND_TIMEOUT_MS + 5_000).toBeLessThan(CLAIM_MS)
+    expect(LAST_START_MS + SEND_TIMEOUT_MS).toBeLessThan(SENDER_LIFE_MS)
+  })
+
+  it('the time is up before the queue is empty: the next sender starts at once', async () => {
+    for (const id of ['a', 'b', 'c', 'd']) add(id)
+    const from = Date.now()
+    const clock = vi.spyOn(Date, 'now')
+    const { ids, fetchImpl } = taking((id) => id === 'b' && clock.mockReturnValue(from + LAST_START_MS + 1))
+    const next = vi.fn()
+    try {
+      await sendReports(velarDir, claimSending(velarDir) as string, { config, fetchImpl, lingerMs: 0, startSender: next })
+    } finally {
+      clock.mockRestore()
+    }
+    expect(ids).toEqual(['a', 'b'])
+    expect(readQueue(velarDir).map((e) => e.actionId)).toEqual(['c', 'd'])
+    expect(fs.existsSync(claimFile())).toBe(false)
+    expect(next).toHaveBeenCalledExactlyOnceWith(velarDir)
+  })
+
+  it('a login that a person deletes, or replaces with another one, ends it before the next record', async () => {
+    // Its home is that of this test file (setup-home.ts).
+    const file = path.join(os.homedir(), '.velar', 'config.json')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const login = (token: string) => fs.writeFileSync(file, JSON.stringify({ ...config, token }))
+    try {
+      for (const change of [() => fs.rmSync(file), () => login('another')]) {
+        login('t')
+        fs.rmSync(path.join(velarDir, 'queue'), { recursive: true, force: true })
+        for (const id of ['a', 'b', 'c']) add(id)
+        const { ids, fetchImpl } = taking((id) => id === 'a' && change())
+        const next = vi.fn()
+        await sendReports(velarDir, claimSending(velarDir) as string, { fetchImpl, lingerMs: 0, startSender: next })
+        expect(ids).toEqual(['a'])
+        expect(readQueue(velarDir)).toHaveLength(2)
+        expect(next).not.toHaveBeenCalled()
+      }
+    } finally {
+      fs.rmSync(file, { force: true })
+    }
   })
 
   it('makes no folder again that was removed in the meantime', async () => {

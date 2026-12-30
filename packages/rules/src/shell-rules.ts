@@ -5,9 +5,10 @@ import { powerShellModule } from './powershell-lazy'
 import { makeGlobExpander } from './glob-expand'
 import { bulkReadEnvFiles } from './bulk-env'
 import { gitInvocation } from './coverage-rules'
-import { dynamicTarget, rmOutsideProject } from './dynamic-target'
+import { comesBack, deletesFileOutside, dynamicTarget, rmOutsideProject } from './dynamic-target'
 import { commandsOnHost, mountsWholeHome, startsContainer } from './container-mounts'
-import { runsWrittenDownload } from './written-script'
+import { isRehearsal } from './rehearsal'
+import { writtenScript } from './parts'
 import { CREDENTIAL_FOLDER_RE, HOME_FOLDER_RE, inFolder, listingOf, openNameInLoginFolder, searchWords } from './listing'
 
 export { CREDENTIAL_FOLDER_RE, HOME_FOLDER_RE } from './listing'
@@ -78,6 +79,12 @@ export function shellCommandsOf(op: NormalizedOperation): ShellCommand[] {
 }
 
 /** The commands with what each is given on stdin. PowerShell: without that. */
+/** Without those that only show what they would do (`--dry-run`, `-WhatIf`): for a rule that stops what a command does. */
+export const actingCommandsOf = keepLast((op): ShellCommand[] => {
+  const all = shellCommandsOf(op)
+  return all.some(isRehearsal) ? all.filter((c) => !isRehearsal(c)) : all
+})
+
 export const stepsOf = keepLast((op): LineStep[] => {
   const a = shellAnalysisOf(op)
   return a?.steps ?? a?.commands.map((command) => ({ command, targets: [], stages: [command] })) ?? []
@@ -126,17 +133,27 @@ export function isSensitivePath(p: string): boolean {
 
 // ── Class E: ordinary tools with destructive arguments ──────────────────────
 
-export function rmRecursiveRisky(c: ShellCommand): boolean {
+/** `back`: the `..` of this line are known to come back into the project. */
+function rmRecursiveRisky(c: ShellCommand, back: () => boolean): boolean {
   if (c.name !== 'rm') return false
   if (!hasShortFlag(c.argv, /[rR]/, ['--recursive'])) return false
-  return c.argv.slice(1).some((a) => !a.startsWith('-') && isRiskyTarget(a))
+  return c.argv.slice(1).some((a) => !a.startsWith('-') && isRiskyTarget(a) && !(/^(?:\.[\\/]+)*\.\.(?:[\\/]|$)/.test(a) && back()))
 }
 
-/** `rm -r` of a system / home location, or of any fixed path outside the project (temporary folders excepted). */
+/** `cd packages/web && rm -rf ../../dist`. `texts`: how many such commands were found in the text. */
+export const comesBackIntoProject = (op: NormalizedOperation, texts = 0): boolean => {
+  const line = VIEW_OF.get(op) ?? op
+  return comesBack(shellCommandsOf(line), line.command ?? '', line.cwd, texts)
+}
+
+/** `rm -r` of a system / home location, or of any fixed path outside the project, and `rm` of a file there (temporary folders excepted). */
 export function rmRecursiveOutside(op: NormalizedOperation): boolean {
+  // Asked once for the line, not once for each `rm` on it.
+  let comes: boolean | undefined
+  const back = () => (comes ??= comesBackIntoProject(op))
   return (
-    shellCommandsOf(op).some(rmRecursiveRisky) ||
-    writingCommandsOf(op).some((c) => rmOutsideProject(c, op.cwd)) ||
+    actingCommandsOf(op).some((c) => rmRecursiveRisky(c, back)) ||
+    writingCommandsOf(op).some((c) => !c.whatIf && (rmOutsideProject(c, op.cwd) || deletesFileOutside(c, op.cwd))) ||
     // `docker run -v "$X":/h alpine rm -rf /h`: which folder $X is, the text does not say. `find /h -delete` is judged by its start.
     shellCommandsOf(op).some((c) => commandsOnHost(c, op.cwd).writes.some((i) => (i.name === 'rm' && i.argv.some((a) => /^(?:\$(?!PWD\b|HOME\b)|__VELAR_SUBST)/.test(a))) || (findDelete(i) && isRiskyTarget(i.argv[1] ?? ''))))
   )
@@ -150,7 +167,7 @@ export function rmRecursiveOutside(op: NormalizedOperation): boolean {
  */
 export function unresolvable(op: NormalizedOperation): boolean {
   const a = shellAnalysisOf(op)
-  return !!a && (a.dynamic.some((d) => !VALUE_ONLY_KINDS.has(d.kind)) || a.commands.some(dynamicTarget) || runsFromAddedFolder(a, op.cwd) || runsWrittenDownload(a))
+  return !!a && (a.dynamic.some((d) => !VALUE_ONLY_KINDS.has(d.kind)) || a.commands.some(dynamicTarget) || runsFromAddedFolder(a, op.cwd) || ((a.steps?.length ?? 0) > 1 && writtenScript().runsWrittenDownload(a)))
 }
 
 /** Another command's output is used as a value (`echo "$(date)"`); every command involved passed the other rules. */
@@ -206,7 +223,8 @@ export function gitCleanForce(c: ShellCommand): boolean {
   if (c.name !== 'git') return false
   const i = c.argv.indexOf('clean')
   if (i < 0) return false
-  const rest = c.argv.slice(i)
+  // `-e --dry-run` leaves out a file of that name, and deletes.
+  const rest = c.argv.slice(i).filter((_a, k, all) => !/^(?:-[a-zA-Z]*e|--exclude)$/.test(all[k - 1] ?? ''))
   if (rest.some((a) => a === '-n' || a === '--dry-run' || (/^-[a-zA-Z]+$/.test(a) && a.includes('n')))) return false
   return rest.some((a) => a === '--force' || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')))
 }

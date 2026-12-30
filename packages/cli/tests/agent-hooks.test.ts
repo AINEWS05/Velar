@@ -38,8 +38,8 @@ const write = (agent: HookAgent, value: unknown) => {
 const claudeInit = () => runInit(dir, { ...options(), claudeCodeVersion: '2.1.358' })
 const claudeHooks = () => (JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.local.json'), 'utf8')) as Json).hooks as Json
 const claudeCommand = () => claudeHooks().PreToolUse[0].hooks[0].command as string
-/** Before an operation, and after a command. */
-const claudeCommands = () => [claudeCommand(), ...['PostToolUse', 'PostToolUseFailure'].map((e) => claudeHooks()[e][0].hooks[0].command as string)]
+/** Before an operation, after a command, and at the end of a reply. */
+const claudeCommands = () => [claudeCommand(), ...['PostToolUse', 'PostToolUseFailure', 'Stop'].map((e) => claudeHooks()[e][0].hooks[0].command as string)]
 /** Handlers of any agent file, flat. */
 const commands = (agent: HookAgent): string[] =>
   Object.values(read(agent).hooks as Json).flat().flatMap((e: Json) => (e.hooks ?? [e]) as Json[]).map((h) => (h.bash ?? h.command) as string)
@@ -86,7 +86,7 @@ describe('installing', () => {
   ] as const)('%s: an older one is replaced, not doubled', (agent, old) => {
     write(agent, old)
     expect(runAgentInit(dir, agent, options()).state).toBe('upgraded')
-    expect(commands(agent)).toHaveLength(agent === 'grok' ? 3 : 2)
+    expect(commands(agent)).toHaveLength(agent === 'grok' ? 4 : 3)
     expect(commands(agent).join()).not.toContain('0.5.9')
   })
 

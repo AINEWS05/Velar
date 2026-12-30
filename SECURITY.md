@@ -38,7 +38,8 @@ Velar is not a sandbox. It judges the text of a command before it runs. The form
 
 | Version | Fixes |
 |---|---|
-| `@usevelar/*` 0.5.x | Yes |
+| `@usevelar/*` 0.8.x | Yes |
+| `@usevelar/*` 0.7.x and earlier | No. Run `npx @usevelar/cli@latest init` in each project |
 | `@velar-dev/*` (0.4.7 and earlier) | No. [Move to `@usevelar/cli`](./docs/moving.md) |
 
 ## Checking what you installed
@@ -64,3 +65,11 @@ Versions published from GitHub Actions carry an npm provenance attestation. In a
 **ここに送るもの:** Velar 自体に何かを実行させる・読ませる・送らせる方法、エージェントが Velar を切る方法、直る前に広まると悪用される回避の方法、パッケージの作り方や公開のしかたの問題。
 
 **普通の Issue でよいもの:** 普段のコマンドが止められた、隠すつもりのない危険なコマンドが素通りした。迷ったら、非公開のフォームを使ってください。
+
+## 直しが出る版
+
+| 版 | 直し |
+|---|---|
+| `@usevelar/*` 0.8.x | 出ます |
+| `@usevelar/*` 0.7.x まで | 出ません。プロジェクトごとに `npx @usevelar/cli@latest init` で更新してください |
+| `@velar-dev/*`(0.4.7 まで) | 出ません。[`@usevelar/cli` に移ってください](./docs/moving.ja.md) |

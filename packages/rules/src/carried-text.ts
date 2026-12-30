@@ -3,8 +3,11 @@ import { gitInvocation } from './coverage-rules'
 import { baseName, isChecker, isFixed, isLooking, isPlainAwkProgram, isPlainSedScript, isPython, isQuiet, isRunByTools, isShellScript, languageOf, laterStages, lineOf, NAMES_ONLY, piecesWithoutData, printedTo, readsBack, setsProgramVariable, takesNames, useBy, type Line } from './data-text'
 import { pointsOutsideProject } from './dynamic-target'
 import { inlineCodeRisks } from './inline-code'
-import { filesWritten, loadsOnlyBuiltIns, programStrings, programText } from './program-text'
-import { inlinePrograms, type OwnCommand, type OwnText, type ShellCommand } from './shell-analysis'
+import { searchWords } from './listing'
+import { perlText } from './parts'
+import { orUnread } from './unread'
+import { filesWritten, loadsOnlyBuiltIns, onlyJudges, programStrings, programText } from './program-text'
+import { commandBasename, inlinePrograms, type OwnCommand, type OwnText, type ShellCommand } from './shell-analysis'
 import { shellAnalysisOf } from './shell-rules'
 
 /**
@@ -271,7 +274,7 @@ function programWithoutText(o: OwnCommand, own: OwnText, line: Line, command: st
   if (!isFixed(c, at) || !c.argv.slice(1, at).every((w) => PLAIN_OPTION_RE[language].test(w))) return null
   const code = c.argv[at]
   const text = programText(language, code)
-  if (text === null || !loadsOnlyBuiltIns(language, code) || inlineCodeRisks({ interpreter: language, code }).length > 0) return null
+  if (text === null || !(loadsOnlyBuiltIns(language, code) || (language === 'node' && onlyJudges(code))) || inlineCodeRisks({ interpreter: language, code }).length > 0) return null
   if (programStrings(language, code).some((t) => /^\s*#!/.test(t))) return null
   const printed = printedTo(o, own)
   const written = filesWritten(language, code)
@@ -290,6 +293,102 @@ function explainedWords(c: ShellCommand): number[] {
     if (!/^(?:velar|@usevelar\/cli(?:@[\w.-]+)?)$/.test(c.argv[k++] ?? '')) return []
   }
   return c.argv[k] === 'explain' ? all(c, k + 1) : []
+}
+
+// ── names of .env files that nothing opens ──────────────────────────────────
+
+const ENV_NAME_RE = /\.env(?![a-z0-9])/i
+/** Options with which a command that shows names shows what is in a file: `file -f .env`, `wc --files0-from=.env`, `tree --fromfile`. */
+const READS_LIST_RE = /^(?:-f|--files?0?-from(?:=.*)?|--fromfile|-files0-from|-C|--magic-file(?:=.*)?|-m)$/
+/** `git log -p`, `git log -L 1,9:.env`, `git log -G x --cc`: the content is shown too. */
+const SHOWS_CONTENT_RE = /^(?:-[a-z]*[puUcL].*|--(?:patch|unified|cc|full-diff|word-diff|color-words|ext-diff|binary|patch-with-\w+|function-context|textconv|combined-all-paths|dd|remerge-diff|diff-merges|output)(?:[-=].*)?|-W|-t)$/
+
+/** `ls -la .env`, `find . -name '.env*'`, `git check-ignore .env`: the command says something about the file and does not open it. */
+function onlyNames(c: ShellCommand): boolean {
+  switch (c.name) {
+    case 'ls':
+    case 'dir':
+    case 'stat':
+    case 'du':
+    case 'wc':
+    case 'file':
+    case 'realpath':
+    case 'readlink':
+    case 'basename':
+    case 'dirname':
+    case 'tree':
+      return c.name === 'stat' || c.name === 'readlink' || !c.argv.slice(1).some((w) => READS_LIST_RE.test(w))
+    case 'touch':
+      return true
+    case 'find':
+      return isLooking(c) && !c.argv.includes('-files0-from')
+    case 'fd':
+    case 'fdfind':
+      return !c.argv.some((w) => /^(?:-[a-zA-Z]*[xX].*|--exec.*)$/.test(w))
+    case 'rg':
+      return c.argv.includes('--files') && !c.argv.some((w) => /^(?:--pre|--hostname-bin|-f|--file)/.test(w) && w !== '--files')
+    case 'chmod':
+      // `chmod 600 .env`: nobody else can read it afterwards.
+      return /^(?:0?[0-7]00|(?:go|g|o)(?:-[rwx]+|=)(?:,(?:go|g|o)(?:-[rwx]+|=))*|u=[rw]+,go=)$/.test(c.argv[1] ?? '')
+    case 'git': {
+      const g = gitInvocation(c)
+      if (!g || g.configs.length > 0) return false
+      if (g.sub === 'log') return g.rest.every((w) => !w.startsWith('-') || w === '--' || (GIT_LOG_PLAIN_RE.test(w) && !SHOWS_CONTENT_RE.test(w)))
+      // Out of the index only: the file stays where it is.
+      if (g.sub === 'rm') return g.rest.includes('--cached')
+      return g.sub === 'ls-files' || g.sub === 'check-ignore' || (g.sub === 'status' && !g.rest.some((w) => /^(?:-[a-z]*v[a-z]*|--verb.*)$/.test(w)))
+    }
+    default:
+      return false
+  }
+}
+
+/** `\.env\b|curl`: an escape and an operator of an expression. `C:\app\.env` and `..\.env` have no operator. */
+const EXPRESSION_RE = /\\[.\/bBdDwWsS]/
+const OPERATOR_RE = /[|()^$+?{}[\]]|\\[bBdDwWsS](?!\w)/
+
+/** `node tools/find.cjs '\.env\b|curl' src`: a script of the project is given an expression to look for. It names no file. */
+function soughtByScript(c: ShellCommand): number[] {
+  if (!isPython(c.name) && !/^(?:node|nodejs|tsx|ts-node|bun|deno)$/.test(c.name)) return []
+  const script = c.argv.findIndex((w, k) => k > 0 && !w.startsWith('-'))
+  if (script < 0 || !/\.(?:[cm]?[jt]s|py)$/.test(c.argv[script])) return []
+  return all(c, script + 1).filter((k) => EXPRESSION_RE.test(c.argv[k]) && OPERATOR_RE.test(c.argv[k]) && !/^[A-Za-z]:\\|\s-|[;&`]|\$\(/.test(c.argv[k]))
+}
+
+/** `find . -name '*.sh' -exec grep -l "terraform destroy" {} +`: what each grep looks for. */
+function soughtByFind(c: ShellCommand): number[] {
+  return c.argv.flatMap((w, k) => {
+    if (!/^-(?:exec|execdir)$/.test(w)) return []
+    let end = k + 1
+    while (end < c.argv.length && !/^(?:\\?;|\+)$/.test(c.argv[end])) end++
+    const grep = { ...c, name: commandBasename(c.argv[k + 1] ?? ''), argv: c.argv.slice(k + 1, end), origins: c.origins?.slice(k + 1, end) }
+    return (searchWords(grep)?.terms ?? []).map((n) => n + k + 1).filter((n) => isFixed(c, n) && !c.argv[n].includes('{}'))
+  })
+}
+
+/** Words of a Perl or Ruby program that only prints the lines it reads, or leaves them out. */
+const ONLY_PRINTS_RE = /^(?:puts|print|p|say|if|unless|and|or|not|next|last|chomp|chop|strip|chomp!|include|match|start_with|end_with|downcase|upcase|index|scan|length|size|empty|nil|true|false|lc|uc|m|i)$/
+
+/** `ruby -ne 'puts $_ if $_.include?("terraform destroy")' a.log`, `perl -ne 'print if /DROP TABLE/' a.sql`: the word with the program. -1 = it does more, or that is not certain. */
+function linePrinter(c: ShellCommand): number {
+  const programs = inlinePrograms(c.name, c.argv.slice(1))
+  if (programs.length !== 1 || programs[0].from !== 0) return -1
+  const at = programs[0].at + 1
+  if (!isFixed(c, at) || !c.argv.slice(1, at).every((w) => /^-[nlwe]+$/.test(w)) || !c.argv.slice(1, at).some((w) => w.includes('n'))) return -1
+  // Options that come after it: `perl -ne '…' -i a.txt` would change the file.
+  if (c.argv.slice(at + 1).some((w, k) => w.startsWith('-') || !isFixed(c, at + 1 + k) || /^\s*[|<>+]|\|\s*$/.test(w))) return -1
+  const code = orUnread('perl-text', () => perlText().codeOnly(c.argv[at], c.name as 'perl' | 'ruby'), null)
+  if (code === null || /`|[@%&*<>]|\$(?![_.])|(?<!\|)\|(?!\|)/.test(code.replace(/&&|=~/g, ' '))) return -1
+  return (code.match(/[A-Za-z]\w*/g) ?? []).every((w) => ONLY_PRINTS_RE.test(w)) ? at : -1
+}
+
+/** `git show ':/terraform destroy'`, `git diff 'HEAD^{/DROP TABLE}'`: the commit whose message has these words. */
+const SOUGHT_COMMIT_RE = /^:\/(?!\S*$)|\^\{\/[^}]*\}$/
+function soughtCommits(c: ShellCommand): number[] {
+  const g = gitInvocation(c)
+  if (!g || g.configs.length > 0 || !['show', 'log', 'diff', 'rev-parse', 'rev-list', 'describe', 'merge-base'].includes(g.sub) || !isLooking(c)) return []
+  const end = c.argv.indexOf('--')
+  return all(c, c.argv.length - g.rest.length).filter((k) => (end < 0 || k < end) && SOUGHT_COMMIT_RE.test(c.argv[k]) && !ENV_NAME_RE.test(c.argv[k]))
 }
 
 const GIT_SEARCH_RE = /^(?:--grep|-S|-G|--author|--committer)$/
@@ -320,7 +419,12 @@ function carriedBy(o: OwnCommand, own: OwnText, line: Line, command: string): Ca
     const files = indexes.length > 0 ? printedTo(o, own) : null
     return files && staysText([...files, ...changed], indexes.map((k) => c.argv[k]).join(' '), o, own, line, command) ? asData(c, indexes) : null
   }
+  const sought = soughtByScript(c)
+  if (sought.length > 0) return asData(c, sought)
   if (isPython(c.name)) return programWithoutText(o, own, line, command)
+  // What it prints is a name. Another command may open what has that name, so it has to go to the terminal.
+  const named = all(c, 1).filter((k) => ENV_NAME_RE.test(c.argv[k]))
+  if (named.length > 0 && onlyNames(c) && printedTo(o, own)?.length === 0) return asData(c, named)
   switch (c.name) {
     case 'echo':
       return printed(all(c, 1))
@@ -350,8 +454,20 @@ function carriedBy(o: OwnCommand, own: OwnText, line: Line, command: string): Ca
     case '[[':
       // Only `-f .env`: after `[ "$f" = .env ]` that name is what `$f` holds. `[[ 'a[$(x)]' -eq 0 ]]` does run x.
       return asData(c, all(c, 1).filter((k) => /^-[a-zA-Z]$/.test(c.argv[k - 1]) && !/^(?:[!=]?=|=~|[<>]|-\w\w)$/.test(c.argv[k + 1] ?? '') && !/[$`]/.test(c.argv[k])))
-    case 'git':
-      return asData(c, gitSearchWords(c))
+    case 'perl':
+    case 'ruby': {
+      const k = linePrinter(c)
+      return k > 0 ? printed([k]) : null
+    }
+    case 'find': {
+      const words = leftOut(c).filter((k) => isFixed(c, k))
+      const sought = printed(soughtByFind(c))
+      return sought ? asData(c, [...new Set([...words, ...sought.words.keys()])]) : asData(c, words)
+    }
+    case 'git': {
+      const commits = printed(soughtCommits(c))
+      return asData(c, [...new Set([...gitSearchWords(c), ...(commits?.words.keys() ?? [])])])
+    }
     case 'velar':
     case 'npx':
     case 'bunx':
@@ -421,6 +537,12 @@ function cut(parts: string[], c: ShellCommand, carried: Carried, start: { part: 
 
 /** Another command gets hold of a word that was only printed: `echo a.txt; cat $_`. */
 const LOOKS_BACK_RE = /\$\{?[!#]?(?:_(?!\w)|BASH_(?:REMATCH|COMMAND|ARGV|EXECUTION_STRING))|\bBASH_XTRACEFD\b|\balias\b/
+/** `$_` in a Perl or Ruby program is the line it reads. Only as it stands on the line: in single quotes. */
+const withoutLinePrinters = (command: string, own: OwnText): string =>
+  own.commands.reduce((text, { command: c }) => {
+    const k = c.name === 'perl' || c.name === 'ruby' ? linePrinter(c) : -1
+    return k > 0 ? text.replace(`'${c.argv[k]}'`, "''") : text
+  }, command)
 /** After these a name may stand for another program, or a line comes back. */
 const RENAMES = new Set(['alias', 'enable', 'hash', 'history', 'fc'])
 
@@ -432,7 +554,7 @@ export function withoutCarriedText(op: NormalizedOperation): { text: string; nor
   const command = op.command as string
   const a = op.shellDialect === 'powershell' ? null : shellAnalysisOf(op)
   const own = a?.own
-  if (!a || !own || own.redirected || own.commands.length > MAX_COMMANDS || LOOKS_BACK_RE.test(command) || a.commands.some((c) => RENAMES.has(c.name)) || setsProgramVariable(command)) return null
+  if (!a || !own || own.redirected || own.commands.length > MAX_COMMANDS || LOOKS_BACK_RE.test(withoutLinePrinters(command, own)) || a.commands.some((c) => RENAMES.has(c.name)) || setsProgramVariable(command)) return null
   const pieces = piecesWithoutData(op)
   if (!pieces) return null
   const line = lineOf(op, a)

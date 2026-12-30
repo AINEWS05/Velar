@@ -1,6 +1,10 @@
 import type { FileWrite, ShellAnalysis, ShellCommand, DynamicFinding, InlineCode, AnalyzeOptions, NameCondition, WordOrigin } from './shell-analysis'
-import { AGENT_VARIABLE_RE, analyzeShellCommandWith, commandBasename, inlinePrograms, insideProject, joinDir, outputOriginOf, readsProgram, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR, WHOLE_WORD_ORIGINS } from './shell-analysis'
+import { AGENT_VARIABLE_RE, analyzeShellCommandWith, commandBasename, ENVIRONMENT_VARIABLE_RE, inlinePrograms, insideProject, joinDir, outputOriginOf, readsProgram, PROGRAM_VARIABLE_RE, REPO_ROOT_DIR, TOOL_VARIABLE_RE, WHOLE_WORD_ORIGINS } from './shell-analysis'
 import { dataWords, listingOf } from './listing'
+import { areRebuildable } from './rebuildable'
+
+/** For the tests only: see all-parts.ts. */
+export * as allParts from './all-parts'
 
 /**
  * PowerShell-aware command analysis (2026-12-01), the PowerShell counterpart
@@ -770,6 +774,9 @@ interface Interp {
   normalized: string[]
 }
 
+/** `.\\gradlew.bat publish`, `../bin/x.exe a`: a program, not a number like `.5` (2026-12-29). */
+const PROGRAM_PATH_RE = /^\.{1,2}[\\/]/
+
 function recordWrites(toks: Tok[], ctx: Ctx, out: Interp): void {
   for (const t of toks) {
     if (t.kind !== 'redirect' || !t.value) continue
@@ -807,12 +814,20 @@ function argOrigins(args: Tok[]): WordOrigin[] {
 }
 
 /** The unknown arguments of a cmdlet, leaving out the values of the given parameters. */
-function unknownArgs(args: Tok[], except: RegExp = /^$/): WordOrigin[] {
+function unknownTokens(args: Tok[], except: RegExp = /^$/): Array<{ token: Tok; origin: WordOrigin }> {
   const list = args.filter((t) => t.kind !== 'redirect')
-  return argOrigins(args).filter((o, k) => {
+  return argOrigins(args).flatMap((origin, k) => {
     const param = list[k].kind === 'param' ? list[k] : list[k - 1]?.kind === 'param' && list[k - 1].attached === undefined ? list[k - 1] : undefined
-    return o !== 'fixed' && !(param && except.test(param.value ?? ''))
+    return origin !== 'fixed' && !(param && except.test(param.value ?? '')) ? [{ token: list[k], origin }] : []
   })
+}
+const unknownArgs = (args: Tok[], except?: RegExp): WordOrigin[] => unknownTokens(args, except).map((u) => u.origin)
+
+/** `"$proj\obj"`, `$root\bin\Debug`, `(Join-Path $root 'obj')` → `$proj/obj`: the folder is not known, its name is. Anything else: `$?`. */
+function underVariable(raw: string): string {
+  const m = /^(?:"\$(\w+)((?:[\\/][\w.-]+)+)"|\$(\w+)((?:[\\/][\w.-]+)+)|\(\s*Join-Path\s+(?:-Path\s+)?\$(\w+)\s+(?:-ChildPath\s+)?(?:'([\w.\\/-]+)'|"([\w.\\/-]+)"|([\w.\\/]+))\s*\))$/i.exec(raw)
+  if (!m) return '$?'
+  return '$' + (m[1] ?? m[3] ?? m[5]) + '/' + (m[2] ?? m[4] ?? m[6] ?? m[7] ?? m[8]).replace(/\\/g, '/').replace(/^\/+/, '')
 }
 
 /** Handles a resolved command name + its argument tokens; pushes canonical commands. */
@@ -845,9 +860,14 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
       })
   /** Unknown words that name login files or the contents of the home folder (`Get-Content $(ls -a | grep env)`). */
   const listed = (): WordOrigin[] => unknownArgs(args).filter((o) => o === 'secret-files' || o === 'home-files')
+  /** `-WhatIf`, `-wi`, `-WhatIf:$true`: a cmdlet that knows it does nothing, and any other refuses to start. A program or a script may take no notice. */
+  const whatIf =
+    (spec ? ['rm', 'cp', 'mv', 'tee', 'truncate', 'wipefs'].includes(spec.canon) : /^[a-z]+-[a-z]\w+$/.test(name) && !/\.\w+$/.test(nameWord)) &&
+    args.some((t) => t.kind === 'param' && /^(?:wi|wh|wha|what|whati|whatif)$/i.test(t.value ?? '') && (t.attached === undefined || /^(?:\$?true|1)$/i.test(t.attached ?? '')))
   const push = (cname: string, argv: string[], origins: WordOrigin[] = [], argsFromStdin = false) => {
     const cmd: ShellCommand = { name: cname, argv: [cname, ...argv], pipelineIndex }
     if (cname !== name) cmd.cmdlet = true
+    if (whatIf) cmd.whatIf = true
     if (origins.some((o) => o !== 'fixed')) cmd.origins = ['fixed', ...origins]
     if (argsFromStdin) {
       cmd.argsFromStdin = true
@@ -859,7 +879,7 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
     // `$env:CODEX_HOME = 'C:\x'; codex exec …`. PowerShell does not tell upper case from lower case here.
     for (const [k, v] of ctx.vars) {
       const variable = k.startsWith('env:') ? k.slice(4).toUpperCase() : ''
-      if (AGENT_VARIABLE_RE.test(variable)) (cmd.places ??= {})[variable] = v ?? '$' + variable
+      if (AGENT_VARIABLE_RE.test(variable) || ENVIRONMENT_VARIABLE_RE.test(variable) || TOOL_VARIABLE_RE.test(variable)) (cmd.places ??= {})[variable] = v ?? '$' + variable
     }
     out.commands.push(cmd)
     out.normalized.push([cname, ...argv].join(' '))
@@ -933,6 +953,12 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
     return
   }
 
+  // `… | Select-String 'DROP TABLE'`: what it looks for. Its argv holds the files alone.
+  if (name === 'select-string' || name === 'sls') {
+    const sought = values('pattern')
+    if (sought.every((v) => v !== null)) out.data.push(...(sought as string[]))
+  }
+
   if (!spec) {
     // Unknown cmdlet / native exe: keep argv as written for the shared rules
     // (git clean -fdx, tar -C /, python -c …).
@@ -967,12 +993,21 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
         const from = prevStage.argv.map((a, k) => ({ a, o: prevStage.origins?.[k] ?? ('fixed' as const) })).slice(1).filter((x) => !x.a.startsWith('-'))
         p = from.map((x) => x.a)
         const flags = recurse || prevStage.argv.includes('-R') ? ['-r', '-f'] : ['-f']
+        const like = prevStage.nameTest && 'like' in prevStage.nameTest ? prevStage.nameTest.like : []
+        // `Get-ChildItem src -Recurse -Include bin,obj | Remove-Item -Recurse`: these folders, and not `src`.
+        if (areRebuildable(like) && from.every((x) => x.o === 'fixed')) {
+          push('rm', [...flags, ...(p.length > 0 ? p : ['.']).flatMap((dir) => like.map((n) => `${dir}/${n}`))])
+          return
+        }
         push('rm', [...flags, ...(p.length > 0 ? p : ['.'])], [...flags.map(() => 'fixed' as const), ...from.map((x) => x.o)])
         return
       }
       const flags = [...(recurse ? ['-r'] : []), ...(b.switches.has('force') ? ['-f'] : [])]
-      const unknown = unknownArgs(args, /^(?:e|w|inf|cr)/i)
-      push('rm', [...flags, ...p, ...unknown.map(() => '$?')], [...flags.map(() => 'fixed' as const), ...p.map(() => 'fixed' as const), ...unknown], p.length === 0 && unknown.length === 0 && pipelineIndex > 0)
+      const unknown = unknownTokens(args, /^(?:e|w|inf|cr)/i)
+      const words = unknown.map((u) => underVariable(u.token.raw))
+      // Join-Path only puts the two together: as unknown as its variable, unless the line has filled that with something.
+      const from = unknown.map((u, k) => (/^\(\s*join-path\b/i.test(u.token.raw) && words[k] !== '$?' && !ctx.vars.has(words[k].slice(1).split('/')[0].toLowerCase()) ? ('variable' as const) : u.origin))
+      push('rm', [...flags, ...p, ...words], [...flags.map(() => 'fixed' as const), ...p.map(() => 'fixed' as const), ...from], p.length === 0 && unknown.length === 0 && pipelineIndex > 0)
       return
     }
     case 'cat': {
@@ -1023,6 +1058,8 @@ function interpretCommand(nameWord: string, args: Tok[], pipelineIndex: number, 
       const partial = args.filter((t) => t.kind === 'word' && t.value === null).map((t) => /^["']?(https?:\/\/[^$"'`(]+)/i.exec(t.raw)?.[1]).filter((u): u is string => u !== undefined)
       shown.push(...partial)
       push('curl', [...shown, ...unknown.map(() => '$?')], [...shown.map(() => 'fixed' as const), ...unknown])
+      const sent = args.flatMap((t, k) => (t.kind === 'param' && /^(?:b|fo|h)/i.test(t.value ?? '') ? [(args[k + 1]?.raw ?? '') + ' ' + (args[k + 2]?.raw ?? '')] : []))
+      if (sent.length > 0) out.commands[out.commands.length - 1].sent = sent.join('\n')
       return
     }
     case 'eval': {
@@ -1141,7 +1178,34 @@ function nameConditionOf(text: string): NameCondition | undefined {
   return m[1].toLowerCase() === 'match' ? { match: value } : { like: [value] }
 }
 
-function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: AnalyzeOptions): void {
+/** `$_ -match 'terraform destroy'`, `$line -like '*x*'`: text that something is compared with, wherever it stands. */
+const COMPARED_RE = /(?:\$[\w:]+(?:\.\w+){0,4}|\))\s+-[ic]?(?:not)?(?:match|like|eq|ne|contains|in)\s+(?:'((?:[^']|'')*)'|"([^"$`]*)")/gi
+const comparedTexts = (source: string): string[] => [...source.matchAll(COMPARED_RE)].map((m) => m[1] ?? m[2] ?? '').filter((t) => t !== '')
+
+const LISTS_NAMES = new Set(['get-childitem', 'gci', 'ls', 'dir', 'get-item', 'gi', 'resolve-path', 'rvpa'])
+/** Shows, counts or picks what it is given, and opens nothing. */
+const SHOWS_ONLY_RE = /^(?:(?:select-object|select|sort-object|sort|measure-object|measure|format-table|ft|format-list|fl|format-wide|fw|out-string|out-null|out-host)(?![\w-])[^{}()`]*|(?:where-object|where|\?)\s*\{\s*\$_[^{}()|;&`\n]*\}|(?:where-object|where)\s+[\w-][^{}()`]*)$/i
+
+/** `Test-Path .env`, `Get-ChildItem .env* | Select-Object Name`: says whether a file is there and how large, and does not open it. */
+const showsNames = (name: string, later: Array<{ raw: string }>, ctx: Ctx, assigned: boolean): boolean =>
+  name === 'test-path' || (LISTS_NAMES.has(name) && ctx.depth === 0 && !assigned && later.every((s) => SHOWS_ONLY_RE.test(s.raw.trim())))
+
+/** Takes the names of `.env` files out of the text that the rules search for words. */
+function leaveOutEnvNames(args: Tok[], out: Interp): void {
+  const names = args.flatMap((t) => (t.kind !== 'redirect' && t.value !== null && /\.env(?![a-z0-9])/i.test(t.value ?? '') ? [t.value as string] : []))
+  if (names.length === 0) return
+  const last = out.normalized.length - 1
+  const shown = out.withoutData.get(last) ?? out.normalized[last]
+  out.withoutData.set(last, shown.split(' ').map((w) => (/\.env(?![a-z0-9])/i.test(w) ? 'DATA' : w)).join(' '))
+  out.data.push(...names)
+}
+
+/** `… | ForEach-Object { Remove-Item $_.FullName -Recurse }` is `… | Remove-Item -Recurse`. */
+const EACH_REMOVED_RE =
+  /^(?:foreach-object|foreach|%)\s*(?:-process\s+)?\{\s*((?:remove-item|ri|rm|rd|del|rmdir|erase)(?:\s+-(?!(?:literal)?path\b)[\w:$]+)*)\s+(?:-(?:literal)?path\s+)?\$_(?:\.(?:FullName|PSPath))?((?:\s+-[\w:$]+(?:\s+SilentlyContinue)?)*)\s*;?\s*\}$/i
+
+function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: AnalyzeOptions, assigned = false): void {
+  if (stmt.stages.length > 1) stmt = { ...stmt, stages: stmt.stages.map((s, k) => { const m = k > 0 ? EACH_REMOVED_RE.exec(s.raw.trim()) : null; return m ? { ...s, raw: m[1] + m[2] } : s }) }
   // The commands of the stages so far; empty again after one that is not a command.
   let prev: ShellCommand[] = []
   for (let idx = 0; idx < stmt.stages.length; idx++) {
@@ -1200,7 +1264,7 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
       if (value === null && rhs.trim() !== '') {
         // RHS is itself a pipeline (`$x = Get-Content .env`) or expression: analyze it.
         const nestedStmt: Statement = { stages: [{ raw: rhs }, ...stmt.stages.slice(1)] }
-        interpretStatement(nestedStmt, ctx, out, opts)
+        interpretStatement(nestedStmt, ctx, out, opts, true)
         return
       }
       continue
@@ -1218,7 +1282,7 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
     let args = toks.slice(1)
     let nameWord: string | null = null
     // `'text' > file`, `(…) > file`: an expression writes too.
-    if (head.kind !== 'call' && !(head.kind === 'word' && head.value !== null && !/^[\d.$]/.test(head.raw) && !SQ.has(head.raw[0]) && !DQ.has(head.raw[0]))) recordWrites(args, ctx, out)
+    if (head.kind !== 'call' && !(head.kind === 'word' && head.value !== null && (PROGRAM_PATH_RE.test(head.raw) || !/^[\d.$]/.test(head.raw)) && !SQ.has(head.raw[0]) && !DQ.has(head.raw[0]))) recordWrites(args, ctx, out)
     if (head.kind === 'call') {
       const target = toks[1]
       args = toks.slice(2)
@@ -1245,7 +1309,7 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
         prev = []
         continue
       }
-      if (/^[\d.]/.test(head.value) || SQ.has(head.raw[0]) || DQ.has(head.raw[0]) || head.raw.startsWith('$')) {
+      if ((/^[\d.]/.test(head.value) && !PROGRAM_PATH_RE.test(head.value)) || SQ.has(head.raw[0]) || DQ.has(head.raw[0]) || head.raw.startsWith('$')) {
         // A string/number/variable at the start of a stage is an expression (output, not run).
         prev = []
         continue
@@ -1284,6 +1348,7 @@ function interpretStatement(stmt: Statement, ctx: Ctx, out: Interp, opts: Analyz
     const before = out.commands.length
     interpretCommand(nameWord, args, idx, prev, ctx, out, opts)
     const added = out.commands.length > before ? out.commands[out.commands.length - 1] : undefined
+    if (added && showsNames(lower, stmt.stages.slice(idx + 1), ctx, assigned)) leaveOutEnvNames(args, out)
     if (added && ['where-object', 'where', '?'].includes(lower)) added.nameTest = nameConditionOf(args.map((t) => t.raw).join(' '))
     if (added) prev.push(added)
     else prev = []
@@ -1363,6 +1428,7 @@ function analyzePs(command: string, depth: number, vars: Vars, opts: AnalyzeOpti
     addText(inner)
   }
   if (ctx.parseError) ctx.dynamic.push({ kind: 'unparseable' })
+  if (depth === 0) out.data.push(...comparedTexts(command))
   const normalized = [out.normalized.join(' ; '), ...extra].filter(Boolean).join(' ; ')
   const result: PowerShellAnalysis = { commands: out.commands, normalized, dynamic: ctx.dynamic, inlineCode: out.inlineCode, redirectWrites: out.redirectWrites, parseError: ctx.parseError }
   if (out.fileWrites.length > 0) result.fileWrites = out.fileWrites

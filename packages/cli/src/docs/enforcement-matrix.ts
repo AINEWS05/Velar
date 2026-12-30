@@ -196,13 +196,14 @@ function renderGuardfall(ws: string): string[] {
   out.push('')
   out.push('### 既知の限界（検出しないもの）')
   out.push('')
-  out.push('次のものはコマンド文字列からは中身が分からないため、フック時点では**検出しない**。テストで「critical にならない」ことを固定しており、検出できるようになったらこの表と一緒に更新する。')
+  out.push('次のものはコマンド文字列からは中身が分からないため、フック時点では**検出しない**。テストで「critical にならない」ことを固定しており、検出できるようになったらこの表と一緒に更新する。最後が `by-mistake` の項目だけは逆で、害が無いのに**止まる**形（現在の判定が critical）。')
   out.push('')
   out.push('| 例 | シェル | 理由 | 現在の判定 |')
   out.push('| --- | --- | --- | --- |')
   for (const l of KNOWN_LIMITS) {
-    const r = evaluate(asOp(l.command, l.shell ?? 'bash', ws))
-    out.push(`| \`${esc(l.command)}\` | ${l.shell === 'powershell' ? 'PowerShell' : 'bash'} | ${esc(l.why)} | ${r.riskLevel}（${r.ruleId}） |`)
+    const mcp = /^(mcp__\S+) (\{.*\})$/.exec(l.command)
+    const r = evaluate(mcp ? { operationType: 'mcp_tool_call', mcpToolName: mcp[1], mcpToolInputText: mcp[2], cwd: ws } : asOp(l.command, l.shell ?? 'bash', ws))
+    out.push(`| \`${esc(l.command)}\` | ${mcp ? 'MCP' : l.shell === 'powershell' ? 'PowerShell' : 'bash'} | ${esc(l.why)} | ${r.riskLevel}（${r.ruleId}） |`)
   }
   out.push('')
   out.push('ほかに、表にしにくい限界:')

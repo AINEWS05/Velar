@@ -72,7 +72,7 @@ export function classifyCodexPayload(raw: unknown): ClassifiedCodexPayload {
   const command = asString(toolInput.command)
 
   if (toolName === 'apply_patch') {
-    const patchOperations: NormalizedOperation[] = extractApplyPatchPaths(command).map((p) => ({ operationType: 'file_write', path: p }))
+    const patchOperations: NormalizedOperation[] = extractApplyPatchPaths(command).map((p) => ({ operationType: 'file_write', path: p, cwd }))
     return { operation: patchOperations[0] ?? { operationType: 'file_write' }, patchOperations, cwd, codexToolName: toolName }
   }
   // On Windows Codex may run PowerShell (native) or bash (WSL): judge both ('auto').

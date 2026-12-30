@@ -6,7 +6,8 @@ import { LEGACY_VENDORED_CLI_ENTRY_RE, CLI_PACKAGE, LEGACY_CLI_PACKAGE } from '.
 
 import path from 'node:path'
 import { parseFlag } from '../argv'
-import { setUpLanguage } from '../language'
+import { keepOutOfGit, settleGitExclude } from '../git-exclude'
+import { chooseLanguage, setUpLanguage } from '../language'
 export { parseFlag }
 
 export function parseCursorScope(argv: string[]): CursorScope | null {
@@ -50,6 +51,7 @@ export async function cursorInitCommand(argv: string[], options: CursorInitOptio
     console.log('  Events: beforeShellExecution, beforeMCPExecution, beforeReadFile, preToolUse, subagentStart')
     console.log('  Every entry is failClosed: if Velar crashes or times out, Cursor DENIES the action.')
     if (scope === 'project') {
+      keepOutOfGit(options.cwd ?? process.cwd(), chooseLanguage().language)
       console.log('')
       console.log('⚠ This hooks.json contains an absolute path to Velar on THIS machine. Do not commit it:')
       console.log('  Cursor cloud agents load the repository\'s .cursor/hooks.json, cannot find Velar there, and —')
@@ -78,6 +80,7 @@ export function cursorUninstallCommand(argv: string[], options: { cwd?: string; 
     console.error(`✖ ${result.refusedReason}`)
     return 1
   }
+  if (scope === 'project') settleGitExclude(options.cwd ?? process.cwd())
   if (!result.removed) console.log('✔ Nothing to remove — no Velar entries in Cursor hooks.json.')
   if (result.restoredOriginal) console.log('✔ Restored the pre-Velar hooks.json byte-for-byte.')
   if (result.deletedHooksFile) console.log('✔ Deleted hooks.json (Velar had created it and nothing else was added).')

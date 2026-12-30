@@ -7,6 +7,7 @@ providePowerShellModule(powerShellAnalysis)
 // The same for the parts in src/on-demand.ts.
 import * as envWildcard from '../src/env-wildcard'
 import * as hooksOff from '../src/hooks-off'
+import * as policyFile from '../src/policy-file'
 import { provideOnDemandModules } from '../src/on-demand'
 
-provideOnDemandModules({ hooksOff, envWildcard })
+provideOnDemandModules({ hooksOff, envWildcard, policyFile })

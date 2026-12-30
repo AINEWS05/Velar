@@ -27,7 +27,7 @@ const README = [`${PUBLIC}README.md`, `${PUBLIC}README.ja.md`]
 const DOCS = ['what-it-stops', 'measured', 'data', 'limits', 'moving'].flatMap((d) => [`${PUBLIC}docs/${d}.md`, `${PUBLIC}docs/${d}.ja.md`])
 const MEASURED = DOCS.filter((f) => f.includes('/measured.'))
 const LIMITS = DOCS.filter((f) => f.includes('/limits.'))
-const SITE = isMonorepo ? ['', 'en/', 'about/', 'beta/', 'pricing/', 'security/', 'trust/'].map((p) => `apps/web/app/${p}page.tsx`) : []
+const SITE = isMonorepo ? ['', 'en/', 'about/', 'pricing/', 'security/', 'trust/'].map((p) => `apps/web/app/${p}page.tsx`) : []
 const TEXTS = [...PACKAGES.flatMap((p) => [`packages/${p}/README.md`, `packages/${p}/package.json`]), ...README, ...DOCS, ...SITE]
 
 type Texts = Record<string, string>
@@ -145,8 +145,8 @@ describe('number of rules', () => {
 
 const VERSION = json('packages/cli/package.json').version
 const plain = (v: string) => v.split('-')[0]
-/** Released versions of a CHANGELOG, newest first. `## Unreleased` may stand above them. */
-const released = (p: string) => [...read(`packages/${p}/CHANGELOG.md`).matchAll(/^## (.+)$/gm)].map((m) => m[1].trim()).filter((v) => !/^\[?unreleased\]?$/i.test(v))
+/** Released versions of a CHANGELOG, newest first. `## Unreleased` or `## 0.8.0 (unreleased)` may stand above them. */
+const released = (p: string) => [...read(`packages/${p}/CHANGELOG.md`).matchAll(/^## (.+)$/gm)].map((m) => m[1].trim()).filter((v) => !/\bunreleased\b/i.test(v))
 const older = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) < 0
 
 describe('version', () => {

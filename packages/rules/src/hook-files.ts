@@ -31,6 +31,15 @@ const HOOK_FILES = [
   '.grok/config.toml',
 ].map((f) => f.split('/'))
 
+/** The last name of a word, when it is plain text: no wildcard, no variable, not `..`. */
+const LAST_NAME_RE = /(?:^|\/)(?!\.{1,2}$)([\w.@:+=,-]+)$/
+const HOOK_NAMES: ReadonlySet<string> = new Set(HOOK_FILES.flat())
+/** Whatever stands in front of it, a word that ends in another name holds no hook. Most words of most lines do. */
+const endsElsewhere = (word: string): boolean => {
+  const last = LAST_NAME_RE.exec(word)
+  return last !== null && !HOOK_NAMES.has(last[1].toLowerCase())
+}
+
 const HOME_RE = /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+|[A-Za-z]:\/Users\/[^/]+)$/i
 const PROJECT_RE = /^(?:\$\{?CLAUDE_PROJECT_DIR\}?|\$VELAR_REPO_ROOT|\.|\.\.(?:\/\.\.)*)?$/
 
@@ -58,7 +67,7 @@ function holdsHook(place: string, cwd: string | undefined): 'file' | 'folder' | 
 }
 
 /** What a command deletes or moves away. */
-function removed(c: ShellCommand): string[] {
+export function removed(c: ShellCommand): string[] {
   if (['rm', 'rmdir', 'unlink', 'shred', 'trash', 'trash-put'].includes(c.name)) return positionals(c.argv)
   if (c.name === 'mv') return positionals(c.argv).slice(0, -1)
   if (c.name === 'git') {
@@ -76,7 +85,7 @@ const FOLDER_IN_PROGRAM_RE = /['"`](?:\.\/)?(?:\.claude|\.codex|\.cursor|\.grok(
 export function takesHookAway(op: NormalizedOperation, own: readonly RegExp[]): boolean {
   const a = shellAnalysisOf(op)
   if (!a) return false
-  const at = (word: string, dir: string | null | undefined) => (dir === null ? null : holdsHook(placeOf(word, dir, op.cwd), op.cwd))
+  const at = (word: string, dir: string | null | undefined) => (dir === null || endsElsewhere(word) ? null : holdsHook(placeOf(word, dir, op.cwd), op.cwd))
   if (a.fileWrites?.some((w) => at(w.path, w.dir) === 'file')) return true
   if (a.inlineCode.some(({ code }) => REMOVES_RE.test(code) && FOLDER_IN_PROGRAM_RE.test(code))) return true
   return a.commands.some((c) => {

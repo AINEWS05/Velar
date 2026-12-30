@@ -1,15 +1,17 @@
 import path from 'node:path'
 import { CODEX_MEASURED } from '@usevelar/shared'
 import { statusOf } from '../agents'
-import { CODEX_HOOK_TIMEOUT, isVelarCodexHookHandler, runCodexInit } from '../codex-hooks-merge'
-import { codexNextStep } from '../codex-next-step'
-import { CODEX_MIN_ON_FAILURE, readCodexHookTrust } from '../codex-version'
+import { CODEX_HOOK_TIMEOUT, runCodexInit } from '../codex-hooks-merge'
+import { codexLeftToDo } from '../codex-next-step'
+import { CODEX_MIN_ON_FAILURE } from '../codex-version'
 import { findLegacyHookFiles, legacyReplacedNotice } from '../legacy-package'
 import { runHookSelfTest, type HookSelfTestTarget } from '../hook-selftest'
 import { readInstallReceipt, CODEX_RECEIPT_FILE_NAME } from '../install-receipt'
 import { loadConfig } from '../config'
 import { setUpLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
+import { keepOutOfGit } from '../git-exclude'
+import { summaryIsOn, setUpSummary } from '../turn-setting'
 
 const CODEX_FILE = '.codex/hooks.json'
 
@@ -34,7 +36,7 @@ const CODEX_FILE = '.codex/hooks.json'
  */
 export async function codexInitCommand(cwd: string = process.cwd(), argv: string[] = []): Promise<number> {
   const language = setUpLanguage(argv)
-  if (!language) return 1
+  if (!language || !setUpSummary(argv, cwd, language)) return 1
   try {
     const legacyBefore = findLegacyHookFiles(cwd)
     const result = runCodexInit(cwd)
@@ -53,6 +55,7 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     }
     console.log(`✔ Local event log ready at ${path.join(result.velarDir, 'events.jsonl')}`)
     console.log(`✔ Install receipt written to ${result.receiptPath}`)
+    keepOutOfGit(cwd, language)
 
     const receipt = readInstallReceipt(result.velarDir, CODEX_RECEIPT_FILE_NAME)
     const selfTestOk = (() => {
@@ -92,7 +95,11 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     console.log('')
     if (statusOf('codex') !== 'GA') console.log('Codex support is Preview: whether Codex honours a block depends on its version and your OS.')
     console.log(`Measured with ${CODEX_MEASURED}: Bash commands, file writes and MCP calls are blocked. Codex 0.144.6 on Windows ran Bash commands although the hook said no. Other versions and systems are not measured.`)
-    console.log('There are two hooks: one before an operation, and one after a command, which hides keys and passwords in its output from the AI.')
+    console.log(
+      summaryIsOn(cwd)
+        ? 'There are three hooks: one before an operation, one after a command, which hides keys and passwords in its output from the AI, and one at the end of a reply, which tells you what was stopped and hidden.'
+        : 'There are two hooks: one before an operation, and one after a command, which hides keys and passwords in its output from the AI.',
+    )
     console.log(`${CODEX_FILE} holds a path of THIS machine. Do not commit it.`)
 
     if (selfTestOk) {
@@ -102,8 +109,8 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     }
 
     // The last thing on the screen, and the only thing to do. Codex is asked only about a hook that has not just been written.
-    const trust = result.alreadyInstalled ? await readCodexHookTrust(cwd, isVelarCodexHookHandler) : 'untrusted'
-    if (trust !== 'trusted' && trust !== 'managed') console.log(codexNextStep(language))
+    const next = await codexLeftToDo(cwd, result, language)
+    if (next) console.log(next)
     return selfTestOk ? 0 : 1
   } catch (err) {
     console.error(`✖ velar codex-init failed: ${err instanceof Error ? err.message : String(err)}`)

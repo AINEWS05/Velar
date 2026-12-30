@@ -21,6 +21,7 @@ const HELP: Array<[command: string, lines: string[]]> = [
     '  velar init                     Install the hook for each agent found on this computer (Claude Code, Codex CLI, Copilot CLI, Grok Build) and self-test (no browser, no network, no questions)',
     '                                    --target claude-code|codex|copilot|grok  only that one',
     '                                    --lang ja|en      language of the reasons for stopped operations (all agents)',
+    '                                    --summary on|off  one to three lines at the end of a reply: what was stopped and hidden (this project; default on)',
     '                                    --token/--org-id  save a token for the dashboard as well (CI/scripted use; --api-url for another server)',
     '                                    --manual          changes nothing (older scripts have it)',
     '  velar init --target cursor     Install Velar into .cursor/hooks.json, for Grok Build Agents Window, formerly Cursor (--scope project|user, default project)',
@@ -46,6 +47,10 @@ const HELP: Array<[command: string, lines: string[]]> = [
     '                                    --check <number>  is the record with the check number of an earlier report still there?',
   ]],
   ['explain', ['  velar explain "<command>"      Which rule a command meets, why, and what to do instead (nothing is run; --json)']],
+  ['policy', [
+    '  velar policy check             Read velar.yaml, the rules and exceptions of this project: mistakes, what has ended, lines without effect',
+    '  velar policy trust             Put its exceptions into effect, once for each change of the file (typed by a person in a terminal, not by an agent)',
+  ]],
   ['uninstall', [
     '  velar uninstall                Remove everything `velar init` added to this project (run by a person, not by an agent)',
     '  velar uninstall --target copilot|grok   Remove only the hook of that agent',
@@ -58,7 +63,7 @@ const HELP: Array<[command: string, lines: string[]]> = [
   ['debug', ['  velar debug cursor on|show|off Temporarily record the SHAPE (key names/types only) of Cursor hook inputs (on: --minutes <number>)']],
   ['run', ['  velar run claude [...]         Launch Claude Code with Velar enabled; what follows is given to Claude Code']],
   ['codex-init', [
-    '  velar codex-init               The same as velar init --target codex (--lang ja|en)',
+    '  velar codex-init               The same as velar init --target codex (--lang ja|en, --summary on|off)',
     '  velar codex-init --emit-policy [--profile safe|dev] [--out <file>]  Write Codex rules generated from Velar rules and show the proposed config.toml (writes no Codex config)',
   ]],
   ['statusline', [
@@ -66,10 +71,13 @@ const HELP: Array<[command: string, lines: string[]]> = [
     '                                    --force  overwrite an existing non-Velar statusLine',
     '  velar statusline               (internal) Invoked by Claude Code to draw it',
   ]],
+  ['version', ['  velar version                  The version, and nothing else (also --version and -v)']],
   ['hook', [
     '  velar hook pre-tool-use        (internal) Invoked by Claude Code, Copilot CLI and Grok Build before a tool call',
     '  velar hook post-tool-use       (internal) Invoked by Claude Code, Copilot CLI and Grok Build after a command (hides keys and passwords in its output from the model)',
     '  velar hook session-end         (internal) Invoked by Claude Code at the end of a session (says how many operations were not seen)',
+    '  velar hook turn-end            (internal) Invoked by Claude Code, Copilot CLI and Grok Build at the end of a reply (says what was stopped and hidden)',
+    '  velar hook codex-turn-end      (internal) Invoked by Codex CLI at the end of a reply',
     '  velar hook codex-pre-tool-use  (internal) Invoked by Codex CLI as a PreToolUse hook',
     '  velar hook codex-post-tool-use (internal) Invoked by Codex CLI after a command (hides keys and passwords in its output from the model)',
     '  velar hook cursor <event>      (internal) Invoked by Cursor hooks.json',
@@ -96,10 +104,10 @@ export function formOf(argv: string[]): Form | null {
   switch (command) {
     case 'init':
       if (target === 'cursor') return { valued: ['--target', '--scope', '--lang'] }
-      if (target === 'codex' || target === 'copilot' || target === 'grok') return { valued: ['--target', '--lang'] }
-      return { valued: ['--target', '--lang', '--token', '--org-id', '--api-url'], plain: ['--manual'] }
+      if (target === 'codex' || target === 'copilot' || target === 'grok') return { valued: ['--target', '--lang', '--summary'] }
+      return { valued: ['--target', '--lang', '--summary', '--token', '--org-id', '--api-url'], plain: ['--manual'] }
     case 'codex-init':
-      return argv.includes('--emit-policy') ? { valued: ['--profile', '--out'], plain: ['--emit-policy'] } : { valued: ['--lang'] }
+      return argv.includes('--emit-policy') ? { valued: ['--profile', '--out'], plain: ['--emit-policy'] } : { valued: ['--lang', '--summary'] }
     case 'uninstall':
       return { valued: target === 'cursor' ? ['--target', '--scope'] : ['--target'] }
     case 'login':
@@ -116,7 +124,10 @@ export function formOf(argv: string[]): Form | null {
       return { valued: ['--days', '--from', '--to', '--lang', '--out', '--check'] }
     case 'doctor':
     case 'demo':
+    case 'version':
       return {}
+    case 'policy':
+      return sub === 'check' || sub === 'trust' ? { words: 1 } : null
     case 'debug':
       return sub === 'cursor' ? { valued: third === 'on' ? ['--minutes'] : [], words: 2 } : null
     case 'statusline':

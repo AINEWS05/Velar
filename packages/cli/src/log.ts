@@ -20,8 +20,10 @@ export function appendVelarEvent(
     riskLevel: RiskLevel
     decision: Decision
     approvalMethod: ApprovalMethod
+    /** The rule that an exception in velar.yaml took out. */
+    exception?: string
   },
 ): void {
-  // With a link to the line before (record-chain.ts), and nothing else added.
-  appendRecord(path.join(velarDir, 'events.jsonl'), buildVelarEvent(params))
+  // With a link to the line before (record-chain.ts), and nothing else added than the name of that rule.
+  appendRecord(path.join(velarDir, 'events.jsonl'), { ...buildVelarEvent(params), ...(params.exception ? { exception: params.exception } : {}) })
 }

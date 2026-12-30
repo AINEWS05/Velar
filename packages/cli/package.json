@@ -1,6 +1,6 @@
 {
   "name": "@usevelar/cli",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code, Codex CLI, GitHub Copilot CLI and Grok Build; Agents Window, formerly Cursor (planned).",
   "license": "MIT",
   "author": "Velar",
@@ -61,5 +61,19 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "velar": {
+    "changes": {
+      "ja": [
+        "返事の終わりに、止めたものと隠したものを1〜3行で出します(切るには velar init --summary off)。",
+        "止めた理由に、代わりに何をしたかを最後に1行で伝えるようAIに頼む文を足しました。",
+        "接続した時に、送るもの・送らないもの・送り先・外し方を出します。"
+      ],
+      "en": [
+        "At the end of a reply, one to three lines say what was stopped and hidden (velar init --summary off to stop this).",
+        "The reason for a stop also asks the AI to say, in one line at the end, what it did instead.",
+        "When connected, init and login say what is sent, what never is, where to, and how to disconnect."
+      ]
+    }
   }
 }

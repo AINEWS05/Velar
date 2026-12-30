@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { asksForHelp, parseFlag } from './argv'
+// First, so that it holds for every file after it.
+import './compile-cache'
+import { asksForHelp, asksForVersion, parseFlag } from './argv'
 import { stubZodLocales } from './zod-locales-stub'
 import { installHookFailClosed } from './hook-fail-closed'
 import { emitCodexDeny } from './codex-deny'
@@ -28,6 +30,10 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (asksForVersion(argv)) {
+    console.log((await import('./cli-version')).ownCliVersion())
+    return 0
+  }
   if (cmd === 'login') {
     return (await import('./commands/login')).loginCommand(argv.slice(1))
   }
@@ -80,7 +86,14 @@ export async function main(argv: string[]): Promise<number> {
     return (await import('./commands/demo')).demoCommand()
   }
   if (cmd === 'explain') {
-    return (await import('./commands/explain')).explainCommand(argv.slice(1))
+    const policy = (await import('./policy')).loadPolicy(process.cwd())
+    const { activeLines } = await import('./policy-text')
+    return (await import('./commands/explain')).explainCommand(argv.slice(1), { policy, active: (language) => activeLines(policy, language) })
+  }
+  if (cmd === 'policy') {
+    if (sub === 'check' || sub === 'trust') return (await import('./commands/policy')).policyCommand(argv.slice(1))
+    console.error((await import('./command-line')).answerInstead(['policy', '--help'])!.text)
+    return 1
   }
   if (cmd === 'uninstall' && parseFlag(argv, 'target') === 'cursor') {
     return (await import('./commands/cursor-init')).cursorUninstallCommand(argv.slice(1), { cwd: process.cwd() })
@@ -120,6 +133,12 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'hook' && sub === 'session-end') {
     return (await import('./commands/hook-session-end')).hookSessionEndCommand()
+  }
+  if (cmd === 'hook' && (sub === 'turn-end' || sub === 'codex-turn-end')) {
+    const { hookTurnEndCommand, TURN_END_WITHIN_MS } = await import('./commands/hook-turn-end')
+    // Input that never ends, for one. The reply is there already, so nothing is said about it.
+    setTimeout(() => process.exit(0), TURN_END_WITHIN_MS).unref()
+    return hookTurnEndCommand(sub === 'codex-turn-end' ? { host: 'codex' } : {})
   }
   if (cmd === 'hook' && sub === 'codex-pre-tool-use') {
     return (await import('./commands/hook-codex-pre-tool-use')).hookCodexPreToolUseCommand()
