@@ -63,6 +63,10 @@ console.log(`--   this disk ${same ? 'does not tell' : 'tells'} .ENV from .env`)
 if (same) for (const [name, input] of [['Bash', { command: 'cat .ENV' }], ['Read', { file_path: path.join(project, '.ENV') }], ['Write', { file_path: path.join(project, '.Claude', 'settings.json'), content: '{}' }]])
   say(ask('/bin/sh', input, name).code === 2, `${name} ${input.command ?? path.relative(project, input.file_path)} is stopped`)
 
+// On a Mac /home belongs to the automounter, and looking into it may be slow.
+const middle = (command) => [1, 2, 3, 4, 5].map(() => ask('/bin/sh', { command }).ms).sort((x, y) => x - y)[2]
+console.log(`--   a command that names /home/... takes ${Math.round(middle('docker run -v "$PWD":/home/node/app node:24 npm test'))} ms, the same with /srv/... ${Math.round(middle('docker run -v "$PWD":/srv/node/app node:24 npm test'))} ms`)
+
 const test = velar('test')
 say(test.code === 0, 'velar test')
 if (test.code !== 0) console.log(test.out)

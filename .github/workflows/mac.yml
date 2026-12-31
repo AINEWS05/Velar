@@ -11,7 +11,7 @@ on:
     - cron: '37 20 * * 0'
   push:
     branches: [main]
-    paths: ['.github/workflows/mac.yml', '.github/mac-check.mjs', 'packages/**']
+    paths: ['.github/workflows/mac.yml', '.github/mac-*.mjs', 'packages/**']
 
 permissions:
   contents: read
@@ -41,6 +41,9 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: node .github/mac-check.mjs latest
+      # The real Claude Code with a stand-in model on this computer. No key, nothing sent.
+      - run: node .github/mac-agent.mjs
+        if: ${{ !cancelled() }}
 
   tests:
     name: Build and test
@@ -57,6 +60,14 @@ jobs:
         with:
           node-version: 24.24.0
           package-manager-cache: false
+      # The tests use /home/u/proj, a folder that is not there. On a Mac the
+      # automounter answers for /home, and slowly: 80 times the time of Linux.
+      - name: Make /home an ordinary path
+        run: |
+          time (for i in $(seq 20); do stat /home/u/proj 2>/dev/null || true; done)
+          sudo sed -i '' -e 's|^/home|#/home|' /etc/auto_master
+          sudo automount -vc
+          time (for i in $(seq 20); do stat /home/u/proj 2>/dev/null || true; done)
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
