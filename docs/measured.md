@@ -2,6 +2,8 @@
 
 [日本語](./measured.ja.md) · [Back to the README](../README.md)
 
+Velar 0.8.1, 2027-01-02: its rules are those of 0.8.0 with two differences. `init` of 0.8.0 is stopped too, and on Windows `docker run -v /a:/b` goes through when the computer has no drive A. These numbers were not measured again.
+
 Velar 0.8.0 before its release, 2026-12-30, Linux (WSL2), Node.js 24.24.0. What names another version was measured with that one. What says another day was measured on that day, with 0.7.0 before its release; since then many rules have changed, in 0.7.2 and in 0.8.0.
 
 | Question | Result |

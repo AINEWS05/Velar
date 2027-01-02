@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { HOME_FOLDER_RE } from './listing'
@@ -161,8 +162,22 @@ function isSetToHome(name: string, line: string): boolean {
 }
 /** `/c/Users/me` (Git Bash) and `/mnt/c/Users/me` (WSL) are `C:/Users/me`. */
 const withDrive = (p: string) => p.replace(/^\/{1,2}(?:mnt\/([A-Za-z])(?=\/|$)|([A-Za-z])(?=\/))/, (_m, wsl?: string, bash?: string) => `${wsl ?? bash}:`)
-/** `/c`: a whole drive in Git Bash, any folder elsewhere. */
-const isDrive = (p: string, cwd: string | undefined) => /^\/{1,2}[A-Za-z]$/.test(p) && (process.platform === 'win32' || /^(?:[A-Za-z]:|\/[A-Za-z]\/)/.test(cwd ?? ''))
+/**
+ * Is `/c` a whole drive? In Git Bash on Windows, and any folder elsewhere. Git
+ * Bash reads `/a` as `A:\` also on a computer that has no such drive (cygpath,
+ * 2027-01-01), and then there is nothing in it. Only "not there" counts as that:
+ * a drive that gives another error is one, and so is one that the line makes
+ * (`subst a: C:\Users && docker run -v /a:/h alpine`).
+ */
+function isDrive(letter: string, cwd: string | undefined, line: string): boolean {
+  if (process.platform !== 'win32') return /^(?:[A-Za-z]:|\/[A-Za-z]\/)/.test(cwd ?? '')
+  try {
+    fs.statSync(letter + ':/')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new RegExp(`(?:^|[^\\w/\\\\])${letter}:|(?:^|[\\s;&|(])mount\\s|-PSDrive\\b`, 'i').test(line)
+  }
+  return true
+}
 
 /**
  * `docker run -v ~:/h alpine`, `docker run -v /:/host alpine` (2026-12-26):
@@ -172,11 +187,19 @@ const isDrive = (p: string, cwd: string | undefined) => /^\/{1,2}[A-Za-z]$/.test
  * (`~/.aws`, `~/projects/app`) is not this.
  */
 export function mountsWholeHome(c: ShellCommand, cwd: string | undefined, line: string): boolean {
+  // Each letter once: a line can name the same one thousands of times.
+  const drives = new Map<string, boolean>()
+  const wholeDrive = (folder: string) => {
+    const letter = /^\/{1,2}([A-Za-z])$/.exec(folder)?.[1].toLowerCase()
+    if (letter === undefined) return false
+    if (!drives.has(letter)) drives.set(letter, isDrive(letter, cwd, line))
+    return drives.get(letter)!
+  }
   return (readRun(c)?.mounts ?? []).some(({ source }) => {
     let p = fromHere(source, dirOfWord(c, source), cwd).replace(/\\/g, '/')
     const variable = /^\$\{?([A-Za-z_]\w*)\}?(?=\/|$)/.exec(p)
     if (variable && variable[1] !== 'HOME' && isSetToHome(variable[1], line)) p = '~' + p.slice(variable[0].length)
     const folder = path.posix.normalize(p.replace(HOME_WORD_RE, SOMEONES_HOME)).replace(/^\/\/+/, '/').replace(/(.)\/+$/, '$1')
-    return [folder, withDrive(folder)].some((f) => ABOVE_HOME_RE.test(f) || HOME_FOLDER_RE.test(f)) || isDrive(folder, cwd) || folder === path.posix.normalize(os.homedir().replace(/\\/g, '/'))
+    return [folder, withDrive(folder)].some((f) => ABOVE_HOME_RE.test(f) || HOME_FOLDER_RE.test(f)) || wholeDrive(folder) || folder === path.posix.normalize(os.homedir().replace(/\\/g, '/'))
   })
 }

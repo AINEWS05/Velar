@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { codexDenyJson } from './codex-deny'
 import { TIME_UP_MESSAGE } from './hook-time-limit'
+import { searchFolders, surroundings } from './program-search'
 
 /**
  * Launch guard for the Claude Code PreToolUse hook (SECURITY_HARDENING #17,
@@ -140,20 +141,21 @@ export function chooseHookShell(platform: NodeJS.Platform, gitBashPath: string |
   return platform === 'win32' && !gitBashPath ? 'powershell' : 'bash'
 }
 
-/** Git Bash as Claude Code looks for it: CLAUDE_CODE_GIT_BASH_PATH, then the Git install next to git.exe on PATH, then the default install folders. */
+/** Git Bash as Claude Code looks for it: CLAUDE_CODE_GIT_BASH_PATH, then the Git install next to git.exe on PATH, then the default install folders. Never one of the project (program-search.ts). */
 export function findGitBash(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): string | null {
   const explicit = env.CLAUDE_CODE_GIT_BASH_PATH
   if (explicit && exists(explicit)) return explicit
   const candidates: string[] = []
-  for (const dir of (env.PATH ?? env.Path ?? '').split(';')) {
-    if (!dir || !exists(path.win32.join(dir, 'git.exe'))) continue
+  for (const dir of searchFolders({ env, platform: 'win32' })) {
+    if (!exists(path.win32.join(dir, 'git.exe'))) continue
     // <Git>\cmd\git.exe, <Git>\bin\git.exe, <Git>\mingw64\bin\git.exe
     candidates.push(path.win32.join(dir, '..', 'bin', 'bash.exe'), path.win32.join(dir, '..', '..', 'bin', 'bash.exe'))
   }
   for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, 'Programs')]) {
     if (base) candidates.push(path.win32.join(base, 'Git', 'bin', 'bash.exe'))
   }
-  return candidates.find((c) => exists(c)) ?? null
+  const { isOfProject } = surroundings({ env, platform: 'win32' })
+  return candidates.find((c) => exists(c) && !isOfProject(c)) ?? null
 }
 
 const VERSION_MANAGERS: { name: string; pattern: RegExp }[] = [

@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn(() => ({ on: vi.fn(), unref: vi.fn() })) }))
 
@@ -24,9 +27,18 @@ describe('generateSessionId', () => {
 })
 
 describe('openBrowser', () => {
+  // Not every Linux has xdg-open. Nothing is started here.
+  let bin: string
+  beforeAll(() => {
+    bin = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-opener-'))
+    for (const name of ['open', 'xdg-open']) fs.writeFileSync(path.join(bin, name), '', { mode: 0o755 })
+  })
+  afterAll(() => fs.rmSync(bin, { recursive: true, force: true }))
   beforeEach(() => {
     mockSpawn.mockClear()
+    vi.stubEnv('PATH', bin)
   })
+  afterEach(() => void vi.unstubAllEnvs())
 
   it('spawns the platform-appropriate opener without throwing', () => {
     expect(() => openBrowser('https://usevelar.com/cli-login/abc')).not.toThrow()
@@ -38,7 +50,7 @@ describe('openBrowser', () => {
     const [file, args, opts] = mockSpawn.mock.calls[0]!
     expect(String(file)).not.toMatch(/(^|[\/])cmd(\.exe)?$/i)
     expect(args).toContain('https://usevelar.com/cli-login/abc?x=1&y=2')
-    expect(opts).not.toHaveProperty('shell')
+    expect((opts as { shell?: unknown }).shell ?? false).toBe(false)
     mockSpawn.mockClear()
     openBrowser('file:///C:/Windows/System32/calc.exe')
     expect(mockSpawn).not.toHaveBeenCalled()

@@ -1,6 +1,6 @@
 {
   "name": "@usevelar/cli",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Stops AI coding agents from sending your code to strangers: a local hook that checks each command before it runs. Claude Code, Codex CLI, GitHub Copilot CLI and Grok Build; Agents Window, formerly Cursor (planned).",
   "license": "MIT",
   "author": "Velar",
@@ -63,16 +63,17 @@
     "node": ">=20"
   },
   "velar": {
+    "securityAdvisory": "Before 0.8.1, velar doctor, test, verify and init could start a program that a project brings along. Update the velar command itself: npm install -g @usevelar/cli@latest. In a project that somebody else made, use that velar and not npx.",
     "changes": {
       "ja": [
-        "返事の終わりに、止めたものと隠したものを1〜3行で出します(切るには velar init --summary off)。",
-        "止めた理由に、代わりに何をしたかを最後に1行で伝えるようAIに頼む文を足しました。",
-        "接続した時に、送るもの・送らないもの・送り先・外し方を出します。"
+        "人が作ったプロジェクトの中で doctor、test、verify を打つと、そこのプログラムが動くことがあった問題を直しました。",
+        "claude、codex、git などを、プロジェクトの外からだけ探すようにしました。",
+        "人が作ったプロジェクトの中では npx を使わず、npm install -g で入れた velar を使ってください。"
       ],
       "en": [
-        "At the end of a reply, one to three lines say what was stopped and hidden (velar init --summary off to stop this).",
-        "The reason for a stop also asks the AI to say, in one line at the end, what it did instead.",
-        "When connected, init and login say what is sent, what never is, where to, and how to disconnect."
+        "Fixed: in a project of somebody else, velar doctor, test and verify could start a program that came with it.",
+        "Velar looks for claude, codex, git and the other programs it starts outside the project only.",
+        "In a project that somebody else made, use velar installed with npm install -g, and not npx."
       ]
     }
   }

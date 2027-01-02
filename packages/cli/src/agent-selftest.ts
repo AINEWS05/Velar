@@ -1,11 +1,10 @@
 import { AGENT_FILES, agentReceipt, agentTarget, copilotHooksOff, findAgentHook, findClaudeHookFile, HOOK_AGENTS, type HookAgent } from './agent-hooks'
-import { hasCodexHook } from './codex-hooks-merge'
+import { codexTarget, hasCodexHook } from './codex-hooks-merge'
 import type { DoctorCheck } from './doctor'
 import { CATEGORY_BLOCK_PAYLOADS, runHookCriticalBlockTest, runHookSelfTest, SELF_TEST_PAYLOAD, type HookSelfTestResult, type HookSelfTestTarget } from './hook-selftest'
 import { checkHookLaunchPaths } from './hook-target'
 import { SELF_TEST_SESSION } from './self-test-call'
-import { CODEX_RECEIPT_FILE_NAME, readInstallReceipt } from './install-receipt'
-import path from 'node:path'
+import type { FoundHook } from './hook-trust'
 
 type Json = Record<string, unknown>
 
@@ -90,19 +89,11 @@ export function codexSelfTest(target: HookSelfTestTarget, cwd: string): DoctorCh
 /** `velar test` for each agent here that has a hook of its own, apart from Claude Code. */
 export function otherAgentTests(cwd: string): Array<{ label: string; checks: DoctorCheck[] }> {
   const out: Array<{ label: string; checks: DoctorCheck[] }> = []
-  const noReceipt = (label: string, again: string) => ({ label, checks: [{ id: 'no-receipt', level: 'fail' as const, message: `The hook is not the one that was installed here, so it was not run. Run \`${again}\` again.` }] })
-  if (hasCodexHook(cwd)) {
-    const r = readInstallReceipt(path.join(cwd, '.velar'), CODEX_RECEIPT_FILE_NAME)
-    out.push(
-      r
-        ? { label: 'Codex CLI', checks: codexSelfTest({ executable: r.hookExecutable, args: r.hookArgs, entryPath: r.vendorEntryPath, vendorRoot: r.vendorRoot, expectedFingerprint: r.vendorEntryFingerprint }, cwd) }
-        : noReceipt('Codex CLI', 'velar init --target codex'),
-    )
-  }
+  const add = (label: string, { target, why }: FoundHook, again: string, test: (target: HookSelfTestTarget) => DoctorCheck[]) =>
+    out.push({ label, checks: target ? test(target) : [{ id: 'no-receipt', level: 'fail', message: why ?? `The hook is not the one that was installed here, so it was not run. Run \`${again}\` again.` }] })
+  if (hasCodexHook(cwd)) add('Codex CLI', codexTarget(cwd), 'velar init --target codex', (t) => codexSelfTest(t, cwd))
   for (const agent of HOOK_AGENTS) {
-    if (!findAgentHook(cwd, agent)) continue
-    const target = agentTarget(cwd, agent)
-    out.push(target ? { label: AGENT_FILES[agent].label, checks: agentSelfTest(agent, target, cwd) } : noReceipt(AGENT_FILES[agent].label, `velar init --target ${agent}`))
+    if (findAgentHook(cwd, agent)) add(AGENT_FILES[agent].label, agentTarget(cwd, agent), `velar init --target ${agent}`, (t) => agentSelfTest(agent, t, cwd))
   }
   return out
 }
@@ -113,7 +104,7 @@ export function agentChecks(cwd: string, selfTest: (target: HookSelfTestTarget, 
     const { label, file } = AGENT_FILES[agent]
     const hook = findAgentHook(cwd, agent)
     const receipt = agentReceipt(cwd, agent)
-    const target = agentTarget(cwd, agent)
+    const { target, why } = agentTarget(cwd, agent)
     const again = `Run \`velar init --target ${agent}\` again.`
     if (!hook) return receipt ? [{ id: `${agent}-hook-registered`, level: 'fail', message: `Velar is NOT checking ${label} in this project: ${file} has no Velar hook, although it was installed here. ${again}` }] : []
     const broken = checkHookLaunchPaths(hook.command)
@@ -125,7 +116,7 @@ export function agentChecks(cwd: string, selfTest: (target: HookSelfTestTarget, 
     if (agent === 'copilot' && findClaudeHookFile(cwd)) checks.push({ id: 'copilot-hook-twice', level: 'warn', message: `${label} runs two Velar hooks for each operation: it reads Claude Code's settings too. ${again}` })
     const off = agent === 'copilot' && copilotHooksOff(cwd)
     if (off) checks.push({ id: 'copilot-hooks-off', level: 'fail', message: hooksOffMessage(off) })
-    if (receipt && !target) checks.push({ id: `${agent}-hook-executes`, level: 'fail', message: `The hook in ${file} is not the one that was installed here, so it was not run. ${again}` })
+    if (receipt && !target) checks.push({ id: `${agent}-hook-executes`, level: 'fail', message: why ?? `The hook in ${file} is not the one that was installed here, so it was not run. ${again}` })
     else if (!target) checks.push({ id: `${agent}-hook-executes`, level: 'warn', message: `No install receipt for ${label}, so the hook was not run here. ${again}` })
     else if (!broken) {
       const r = selfTest(target, cwd, asAgent(agent, SELF_TEST_PAYLOAD))

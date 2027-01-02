@@ -3,13 +3,15 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { judgingEnv } from './program-search'
 import { spawnCommandSync } from './safe-spawn'
-import { verifyHookTrust } from './hook-selftest'
 import { cursorGuardfallChecks, type GuardfallRunOptions } from './guardfall-verify'
 import { currentCliContentHash, hashVendoredTree } from './vendor'
 import { enableCursorDebug, readCursorShapes, summarizeShapes } from './cursor-debug'
 import { CURSOR_GATED_EVENTS, type CursorGatedEvent } from './adapters/cursor-classify'
 import {
+  CURSOR_HOOK_TIMEOUT_SEC,
+  cursorHooks,
   cursorHooksPath,
   readCursorReceipt,
   runCursorInit,
@@ -138,6 +140,9 @@ export function cursorShell(platform: NodeJS.Platform = process.platform): { fil
     : { file: '/bin/sh', argsFor: (c) => ['-c', c] }
 }
 
+/** For the first start of that shell alone. */
+const FIRST_SHELL_START_MS = 60_000
+
 function parsePermission(stdout: string): string | undefined {
   const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop()
   if (!line) return undefined
@@ -181,6 +186,14 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
   }
   add('receipt', 'pass', `Install receipt found (CLI ${receipt.cliVersion}).`)
 
+  // First of all: below, lines are given to a shell.
+  const { hooks: installed, why } = cursorHooks(receipt, options.scope, options)
+  if (!installed) {
+    add('trust', 'fail', `${why} — contract checks skipped (nothing executed).`)
+    return { ok: false, checks }
+  }
+  add('trust', 'pass', 'Vendored hook entry point fingerprint matches the install receipt.')
+
   let hooks: Record<string, unknown> = {}
   try {
     const parsed = JSON.parse(fs.readFileSync(hooksPath, 'utf8'))
@@ -200,8 +213,8 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
       continue
     }
     const entry = entries[0]
-    if (entry.command !== receipt.events[event]?.command) {
-      add(`registered:${event}`, 'fail', `${event}: command differs from the install receipt — not executing it. Re-run \`velar init --target cursor\`.`)
+    if (entry.command !== installed.events[event].command) {
+      add(`registered:${event}`, 'fail', `${event}: command is not the one that Velar writes for this install — not executing it. Re-run \`velar init --target cursor\`.`)
       continue
     }
     if (entry.failClosed !== true) {
@@ -216,25 +229,12 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
   }
   if (registered.size === CURSOR_GATED_EVENTS.length) add('registered', 'pass', 'All 5 events registered, failClosed, unnarrowed, matching the receipt.')
 
-  const trustError = verifyHookTrust({
-    executable: receipt.hookExecutable,
-    args: receipt.events.preToolUse.args,
-    entryPath: receipt.vendorEntryPath,
-    vendorRoot: receipt.vendorRoot,
-    expectedFingerprint: receipt.vendorEntryFingerprint,
-  })
-  if (trustError) {
-    add('trust', 'fail', `${trustError} — contract checks skipped (nothing executed).`)
-    return { ok: false, checks }
-  }
-  add('trust', 'pass', 'Vendored hook entry point fingerprint matches the install receipt.')
-
   // The entry fingerprint alone misses a stale or altered vendored tree
   // (same version number, different code in the other files).
-  const vendoredHash = hashVendoredTree(receipt.vendorRoot)
+  const vendoredHash = hashVendoredTree(installed.vendorRoot)
   if (receipt.vendorContentHash) {
     if (vendoredHash !== receipt.vendorContentHash) {
-      add('vendor-integrity', 'fail', `${receipt.vendorRoot} no longer matches what was installed — re-run \`velar init --target cursor\`.`)
+      add('vendor-integrity', 'fail', `${installed.vendorRoot} no longer matches what was installed — re-run \`velar init --target cursor\`.`)
       return { ok: false, checks }
     }
     add('vendor-integrity', 'pass', 'Every vendored file matches the install receipt.')
@@ -244,7 +244,7 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
   try {
     const running = currentCliContentHash()
     if (vendoredHash && running !== vendoredHash) {
-      add('vendor-fresh', 'warn', `hooks.json runs ${receipt.vendorRoot}, which differs from the Velar you are running now. Re-run \`velar init --target cursor\` to switch Cursor to this build.`)
+      add('vendor-fresh', 'warn', `hooks.json runs ${installed.vendorRoot}, which differs from the Velar you are running now. Re-run \`velar init --target cursor\` to switch Cursor to this build.`)
     } else if (vendoredHash) {
       add('vendor-fresh', 'pass', 'hooks.json runs the same Velar build as this command.')
     }
@@ -256,12 +256,26 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
   try {
     markVerifyRun(ws)
     const shell = cursorShell(options.platform)
+    // Judged in `ws`; what must not be started lies in the project.
+    const env = judgingEnv({ cwd: options.cwd })
+    if (registered.size > 0) {
+      // Once for nothing: the first start of Windows PowerShell on a computer
+      // took more than the 15 s of a case once (CI, 2027-01-01), and that says
+      // nothing about the hook. How long it took is in the report.
+      const from = Date.now()
+      const { error } = spawnSync(shell.file, shell.argsFor('exit 0'), { timeout: FIRST_SHELL_START_MS, cwd: ws, env, windowsHide: true, stdio: 'ignore' })
+      const seconds = (Date.now() - from) / 1000
+      if (error) add('shell-start', 'fail', `The shell that Cursor runs hooks in did not start: ${error.message}`)
+      else if (seconds > CURSOR_HOOK_TIMEOUT_SEC) add('shell-start', 'warn', `The shell that Cursor runs hooks in took ${seconds.toFixed(1)} s to start the first time. Cursor waits ${CURSOR_HOOK_TIMEOUT_SEC} s for a hook and then blocks the operation: try it again when that happens.`)
+      else add('shell-start', 'pass', `The shell that Cursor runs hooks in started in ${seconds.toFixed(1)} s.`)
+    }
     for (const c of CURSOR_CONTRACT_CASES) {
       if (!registered.has(c.event)) {
         add(`contract:${c.id}`, 'skip', `${c.event} is not correctly registered (see above).`)
         continue
       }
-      const command = receipt.events[c.event].command
+      // Made from what was proven, and the same as in hooks.json (`registered`, above).
+      const { command } = installed.events[c.event]
       const res = spawnSync(shell.file, shell.argsFor(command), {
         input: c.stdin(ws),
         encoding: 'utf8',
@@ -271,7 +285,7 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
         // the throwaway workspace) because a log failure is exactly what
         // broke Cursor IDE on Windows. markVerifyRun() keeps it off the
         // dashboard.
-        env: { ...process.env, CURSOR_PROJECT_DIR: ws },
+        env: { ...env, CURSOR_PROJECT_DIR: ws },
         windowsHide: true,
       })
       const permission = parsePermission(res.stdout ?? '')
@@ -307,16 +321,16 @@ export function runCursorVerify(options: CursorVerifyOptions): VerifyReport {
 
   // GuardFall corpus (2026-12-01): every evasion case through both shell
   // gates (preToolUse Shell + beforeShellExecution), plus the everyday-
-  // command false-positive list. Uses the receipt's structured argv
-  // (shell:false) — the registered command string itself was already
-  // proven byte-identical to the receipt and executed by the contract cases.
+  // command false-positive list. Uses structured argv (shell:false) —
+  // the registered command string itself was already proven byte-identical
+  // to what Velar writes and executed by the contract cases.
   if (options.guardfall !== false) {
     if (registered.has('preToolUse') && registered.has('beforeShellExecution')) {
       checks.push(
         ...cursorGuardfallChecks(
-          { executable: receipt.hookExecutable, args: receipt.events.preToolUse.args },
-          { executable: receipt.hookExecutable, args: receipt.events.beforeShellExecution.args },
-          options.guardfall,
+          installed.events.preToolUse,
+          installed.events.beforeShellExecution,
+          { cwd: options.cwd, ...options.guardfall },
         ),
       )
     } else {

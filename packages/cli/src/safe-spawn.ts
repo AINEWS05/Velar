@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process'
+import { isRunnableFile } from './hook-launch'
+import { outsideEnv, searchFolders, surroundings, type SearchPlace } from './program-search'
 
 /**
  * The only sanctioned way for the CLI to launch an external *command by name*
@@ -11,7 +13,10 @@ import { spawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncO
  * become shell syntax (command injection), and Node ≥ 24 emits DEP0190 for it.
  * tests/no-shell-spawn.test.ts fails the build if `shell:` reappears.
  *
- * POSIX: plain `spawnSync(cmd, args)` — execvp resolves PATH, no shell.
+ * Which program that is, Velar looks up itself: nothing of the project it works
+ * in is started, and the program gets a PATH without it (program-search.ts, 0.8.1).
+ *
+ * POSIX: `spawnSync(<whole path>, args)`, no shell.
  *
  * Windows: CreateProcess cannot run `.cmd`/`.ps1` directly, and Node refuses to
  * spawn `.bat`/`.cmd` without a shell (CVE-2024-27980 "BatBadBut"). So we
@@ -39,11 +44,6 @@ export type LaunchPlan =
   | { ok: false; code: 'ENOENT' | 'EUNSAFE_LAUNCH'; message: string }
 
 const DIRECT_EXTS = ['.exe', '.com']
-
-function envPath(env: NodeJS.ProcessEnv): string {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH')
-  return key ? (env[key] ?? '') : ''
-}
 
 function isFile(p: string): boolean {
   try {
@@ -126,7 +126,9 @@ function planForFile(found: string, args: string[], env: NodeJS.ProcessEnv): Lau
 }
 
 /** Windows-only resolution (exported for tests; runs on any OS because it only touches the given PATH). */
-export function planWindowsLaunch(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): LaunchPlan {
+export function planWindowsLaunch(command: string, args: string[], env: NodeJS.ProcessEnv = process.env, cwd?: string): LaunchPlan {
+  const place: SearchPlace = { env, platform: 'win32', cwd }
+  const { isOfProject } = surroundings(place)
   const exts = ['.exe', '.com', '.cmd', '.bat', '.ps1']
   const pick = (base: string): string | null => {
     if (path.extname(base) && isFile(base)) return base
@@ -135,12 +137,15 @@ export function planWindowsLaunch(command: string, args: string[], env: NodeJS.P
   }
   if (path.isAbsolute(command) || /[\\/]/.test(command)) {
     const found = pick(path.resolve(command))
-    return found ? planForFile(found, args, env) : { ok: false, code: 'ENOENT', message: `${command} not found` }
+    return found && !isOfProject(found) ? planForFile(found, args, env) : { ok: false, code: 'ENOENT', message: `${command} not found` }
   }
-  for (const dir of envPath(env).split(';')) {
-    if (!dir.trim()) continue
-    const found = pick(path.join(dir.trim().replace(/^"|"$/g, ''), command))
-    if (found) return planForFile(found, args, env)
+  for (const dir of searchFolders(place)) {
+    const found = pick(path.join(dir, command))
+    if (!found || isOfProject(found)) continue
+    const plan = planForFile(found, args, env)
+    // A shim can name a script of the project.
+    if (plan.ok && isOfProject(plan.args.length > args.length && plan.via === 'npm-shim' ? plan.args[0]! : plan.file)) continue
+    return plan
   }
   return { ok: false, code: 'ENOENT', message: `${command} not found on PATH` }
 }
@@ -150,19 +155,43 @@ function failed(code: string, message: string, encoding: SpawnSyncOptions['encod
   return { pid: 0, output: [null, empty, empty], stdout: empty, stderr: empty, status: null, signal: null, error: Object.assign(new Error(message), { code }) }
 }
 
-/** The same for a program Velar talks to while it runs. null = cannot be launched safely, or not found (Windows). */
+const folderOf = (cwd: SpawnOptions['cwd']) => (typeof cwd === 'string' ? cwd : undefined)
+
+/** What to start for a command; on POSIX always by its whole path. */
+function planLaunch(command: string, args: string[], env: NodeJS.ProcessEnv, cwd: SpawnOptions['cwd']): LaunchPlan {
+  if (process.platform === 'win32') return planWindowsLaunch(command, args, env, folderOf(cwd))
+  const file = findOnPath(command, { env, cwd: folderOf(cwd) })
+  return file === null ? { ok: false, code: 'ENOENT', message: `${command} not found on PATH` } : { ok: true, file, args, via: 'direct' }
+}
+
+/** POSIX: the program of this name on PATH, or this very file; null when there is none that is not of the project. `more`: folders to look in after PATH. */
+export function findOnPath(command: string, place: SearchPlace = {}, more: string[] = []): string | null {
+  const files = command.includes('/') ? [path.resolve(command)] : [...searchFolders(place), ...more].map((d) => path.join(d, command))
+  const { isOfProject } = surroundings(place)
+  return files.find((f) => isRunnableFile(f, place.platform) && !isOfProject(f)) ?? null
+}
+
+const without = (env: NodeJS.ProcessEnv, cwd: SpawnOptions['cwd']) => outsideEnv({ env, cwd: folderOf(cwd) })
+
+/** The same for a program Velar talks to while it runs. null = cannot be launched safely, or not found. */
 export function spawnCommand(command: string, args: string[], options: SpawnOptions): ChildProcess | null {
-  const opts: SpawnOptions = { ...options, shell: false }
-  if (process.platform !== 'win32') return spawn(command, args, opts)
-  const plan = planWindowsLaunch(command, args, options.env ?? process.env)
-  return plan.ok ? spawn(plan.file, plan.args, { ...opts, windowsHide: options.windowsHide ?? true }) : null
+  const env = options.env ?? process.env
+  const plan = planLaunch(command, args, env, options.cwd)
+  return plan.ok ? spawn(plan.file, plan.args, { ...options, env: without(env, options.cwd), shell: false, windowsHide: options.windowsHide ?? true }) : null
+}
+
+function startSync(command: string, args: string[], options: SpawnSyncOptions, childEnv: NodeJS.ProcessEnv): SpawnSyncReturns<Buffer | string> {
+  const plan = planLaunch(command, args, options.env ?? process.env, options.cwd)
+  if (!plan.ok) return failed(plan.code, plan.message, options.encoding)
+  return spawnSync(plan.file, plan.args, { ...options, env: childEnv, shell: false, windowsHide: options.windowsHide ?? true })
 }
 
 /** spawnSync a command by name with args as an array, never through a shell. */
-export const spawnCommandSync: SpawnFn = (command, args, options) => {
-  const opts: SpawnSyncOptions = { ...options, shell: false }
-  if (process.platform !== 'win32') return spawnSync(command, args, opts)
-  const plan = planWindowsLaunch(command, args, options.env ?? process.env)
-  if (!plan.ok) return failed(plan.code, plan.message, options.encoding)
-  return spawnSync(plan.file, plan.args, { ...opts, windowsHide: options.windowsHide ?? true })
-}
+export const spawnCommandSync: SpawnFn = (command, args, options) => startSync(command, args, options, without(options.env ?? process.env, options.cwd))
+
+/**
+ * For a program that the person goes on working in (`velar run claude`): it is
+ * looked up in the same way, and gets PATH as the person has it. Otherwise the
+ * tools of a virtual environment in the project would be missing in there.
+ */
+export const spawnForPerson: SpawnFn = (command, args, options) => startSync(command, args, options, options.env ?? process.env)

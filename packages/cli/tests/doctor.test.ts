@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { runDoctor } from '../src/doctor'
 import { writeInstallReceipt, type InstallReceipt } from '../src/install-receipt'
-import { fingerprintFile } from '../src/vendor'
+import { standInCopy } from './fixtures/stand-in-copy'
 import type { HookSelfTestResult, HookSelfTestTarget } from '../src/hook-selftest'
 import type { VersionCheckFetchFn } from '../src/version-check'
 
@@ -60,11 +60,9 @@ function writeMatchingReceipt(command: string, overrides: Partial<InstallReceipt
     schemaVersion: 1,
     cliVersion: '0.0.0-test',
     installedAt: new Date().toISOString(),
-    vendorRoot: path.join(tmpDir, 'fake-vendor-root'),
-    vendorEntryPath: realFile('fake-vendor-root', 'index.js'),
-    vendorEntryFingerprint: 'a'.repeat(64),
+    ...standInCopy(),
     hookExecutable: NODE,
-    hookArgs: [path.join(tmpDir, 'fake-vendor-root', 'index.js'), 'hook', 'pre-tool-use'],
+    hookArgs: ['not', 'used'],
     hookCommand: command,
     settingsPath: path.join(tmpDir, '.claude', 'settings.local.json'),
     ...overrides,
@@ -160,9 +158,9 @@ describe('runDoctor — vendored (0.2.0+) hook command, with a matching install 
         return passingSelfTest()
       },
     })
-    expect(capturedTarget?.executable).toBe(NODE)
-    expect(capturedTarget?.expectedFingerprint).toBe('a'.repeat(64))
-    expect(capturedTarget?.vendorRoot).toBe(path.join(tmpDir, 'fake-vendor-root'))
+    const { vendorEntryPath: entryPath, vendorEntryFingerprint: expectedFingerprint } = standInCopy()
+    // The arguments are made by Velar, whatever the receipt says.
+    expect(capturedTarget).toEqual({ executable: NODE, args: [entryPath, 'hook', 'pre-tool-use'], entryPath, expectedFingerprint })
   })
 })
 
@@ -260,21 +258,10 @@ describe('runDoctor — login state', () => {
 
 describe('runDoctor — real self-test integration (no injected stub)', () => {
   it('actually spawns the registered command, fingerprint-verified, and detects a working hook', async () => {
-    const vendorRoot = path.join(tmpDir, 'real-vendor-root')
-    fs.mkdirSync(vendorRoot, { recursive: true })
-    const entryPath = path.join(vendorRoot, 'index.js')
-    fs.writeFileSync(entryPath, 'process.exit(0)\n')
-    const fingerprint = fingerprintFile(entryPath)
-
-    const command = `"${process.execPath}" "${entryPath}" hook pre-tool-use`
+    const copy = standInCopy('process.exit(0)\n', '9.9.8')
+    const command = `"${process.execPath}" "${copy.vendorEntryPath}" hook pre-tool-use`
     writeSettingsLocal(command)
-    writeMatchingReceipt(command, {
-      vendorRoot,
-      vendorEntryPath: entryPath,
-      vendorEntryFingerprint: fingerprint,
-      hookExecutable: process.execPath,
-      hookArgs: [entryPath],
-    })
+    writeMatchingReceipt(command, copy)
 
     const result = await runDoctor(tmpDir, { configDir, ...noVersionCheck })
     // 'pass' vs 'warn' here is purely a function of wall-clock spawn timing
@@ -327,6 +314,8 @@ describe('runDoctor — version-currency check (2026-08-01)', () => {
     const check = result.checks.find((c) => c.id === 'version-currency')
     expect(check?.level).toBe('warn')
     expect(check?.message).toContain('npx @usevelar/cli@latest init')
+    // For a project of somebody else (program-search.ts).
+    expect(check?.message).toMatch(/(?:人が作ったプロジェクト|somebody else made).*npx.*npm install -g @usevelar\/cli@latest/)
     expect(check?.message).not.toContain('SECURITY')
     expect(result.ok).toBe(true) // an available update alone never fails doctor
   })

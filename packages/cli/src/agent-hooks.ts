@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { ownCliVersion } from './cli-version'
 import { denyOutput } from './hook-host'
 import { buildGuardedHookCommand, buildPlainHookCommand, buildQuietHookCommand } from './hook-launch'
-import type { HookSelfTestTarget } from './hook-selftest'
-import { readInstallReceipt, removeInstallReceipt, writeInstallReceipt, type InstallReceipt } from './install-receipt'
+import { notFromHere, type FoundHook } from './hook-trust'
+import { proveReceipt, readInstallReceipt, removeInstallReceipt, writeInstallReceipt, type InstallReceipt } from './install-receipt'
 import { restoreOriginal, withoutEmptyHooks, type Clean } from './restore-file'
 import { isVelarHookCommand, isVelarPostHookCommand, isVelarTurnEndCommand, readJsonObjectIfValid, TURN_END_TIMEOUT, VELAR_TURN_END_EVENT } from './settings-merge'
 import { summaryIsOn } from './turn-setting'
@@ -258,11 +258,12 @@ export function runAgentUninstall(cwd: string, agent: HookAgent): AgentUninstall
 
 export const agentReceipt = (cwd: string, agent: HookAgent): InstallReceipt | null => readInstallReceipt(path.join(cwd, '.velar'), AGENT_FILES[agent].receipt)
 
-/** What to run to test this agent's hook; null without a receipt, or when the command in the agent's file is not the one of the receipt. */
-export function agentTarget(cwd: string, agent: HookAgent): HookSelfTestTarget | null {
+/** What to run to test this agent's hook; nothing without a receipt, or when the command in the agent's file is not the one of the receipt. */
+export function agentTarget(cwd: string, agent: HookAgent): FoundHook {
   const r = agentReceipt(cwd, agent)
-  if (!r || findAgentHook(cwd, agent)?.command !== r.hookCommand) return null
-  return { executable: r.hookExecutable, args: r.hookArgs, entryPath: r.vendorEntryPath, vendorRoot: r.vendorRoot, expectedFingerprint: r.vendorEntryFingerprint }
+  if (!r || findAgentHook(cwd, agent)?.command !== r.hookCommand) return { target: null, why: null }
+  const proof = proveReceipt(path.join(cwd, '.velar'), r, AGENT_FILES[agent].receipt)
+  return proof.ok ? { target: proof.target, why: null } : { target: null, why: notFromHere(proof.why, `velar init --target ${agent}`) }
 }
 
 /** The settings file of this project that switches every hook of Copilot CLI off; null when none does. */

@@ -27,7 +27,7 @@ import { typedLines } from './typed-lines'
  */
 
 /** The version of these rules. A test compares it with package.json. */
-export const RULES_VERSION = '0.8.0'
+export const RULES_VERSION = '0.8.1'
 
 // ── Velar itself ────────────────────────────────────────────────────────────
 

@@ -4,7 +4,7 @@ import { agentSelfTest, hooksOffMessage } from '../agent-selftest'
 import { statusOf, type AgentId } from '../agents'
 import { COPILOT_MEASURED, GROK_MEASURED } from '@usevelar/shared'
 import { ANSWER_WITHIN_MS } from '../hook-time-limit'
-import type { HookSelfTestTarget } from '../hook-selftest'
+import type { FoundHook } from '../hook-trust'
 import { resolveHookTarget } from '../hook-target'
 import { setUpLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
@@ -16,16 +16,18 @@ import { setUpSummary } from '../turn-setting'
 const ICON = { pass: '✔', warn: '⚠', fail: '✖' } as const
 
 /** The hook that this agent runs in this project: its own, or Claude Code's, which it reads too. */
-function targetFor(cwd: string, agent: HookAgent): HookSelfTestTarget | null {
-  return findAgentHook(cwd, agent) ? agentTarget(cwd, agent) : findClaudeHookFile(cwd) ? resolveHookTarget(cwd).target : null
+function targetFor(cwd: string, agent: HookAgent): FoundHook {
+  if (findAgentHook(cwd, agent)) return agentTarget(cwd, agent)
+  const claude = findClaudeHookFile(cwd) ? resolveHookTarget(cwd) : null
+  return { target: claude?.target ?? null, why: claude?.checks.find((c) => c.id === 'install-receipt' && c.level === 'fail')?.message ?? null }
 }
 
 /** `velar test --target copilot|grok`: the dangerous calls of the self-test, in the form of this agent. */
 export function agentTestCommand(cwd: string, agent: HookAgent): number {
   const { label } = AGENT_FILES[agent]
-  const target = targetFor(cwd, agent)
+  const { target, why } = targetFor(cwd, agent)
   if (!target) {
-    console.error(`✖ No Velar hook for ${label} that can be checked in this project. Run \`velar init --target ${agent}\`.`)
+    console.error(why ? `✖ ${why}` : `✖ No Velar hook for ${label} that can be checked in this project. Run \`velar init --target ${agent}\`.`)
     return 1
   }
   const checks = agentSelfTest(agent, target, cwd)

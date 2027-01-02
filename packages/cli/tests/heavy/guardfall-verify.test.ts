@@ -25,7 +25,7 @@ let vendorBaseDir: string
 beforeAll(() => {
   if (!fs.existsSync(path.join(CLI_ROOT, 'dist', 'index.js'))) throw new Error('build @usevelar/cli first')
   projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-guardfall-'))
-  vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-guardfall-vendor-'))
+  vendorBaseDir = path.join(os.homedir(), '.velar', 'vendor')
   runInit(projectDir, { vendorBaseDir, vendorCliRoot: CLI_ROOT })
   runCodexInit(projectDir, { vendorBaseDir, vendorCliRoot: CLI_ROOT, codexVersion: '0.179.0' })
   runCursorInit('project', { cwd: projectDir, vendorBaseDir, vendorCliRoot: CLI_ROOT })
@@ -71,6 +71,8 @@ describe('velar verify — GuardFall corpus through every installed adapter', ()
 
   it('Cursor: every class denied on preToolUse Shell AND beforeShellExecution, every safe command allowed on both', () => {
     const report = runCursorVerify({ scope: 'project', cwd: projectDir })
+    // For the log of CI: on a new machine this is the first start of Windows PowerShell.
+    console.log(report.checks.find((c) => c.id === 'shell-start')?.message)
     expect(failed(report.checks)).toEqual([])
     expect(ids(report.checks, 'pass').sort()).toEqual(expectedIds(HOST_DIALECTS))
     const a = report.checks.find((c) => c.id === 'guardfall:A')!

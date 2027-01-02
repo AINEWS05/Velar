@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import path from 'node:path'
 import os from 'node:os'
+import { notFromHere, whyNotStart, type HookSelfTestTarget } from './hook-trust'
+import { judgingEnv } from './program-search'
 import { SELF_TEST_SESSION } from './self-test-call'
-import { fingerprintFile } from './vendor'
 
 export interface HookSelfTestResult {
   /** true iff the command spawned and exited 0, i.e. behaved exactly like a benign, allowed file read. */
@@ -17,16 +17,7 @@ export interface HookSelfTestResult {
   trustError?: string
 }
 
-export interface HookSelfTestTarget {
-  executable: string
-  args: string[]
-  /** The file actually being executed (by convention args[0]) — must live inside vendorRoot. */
-  entryPath: string
-  /** Root of the vendored install this entry is expected to belong to. */
-  vendorRoot: string
-  /** sha256 recorded at install time — re-checked now, before executing anything. */
-  expectedFingerprint: string
-}
+export type { HookSelfTestTarget }
 
 /**
  * A synthetic PreToolUse payload for a plain read of a path that matches no
@@ -115,42 +106,15 @@ export const CATEGORY_BLOCK_PAYLOADS: Record<string, { payload: string; label: s
   },
 }
 
-function isPathInside(parent: string, child: string): boolean {
-  const rel = path.relative(parent, child)
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
-}
-
 /**
- * Verifies a hook target is trustworthy BEFORE executing anything:
- *   1. entryPath must resolve to somewhere inside vendorRoot (the directory
- *      `velar init` itself vendored into) — never execute an arbitrary path
- *      that happens to be recorded somewhere.
- *   2. entryPath's current sha256 must match what was fingerprinted at
- *      install time — catches tampering, corruption, or a partial/interrupted
- *      vendor copy between install and now.
- * Returns an error string to surface if either check fails, or null if the
- * target is safe to execute.
+ * Asked again right before each start: is this the entry point of a copy in
+ * `~/.velar/vendor`, unchanged since it was installed? null = it may be started;
+ * otherwise what to tell the person. Who may be a target at all is decided in
+ * hook-trust.ts.
  */
 export function verifyHookTrust(target: HookSelfTestTarget): string | null {
-  const resolvedEntry = path.resolve(target.entryPath)
-  const resolvedRoot = path.resolve(target.vendorRoot)
-  if (!isPathInside(resolvedRoot, resolvedEntry)) {
-    return `拒否: ${resolvedEntry} は信頼済みvendorディレクトリ (${resolvedRoot}) の外です。実行しません。`
-  }
-  let actualFingerprint: string
-  try {
-    actualFingerprint = fingerprintFile(resolvedEntry)
-  } catch (err) {
-    return `拒否: ${resolvedEntry} を読み込めません（${err instanceof Error ? err.message : String(err)}）。実行しません。`
-  }
-  if (actualFingerprint !== target.expectedFingerprint) {
-    return (
-      `拒否: ${resolvedEntry} のfingerprintがインストール時と一致しません ` +
-      `(expected ${target.expectedFingerprint.slice(0, 12)}…, got ${actualFingerprint.slice(0, 12)}…)。` +
-      `改ざんまたは破損の可能性があるため実行しません。`
-    )
-  }
-  return null
+  const why = whyNotStart(target)
+  return why && notFromHere(why, 'velar init')
 }
 
 function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): HookSelfTestResult {
@@ -160,9 +124,9 @@ function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): Ho
   }
 
   const startedAt = Date.now()
-  // shell:false deliberately: `executable`/`args` are structured data we
-  // built ourselves (see vendor.ts buildHookInvocation), not a string
-  // re-parsed through a shell. This is the same target Claude Code's own
+  // shell:false deliberately: `executable`/`args` are structured data that
+  // hook-trust.ts has proven or made itself, not a string re-parsed through a
+  // shell. This is the same target Claude Code's own
   // settings.local.json entry points at, just invoked directly instead of
   // through shell command-line parsing.
   const result = spawnSync(target.executable, target.args, {
@@ -170,7 +134,7 @@ function spawnHook(target: HookSelfTestTarget, payload: string, cwd: string): Ho
     shell: false,
     input: payload,
     encoding: 'utf8',
-    env: { ...process.env, VELAR_HOOK_SELF_TEST: '1' },
+    env: { ...judgingEnv({ cwd }), VELAR_HOOK_SELF_TEST: '1' },
     timeout: 5000,
   })
   const elapsedMs = Date.now() - startedAt

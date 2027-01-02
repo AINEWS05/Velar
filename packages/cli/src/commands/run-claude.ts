@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnCommandSync, type SpawnFn } from '../safe-spawn'
+import { spawnForPerson, type SpawnFn } from '../safe-spawn'
 
 export type { SpawnFn }
 
@@ -12,7 +12,7 @@ export type { SpawnFn }
 export function runClaudeCommand(
   args: string[],
   cwd: string = process.cwd(),
-  spawn: SpawnFn = spawnCommandSync,
+  spawn: SpawnFn = spawnForPerson,
 ): number {
   const settingsPath = path.join(cwd, '.claude', 'settings.json')
   if (!fs.existsSync(settingsPath)) {
@@ -21,7 +21,7 @@ export function runClaudeCommand(
   }
 
   // No shell: args go through as an array. On Windows `claude` is usually an
-  // npm `.cmd` shim, which spawnCommandSync resolves to the real claude.exe
+  // npm `.cmd` shim, which safe-spawn.ts resolves to the real claude.exe
   // (or refuses) instead of letting cmd.exe re-parse user-supplied args.
   const result = spawn('claude', args, { stdio: 'inherit', cwd })
 

@@ -17,7 +17,7 @@ let vendorBaseDir: string
 beforeAll(() => {
   if (!fs.existsSync(path.join(CLI_ROOT, 'dist', 'index.js'))) throw new Error('build @usevelar/cli first')
   projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-cursor-verify-'))
-  vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-cursor-verify-vendor-'))
+  vendorBaseDir = path.join(os.homedir(), '.velar', 'vendor')
   runCursorInit('project', { cwd: projectDir, vendorBaseDir, vendorCliRoot: CLI_ROOT })
 })
 afterAll(() => {

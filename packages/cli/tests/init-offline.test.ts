@@ -76,8 +76,8 @@ describe('velar init uses no network', { timeout: 120_000 }, () => {
     expect(fs.readFileSync(netLog + '.loaded', 'utf8').trim().split('\n').length).toBeGreaterThan(5)
     expect(r.out).not.toMatch(/browser|Waiting for|Org ID:|Ingest Token/i)
     expect(r.lines.at(-1)).toBe('To connect to the dashboard, run velar login (if you used npx: npx @usevelar/cli login).')
-    // init runs the hook once to test it, and Node.js (22.1 and later) keeps what it compiled then.
-    expect(fs.readdirSync(path.join(home, '.velar')).sort()).toEqual('enableCompileCache' in Module ? ['compile-cache', 'vendor'] : ['vendor'])
+    // init runs the hook once to test it, and Node.js (22.1 and later) keeps what it compiled then. The key signs the receipts (hook-trust.ts).
+    expect(fs.readdirSync(path.join(home, '.velar')).sort()).toEqual([...('enableCompileCache' in Module ? ['compile-cache'] : []), 'record-key', 'vendor'])
   })
 
   it('init, connected: what there is to report waits in the queue', async () => {

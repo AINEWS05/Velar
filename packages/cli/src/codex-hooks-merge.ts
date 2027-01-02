@@ -3,7 +3,8 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { vendorCli, buildHookInvocation } from './vendor'
 import { ensureObservingHook, ensureTurnEndHook, removeMatchingHooks } from './settings-merge'
-import { writeInstallReceipt, type InstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
+import { notFromHere, type FoundHook } from './hook-trust'
+import { proveReceipt, readInstallReceipt, writeInstallReceipt, type InstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
 import { ownCliVersion } from './cli-version'
 import { buildCodexGuardedHookCommand, buildPlainHookCommand, buildQuietHookCommand } from './hook-launch'
 import { codexSupportsOnFailure, detectCodexVersion } from './codex-version'
@@ -53,6 +54,15 @@ function velarCodexHandlers(cwd: string): Array<Record<string, unknown>> {
   }
 }
 export const hasCodexHook = (cwd: string): boolean => velarCodexHandlers(cwd).length > 0
+
+/** What to run to test Codex's hook; nothing without a receipt, or when hooks.json does not run the command of the receipt. */
+export function codexTarget(cwd: string): FoundHook {
+  const velarDir = path.join(cwd, '.velar')
+  const receipt = readInstallReceipt(velarDir, CODEX_RECEIPT_FILE_NAME)
+  if (!receipt || !velarCodexHandlers(cwd).some((h) => h.command === receipt.hookCommand)) return { target: null, why: null }
+  const proof = proveReceipt(velarDir, receipt, CODEX_RECEIPT_FILE_NAME)
+  return proof.ok ? { target: proof.target, why: null } : { target: null, why: notFromHere(proof.why, 'velar init --target codex') }
+}
 
 /** Removes every handler of Velar from a Codex hooks.json object — shared by runCodexInit's exact-match check style and runUninstall. */
 export function removeVelarCodexHooks(settings: Record<string, unknown>): { settings: Record<string, unknown>; removed: boolean } {

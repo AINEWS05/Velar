@@ -1,12 +1,11 @@
 import path from 'node:path'
 import { CODEX_MEASURED } from '@usevelar/shared'
 import { statusOf } from '../agents'
-import { CODEX_HOOK_TIMEOUT, runCodexInit } from '../codex-hooks-merge'
+import { CODEX_HOOK_TIMEOUT, codexTarget, runCodexInit } from '../codex-hooks-merge'
 import { codexLeftToDo } from '../codex-next-step'
 import { CODEX_MIN_ON_FAILURE } from '../codex-version'
 import { findLegacyHookFiles, legacyReplacedNotice } from '../legacy-package'
-import { runHookSelfTest, type HookSelfTestTarget } from '../hook-selftest'
-import { readInstallReceipt, CODEX_RECEIPT_FILE_NAME } from '../install-receipt'
+import { runHookSelfTest } from '../hook-selftest'
 import { loadConfig } from '../config'
 import { setUpLanguage } from '../language'
 import { recordLifecycleMilestone } from '../lifecycle'
@@ -57,18 +56,11 @@ export async function codexInitCommand(cwd: string = process.cwd(), argv: string
     console.log(`✔ Install receipt written to ${result.receiptPath}`)
     keepOutOfGit(cwd, language)
 
-    const receipt = readInstallReceipt(result.velarDir, CODEX_RECEIPT_FILE_NAME)
     const selfTestOk = (() => {
-      if (!receipt) {
-        console.error('⚠ WARNING: could not read back the install receipt just written — skipping self-test.')
+      const { target, why } = codexTarget(cwd)
+      if (!target) {
+        console.error(`⚠ WARNING: ${why ?? 'could not read back the install receipt just written'} — skipping self-test.`)
         return false
-      }
-      const target: HookSelfTestTarget = {
-        executable: receipt.hookExecutable,
-        args: receipt.hookArgs,
-        entryPath: receipt.vendorEntryPath,
-        vendorRoot: receipt.vendorRoot,
-        expectedFingerprint: receipt.vendorEntryFingerprint,
       }
       const selfTest = runHookSelfTest(target, cwd)
       if (selfTest.ok) {

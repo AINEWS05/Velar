@@ -302,7 +302,7 @@ describe('the sender', () => {
     for (const id of ['a', 'b', 'c', 'd']) add(id)
     const from = Date.now()
     const clock = vi.spyOn(Date, 'now')
-    const { ids, fetchImpl } = taking((id) => id === 'b' && clock.mockReturnValue(from + LAST_START_MS + 1))
+    const { ids, fetchImpl } = taking((id) => id === 'b' && clock.mockReturnValue(from + LAST_START_MS + 10_000))
     const next = vi.fn()
     try {
       await sendReports(velarDir, claimSending(velarDir) as string, { config, fetchImpl, lingerMs: 0, startSender: next })

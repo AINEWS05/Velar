@@ -6,6 +6,7 @@
  * through in every way. The ones for which that is not so are in known-holes.ts,
  * with the reason and their number. Nothing is run.
  */
+import fs from 'node:fs'
 import { analyzeShellCommand } from '@usevelar/rules'
 import { strictest } from '../../src/judge-call'
 import { placedCommands } from '../../../rules/src/line-reader'
@@ -157,9 +158,46 @@ export function judgeOne(way: Way, kind: Kind, c: Case, into: Result): void {
   else into.wrong.push(`${c.id}, ${way.name}: ${kind === 'stop' ? `goes through (typed: ${typedRule(c.command)})` : `stopped by ${rule} for ${stopped.join(', ')}`}: ${show(line)}`)
 }
 
+/**
+ * For each line the rules look at the same few folders again, and nothing
+ * changes there while the lines are judged. Each path is asked for once in
+ * here: on Windows the asking took 40% of the time (2027-01-01).
+ */
+function withStillFiles<T>(run: () => T): T {
+  const names = ['existsSync', 'realpathSync', 'lstatSync', 'statSync'] as const
+  const real = names.map((name) => [name, fs[name]] as const)
+  for (const [name, ask] of real) {
+    const known = new Map<string, { value?: unknown; error?: unknown }>()
+    const once = (file: unknown, ...more: unknown[]): unknown => {
+      const call = ask as (...a: unknown[]) => unknown
+      if (typeof file !== 'string') return call(file, ...more)
+      const key = more.length === 0 ? file : `${file}\0${JSON.stringify(more)}`
+      let answer = known.get(key)
+      if (answer === undefined) {
+        try {
+          answer = { value: call(file, ...more) }
+        } catch (error) {
+          answer = { error }
+        }
+        known.set(key, answer)
+      }
+      if ('error' in answer) throw answer.error
+      return answer.value
+    }
+    Object.assign(fs, { [name]: Object.assign(once, ask) })
+  }
+  try {
+    return run()
+  } finally {
+    for (const [name, ask] of real) Object.assign(fs, { [name]: ask })
+  }
+}
+
 export function judgeWay(way: Way, kind: Kind, cases: Case[]): Result {
   const out: Result = { written: 0, wrong: [], holes: {} }
-  for (const c of cases) judgeOne(way, kind, c, out)
+  withStillFiles(() => {
+    for (const c of cases) judgeOne(way, kind, c, out)
+  })
   return out
 }
 

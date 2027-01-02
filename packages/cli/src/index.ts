@@ -34,6 +34,10 @@ export async function main(argv: string[]): Promise<number> {
     console.log((await import('./cli-version')).ownCliVersion())
     return 0
   }
+  // No git of the project judges, and nothing of it is started (program-search.ts). `velar run claude` hands PATH on as the person has it; the status line starts nothing.
+  if (cmd === 'hook') {
+    if (/node_modules[\\/]+\.bin/i.test(process.env.PATH ?? '')) (await import('./program-search')).leaveBinsOut()
+  } else if (cmd !== 'run' && cmd !== 'statusline') (await import('./program-search')).leaveProjectOut()
   if (cmd === 'login') {
     return (await import('./commands/login')).loginCommand(argv.slice(1))
   }

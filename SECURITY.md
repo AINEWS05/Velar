@@ -16,6 +16,19 @@ Please leave out real secrets, tokens, customer data and private code. A made-up
 
 Velar is a small project. We read every report and answer in the same form, but we cannot promise a time.
 
+## npx in a project that somebody else made
+
+In a project that somebody else made, do not use `npx`, neither for Velar nor for anything else. Use `velar` from a global install:
+
+```bash
+npm install -g @usevelar/cli@latest
+velar doctor
+```
+
+`npx` puts `node_modules/.bin` of the project, and of the folders above it, at the front of `PATH`. When a program named `node` lies there, `npx` starts every package with that one (seen with npm 11.21.3 on Linux, 2027-01-01). That happens before a line of Velar runs, so Velar cannot change it. In your own projects you can go on using `npx`.
+
+From 0.8.1, Velar itself looks for `claude`, `codex`, `copilot`, `grok`, `git` and the other programs it starts outside the project only. Up to 0.8.0, `npx @usevelar/cli doctor` and `init` started programs with these names out of `node_modules/.bin` ([what happened](./packages/cli/CHANGELOG.md)).
+
 ## What belongs here
 
 - A way to make Velar itself run something, read something it should not, or send something it says it does not send.
@@ -65,6 +78,19 @@ Versions published from GitHub Actions carry an npm provenance attestation. In a
 **ここに送るもの:** Velar 自体に何かを実行させる・読ませる・送らせる方法、エージェントが Velar を切る方法、直る前に広まると悪用される回避の方法、パッケージの作り方や公開のしかたの問題。
 
 **普通の Issue でよいもの:** 普段のコマンドが止められた、隠すつもりのない危険なコマンドが素通りした。迷ったら、非公開のフォームを使ってください。
+
+## 人が作ったプロジェクトの中の npx
+
+人が作ったプロジェクトの中では、Velar でも、ほかのパッケージでも、`npx` を使わないでください。`npm install -g` で入れた `velar` を使ってください。
+
+```bash
+npm install -g @usevelar/cli@latest
+velar doctor
+```
+
+`npx` は、そのプロジェクトと、その上のフォルダの `node_modules/.bin` を、`PATH` の先頭に足します。そこに `node` という名前のプログラムがあると、`npx` はどのパッケージでも、それを使って動かします(npm 11.21.3、Linux、2027-01-01 に確認)。Velar が動く前に起きるので、Velar の側では直せません。自分のプロジェクトでは、今までどおり `npx` を使えます。
+
+0.8.1 から、Velar が自分で動かす `claude`、`codex`、`copilot`、`grok`、`git` などは、プロジェクトの外からだけ探します。0.8.0 までは、`npx @usevelar/cli` の `doctor` と `init` が、`node_modules/.bin` にある同じ名前のプログラムを動かしていました([起きていたこと](./packages/cli/CHANGELOG.md)、英語)。
 
 ## 直しが出る版
 

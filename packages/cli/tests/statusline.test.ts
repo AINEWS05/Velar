@@ -17,7 +17,7 @@ let originalError: typeof console.error
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-statusline-test-'))
-  vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-statusline-test-vendor-'))
+  vendorBaseDir = path.join(os.homedir(), '.velar', 'vendor')
   vendorCliRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-statusline-test-fake-cli-'))
   fs.mkdirSync(path.join(vendorCliRoot, 'dist'), { recursive: true })
   fs.writeFileSync(

@@ -18,7 +18,7 @@ let vendorBaseDir: string
 let fakeCli: string
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-agent-'))
-  vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-agent-vendor-'))
+  vendorBaseDir = path.join(os.homedir(), '.velar', 'vendor')
   fakeCli = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-agent-cli-'))
   fs.mkdirSync(path.join(fakeCli, 'dist'))
   fs.writeFileSync(path.join(fakeCli, 'package.json'), JSON.stringify({ name: '@usevelar/cli', version: '0.0.0-test' }))

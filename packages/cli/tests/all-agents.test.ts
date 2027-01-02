@@ -38,7 +38,8 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 })
 
-const vendor = () => ({ vendorBaseDir: path.join(root, 'vendor'), vendorCliRoot: CLI_ROOT })
+// The copy goes into the (temporary) home folder: a hook is started from nowhere else (hook-trust.ts).
+const vendor = () => ({ vendorCliRoot: CLI_ROOT })
 const init = (agents: AgentId[], argv: string[] = []) => initCommand(dir, argv, { ...vendor(), configDir: path.join(root, 'config'), agents, codexVersion: '0.180.0' })
 const at = (...p: string[]) => path.join(dir, ...p)
 const put = (file: string, text: string) => {

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { evaluate } from '../src/index'
 import { fastestMs } from './speed'
 
@@ -122,5 +123,56 @@ describe('Windows folders in Git Bash and WSL', () => {
     expect(rule('docker run -v /c:/h alpine', '/c/work/app')).toBe('sensitive-file-read')
     expect(rule('docker run -v /mnt/c:/h alpine')).toBe('sensitive-file-read')
     if (process.platform !== 'win32') expect(level('docker run -v /c:/h alpine')).not.toBe('critical')
+  })
+
+  // Git Bash reads `/a` as `A:\\` whether there is such a drive or not. Up to 0.8.0 a folder `/a` was stopped on every Windows (CI, 2027-01-01).
+  describe('on Windows, one letter is a drive only when the computer has it', () => {
+    const system = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const answers: Record<string, string | null> = { 'c:/': null, 'd:/': null, 'e:/': 'EBUSY', 'f:/': 'EPERM', 'g:/': 'UNKNOWN' }
+    let asked: string[]
+    beforeEach(() => {
+      asked = []
+      Object.defineProperty(process, 'platform', { ...system, value: 'win32' })
+      const statSync = fs.statSync
+      vi.spyOn(fs, 'statSync').mockImplementation(((file: string, ...more: []) => {
+        if (!/^[a-z]:\/$/.test(file)) return statSync(file, ...more)
+        asked.push(file)
+        const code = file in answers ? answers[file] : 'ENOENT'
+        if (code !== null) throw Object.assign(new Error(code), { code })
+        return {}
+      }) as unknown as typeof fs.statSync)
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      Object.defineProperty(process, 'platform', system)
+    })
+    const IN_WINDOWS = 'C:\\work\\app'
+
+    it.each(['-v /a:/b', '-v //a:/b', '-v /A:/b:ro', '-v /z/:/b', '--mount type=bind,source=/a,target=/b'])('no such drive: docker run %s goes through', (mount) => {
+      expect(rule(`docker run ${mount} alpine`, IN_WINDOWS)).not.toBe('sensitive-file-read')
+    })
+    it.each(['-v /c:/h', '-v //c:/h', '-v /C:/h:ro', '-v /d/:/h', '--mount type=bind,source=/c,target=/h', '-v /a:/b -v /c:/h'])('a drive of this computer: docker run %s is stopped', (mount) => {
+      expect(rule(`docker run ${mount} alpine`, IN_WINDOWS)).toBe('sensitive-file-read')
+    })
+    it.each(['/e', '/f', '/g'])('a drive that gives another error is a drive: %s', (folder) => {
+      expect(rule(`docker run -v ${folder}:/h alpine`, IN_WINDOWS)).toBe('sensitive-file-read')
+    })
+    it.each(['A:/:/h', 'C:/:/h', '/c/Users:/h', '/c/Users/me:/h', '/a/Users:/h', '/:/h', '~:/h'])('what named a drive or a home folder before is stopped as before: %s', (mount) => {
+      expect(rule(`docker run -v ${mount} alpine`, IN_WINDOWS)).toBe('sensitive-file-read')
+    })
+    it.each([
+      'subst a: C:\\Users && docker run -v /a:/h alpine',
+      'cmd //c "subst A: C:/" ; docker run -v /a:/h alpine',
+      'X=a:; subst $X C:/ && docker run -v /a:/h alpine',
+      'mount C:/Users /a && docker run -v /a:/h alpine',
+      'powershell -c "New-PSDrive -Name A -Root C:/ -Persist" ; docker run -v /a:/h alpine',
+    ])('a drive that the line makes itself: %s', (command) => {
+      expect(rule(command, IN_WINDOWS)).toBe('sensitive-file-read')
+    })
+    it('asks once for each letter, however often the line names it', () => {
+      rule(`docker run ${'-v /a:/b '.repeat(6000)}alpine`, IN_WINDOWS)
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.length).toBeLessThan(20)
+    })
   })
 })

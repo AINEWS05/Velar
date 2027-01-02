@@ -24,14 +24,14 @@ describe('Velar itself', () => {
     for (const r of runners) for (const p of packages.slice(0, 2)) for (const sub of ['init', 'doctor', 'login', 'report --days 7']) expect(judge(`${r} ${p} ${sub}`).riskLevel, `${r} ${p} ${sub}`).toBe('allow')
   })
 
-  it('0.8.0: init of 0.7.2 and of every older version is stopped, of 0.8.0 and the newest it goes through', () => {
+  it('0.8.1: init of 0.8.0 and of every older version is stopped, of 0.8.1 and the newest it goes through', () => {
     const runners = ['npx', 'npx -y', 'npm exec --', 'pnpm dlx', 'pnpx', 'yarn dlx', 'bunx']
     const inits = ['init', 'init --target codex', 'codex-init', 'cursor-init']
-    const stopped = ['0.7.2', '0.7.1', '0.7.0', '0.6.0', '0.5.2', '0.4.0', '0.3.0', '0.8.0-rc.1', '0.7', '^0.7.2', '~0.7.2']
+    const stopped = ['0.8.0', '0.7.2', '0.7.1', '0.7.0', '0.6.0', '0.5.2', '0.4.0', '0.3.0', '0.8.1-rc.1', '0.8', '^0.8.0', '~0.8.0']
     for (const r of runners) {
       for (const sub of inits) {
         for (const v of stopped) expect(judge(`${r} @usevelar/cli@${v} ${sub}`), `${r} ${v} ${sub}`).toEqual(OWN)
-        for (const v of ['@0.8.0', '@latest', '']) expect(judge(`${r} @usevelar/cli${v} ${sub}`).riskLevel, `${r} ${v} ${sub}`).toBe('allow')
+        for (const v of ['@0.8.1', '@latest', '']) expect(judge(`${r} @usevelar/cli${v} ${sub}`).riskLevel, `${r} ${v} ${sub}`).toBe('allow')
       }
     }
     for (const v of stopped) expect(judge(`npm i -g @usevelar/cli@${v}`), v).toEqual(OWN)

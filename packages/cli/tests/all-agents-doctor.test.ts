@@ -10,6 +10,8 @@ import { runCodexInit } from '../src/codex-hooks-merge'
 import { initCommand } from '../src/commands/init'
 import { testCommand } from '../src/commands/test'
 import { runDoctor } from '../src/doctor'
+import { CODEX_RECEIPT_FILE_NAME, readInstallReceipt, writeInstallReceipt } from '../src/install-receipt'
+import { standInCopy } from './fixtures/stand-in-copy'
 import { setUpLine, setUpOthers } from '../src/init-agents'
 import { runInit } from '../src/settings-merge'
 import { runUninstall } from '../src/uninstall'
@@ -38,7 +40,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 })
 
-const vendor = () => ({ vendorBaseDir: path.join(root, 'vendor'), vendorCliRoot: CLI_ROOT })
+const vendor = () => ({ vendorBaseDir: path.join(os.homedir(), '.velar', 'vendor'), vendorCliRoot: CLI_ROOT })
 const init = (agents: AgentId[], argv: string[] = []) => initCommand(dir, argv, { ...vendor(), configDir: path.join(root, 'config'), agents, codexVersion: '0.180.0' })
 const at = (...p: string[]) => path.join(dir, ...p)
 const put = (file: string, text: string) => {
@@ -200,9 +202,8 @@ describe('velar test', { timeout: 60_000 }, () => {
     expect(await testCommand(dir, { offline: true, configDir: root })).toBe(0)
     expect(logs.filter((l) => /^✔ .*: 7\/7 checks passed/.test(l))).toHaveLength(3)
     // The hook was replaced by one that lets everything through.
-    const receipt = JSON.parse(fs.readFileSync(at('.velar', 'codex-install-receipt.json'), 'utf8'))
-    receipt.hookArgs = ['-e', '0']
-    fs.writeFileSync(at('.velar', 'codex-install-receipt.json'), JSON.stringify(receipt))
+    const receipt = readInstallReceipt(at('.velar'), CODEX_RECEIPT_FILE_NAME)!
+    writeInstallReceipt(at('.velar'), { ...receipt, ...standInCopy('process.exit(0)\n') }, CODEX_RECEIPT_FILE_NAME)
     logs.length = 0
     expect(await testCommand(dir, { offline: true, configDir: root })).toBe(1)
     expect(logs.join('\n')).toContain('✖ Codex CLI: 1/7')

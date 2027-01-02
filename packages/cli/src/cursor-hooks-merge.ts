@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { vendorCli, buildCursorHookInvocation } from './vendor'
+import { addMark, notFromHere, proveLaunch, signLaunch, type LaunchClaim } from './hook-trust'
+import { vendorCli, buildCursorHookInvocation, type HookInvocation } from './vendor'
 import { ownCliVersion } from './cli-version'
 import { CURSOR_GATED_EVENTS, type CursorGatedEvent } from './adapters/cursor-classify'
 
@@ -51,6 +52,46 @@ export interface CursorInstallReceipt {
   originalBackupPath?: string
   /** true → Velar created the .cursor/ directory; uninstall removes it again if left empty. */
   createdCursorDir: boolean
+  /** Signature of what the hooks start, with a key of this computer (hook-trust.ts, 0.8.1+). */
+  mark?: string
+}
+
+const claimOf = (r: CursorInstallReceipt): LaunchClaim => ({
+  executable: r.hookExecutable,
+  entryPath: r.vendorEntryPath,
+  fingerprint: r.vendorEntryFingerprint,
+  commands: CURSOR_GATED_EVENTS.map((e) => r.events[e]?.command ?? null),
+  mark: r.mark,
+})
+
+export interface CursorHooks {
+  executable: string
+  vendorRoot: string
+  /** For each event: the line and the arguments, made here. Nothing of the receipt is started. */
+  events: Record<CursorGatedEvent, HookInvocation>
+}
+
+/** Is this a receipt that `velar init` wrote on this computer? Then with what its hooks start; otherwise what to tell the person. */
+export function cursorHooks(receipt: CursorInstallReceipt, scope: CursorScope, opts: CursorPathOptions & { platform?: NodeJS.Platform } = {}): { hooks: CursorHooks | null; why: string | null } {
+  const file = cursorReceiptPath(scope, opts)
+  const linesFor = (entryPath: string, executable: string) =>
+    Object.fromEntries(CURSOR_GATED_EVENTS.map((e) => [e, buildCursorHookInvocation(entryPath, e, opts.platform, executable)])) as CursorHooks['events']
+  const proof = proveLaunch(path.basename(file), claimOf(receipt), {
+    project: scope === 'project' ? (opts.cwd ?? process.cwd()) : null,
+    hook: ['cursor', 'preToolUse'],
+    isOwnLine: (line, executable, entryPath) => Object.values(linesFor(entryPath, executable)).some((i) => i.command === line),
+    sign: (mark) => addMark(file, mark),
+  })
+  if (!proof.ok) return { hooks: null, why: notFromHere(proof.why, `velar init --target cursor${scope === 'user' ? ' --scope user' : ''}`) }
+  const { executable, entryPath } = proof.target
+  return { hooks: { executable, vendorRoot: proof.vendorRoot, events: linesFor(entryPath, executable) }, why: null }
+}
+
+/** The copy of hooks.json that `velar init` made. It lies next to it, with the name that Velar gives; of what the receipt says, only the name counts. */
+function originalOf(receipt: CursorInstallReceipt | null, cursorDir: string): string | null {
+  const name = typeof receipt?.originalBackupPath === 'string' ? path.basename(receipt.originalBackupPath) : ''
+  const file = path.join(cursorDir, name)
+  return /^hooks\.json\.velar-backup-[0-9TZ-]+$/.test(name) && fs.existsSync(file) ? file : null
 }
 
 export interface CursorPathOptions {
@@ -238,7 +279,7 @@ export function runCursorInit(scope: CursorScope, options: CursorInitOptions = {
     createdCursorDir,
   }
   fs.mkdirSync(path.dirname(receiptFile), { recursive: true })
-  fs.writeFileSync(receiptFile, JSON.stringify(receipt, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(receiptFile, JSON.stringify({ ...receipt, mark: signLaunch(path.basename(receiptFile), claimOf(receipt)) }, null, 2) + '\n', 'utf8')
 
   return {
     scope,
@@ -281,7 +322,8 @@ export function runCursorUninstall(scope: CursorScope, options: CursorPathOption
     const { settings: stripped, removed } = stripVelarCursorEntries(existing.parsed)
     result.removed = removed
     if (removed) {
-      const original = receipt?.originalBackupPath && fs.existsSync(receipt.originalBackupPath) ? fs.readFileSync(receipt.originalBackupPath, 'utf8') : null
+      const originalFile = originalOf(receipt, cursorDir)
+      const original = originalFile === null ? null : fs.readFileSync(originalFile, 'utf8')
       let originalParsed: unknown = undefined
       try {
         originalParsed = original !== null ? (original.trim() === '' ? {} : JSON.parse(original)) : undefined
@@ -295,7 +337,7 @@ export function runCursorUninstall(scope: CursorScope, options: CursorPathOption
 
       if (original !== null && originalParsed !== undefined && (isDeepStrictEqual(stripped, originalParsed) || isDeepStrictEqual(cleaned, originalParsed))) {
         fs.writeFileSync(hooksPath, original, 'utf8')
-        fs.rmSync(receipt!.originalBackupPath!)
+        fs.rmSync(originalFile!)
         result.restoredOriginal = true
       } else if (receipt && !receipt.originalExisted && onlyVelarShape) {
         fs.rmSync(hooksPath)

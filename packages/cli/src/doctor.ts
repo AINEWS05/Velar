@@ -11,7 +11,7 @@ import { readLocalActivityStats, formatWindow } from './local-stats'
 import { reportQueueCheck } from './report-queue-check'
 import { legacyPackageChecks } from './legacy-package'
 import { defaultVendorBaseDir } from './vendor'
-import { CLI_PACKAGE, UPGRADE_COMMAND } from './package-name'
+import { CLI_PACKAGE, NOT_WITH_NPX, UPGRADE_COMMAND } from './package-name'
 import { agentReceipt, HOOK_AGENTS } from './agent-hooks'
 import { codexChecks } from './codex-doctor'
 import { agentChecks } from './agent-selftest'
@@ -46,7 +46,8 @@ const SLOW_HOOK_THRESHOLD_MS = 200
  * not just that a settings file mentions one, but that the exact
  * registered command executes, and (when an install receipt is available)
  * that it's still the exact trusted file `velar init` vendored, unmodified.
- * Used by `velar doctor` and safe to call repeatedly; makes no writes.
+ * Used by `velar doctor` and safe to call repeatedly. The one thing it may write:
+ * the signature of a receipt from before 0.8.1 (hook-trust.ts).
  */
 export async function runDoctor(
   cwd: string,
@@ -246,7 +247,7 @@ export async function runDoctor(
             message:
               `🔒 SECURITY UPDATE AVAILABLE: this project is running ${CLI_PACKAGE} ${installedVersion}; ` +
               `${latest.version} fixes a security-relevant issue and is available now. ` +
-              `${latest.securityAdvisory} Run \`${upgrade}\` in this project to upgrade.${news}`,
+              `${latest.securityAdvisory} Run \`${upgrade}\` in this project to upgrade. ${NOT_WITH_NPX[language]}${news}`,
           })
         } else {
           checks.push({
@@ -254,7 +255,7 @@ export async function runDoctor(
             level: 'warn',
             message:
               `A newer ${CLI_PACKAGE} version is available: ${installedVersion} -> ${latest.version}. ` +
-              `Run \`${upgrade}\` in this project to upgrade.${news}`,
+              `Run \`${upgrade}\` in this project to upgrade. ${NOT_WITH_NPX[language]}${news}`,
           })
         }
       } else {

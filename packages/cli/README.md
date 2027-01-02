@@ -84,6 +84,10 @@ npx @usevelar/cli init
 claude
 ```
 
+**In a project that somebody else made, do not use `npx`:** it can start a program that the project brings along, before Velar runs. Use `velar`, installed with `npm install -g @usevelar/cli@latest`. [Why](https://github.com/AINEWS05/Velar/blob/main/SECURITY.md#npx-in-a-project-that-somebody-else-made)
+
+**人が作ったプロジェクトの中では `npx` を使わず、** `npm install -g @usevelar/cli@latest` で入れた `velar` を使ってください。
+
 `init` finds Claude Code, Codex CLI, GitHub Copilot CLI and Grok Build on your computer and sets up all that are there, one line for each (0.7.0; before, only Claude Code). It asks nothing, keeps the hooks that others have put there, and no operation is checked twice. **Codex, Copilot CLI and Grok Build run the hook only once you have trusted the folder:** start each of them there and say yes. `velar doctor` then shows for each whether it is installed, whether it is in effect, its version, and when the hook last ran. If none of the four is found, `init` sets up Claude Code.
 
 **Run it at the root of the repository, and start your agents there.** From another project, and for most agents from a git worktree, the hook is not found and nothing is checked. [What we measured for each agent](https://github.com/AINEWS05/Velar/blob/main/docs/limits.md#the-folder-you-start-the-agent-from)

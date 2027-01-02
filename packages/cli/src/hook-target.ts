@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { readInstallReceipt } from './install-receipt'
+import { notFromHere } from './hook-trust'
+import { proveReceipt, readInstallReceipt } from './install-receipt'
 import { VENDORED_CLI_ENTRY_RE } from './package-name'
 import type { HookSelfTestTarget } from './hook-selftest'
 import { isVelarHookCommand, isVelarPostHookCommand, VELAR_POST_HOOK_EVENTS } from './settings-merge'
@@ -15,7 +16,7 @@ export interface HookTargetCheck {
 
 export interface ResolvedHookTarget {
   checks: HookTargetCheck[]
-  /** null when the hook isn't registered, or is registered but has no verifiable (fingerprinted) receipt. */
+  /** null when the hook isn't registered, or its receipt is not one that `velar init` wrote on this computer (hook-trust.ts). */
   target: HookSelfTestTarget | null
   command: string | null
   /** The registered PreToolUse handler object (for the launch-protection report in doctor). */
@@ -310,14 +311,12 @@ export function resolveHookTarget(cwd: string): ResolvedHookTarget {
     return { checks, target: null, command, handler: entry.handler }
   }
 
-  checks.push({ id: 'install-receipt', level: 'pass', message: 'Install receipt matches the registered hook command.' })
-
-  const target: HookSelfTestTarget = {
-    executable: receipt.hookExecutable,
-    args: receipt.hookArgs,
-    entryPath: receipt.vendorEntryPath,
-    vendorRoot: receipt.vendorRoot,
-    expectedFingerprint: receipt.vendorEntryFingerprint,
+  // Both files lie in the project, so that they fit each other says nothing about where they come from.
+  const proof = proveReceipt(velarDir, receipt)
+  if (!proof.ok) {
+    checks.push({ id: 'install-receipt', level: 'fail', message: notFromHere(proof.why, 'velar init') })
+    return { checks, target: null, command, handler: entry.handler }
   }
-  return { checks, target, command, handler: entry.handler }
+  checks.push({ id: 'install-receipt', level: 'pass', message: 'Install receipt matches the registered hook command.' })
+  return { checks, target: proof.target, command, handler: entry.handler }
 }

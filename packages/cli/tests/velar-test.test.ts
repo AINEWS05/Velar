@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { runVelarTest } from '../src/velar-test'
 import { writeInstallReceipt, type InstallReceipt } from '../src/install-receipt'
-import { fingerprintFile } from '../src/vendor'
+import { standInCopy } from './fixtures/stand-in-copy'
 import type { HookSelfTestResult } from '../src/hook-selftest'
 
 // Real paths: doctor checks that the node and CLI in the hook command exist (SECURITY_HARDENING #17).
@@ -40,11 +40,9 @@ function writeMatchingReceipt(command: string) {
     schemaVersion: 1,
     cliVersion: '0.0.0-test',
     installedAt: new Date().toISOString(),
-    vendorRoot: path.join(tmpDir, 'fake-vendor-root'),
-    vendorEntryPath: realFile('fake-vendor-root', 'index.js'),
-    vendorEntryFingerprint: 'a'.repeat(64),
+    ...standInCopy(),
     hookExecutable: NODE,
-    hookArgs: [path.join(tmpDir, 'fake-vendor-root', 'index.js'), 'hook', 'pre-tool-use'],
+    hookArgs: ['not', 'used'],
     hookCommand: command,
     settingsPath: path.join(tmpDir, '.claude', 'settings.local.json'),
   }
@@ -147,16 +145,11 @@ describe('runVelarTest — failure cases', () => {
 
 describe('runVelarTest — real integration (no injected stubs)', () => {
   it('actually proves allow-through and blocks a real representative of every category', () => {
-    const vendorRoot = path.join(tmpDir, 'real-vendor-root')
-    fs.mkdirSync(vendorRoot, { recursive: true })
-    const entryPath = path.join(vendorRoot, 'index.js')
     // Minimal fake hook: allow (exit 0) for the benign placeholder, block (exit 2) for anything else.
-    fs.writeFileSync(
-      entryPath,
+    const copy = standInCopy(
       'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>{process.exit(d.includes("velar-self-test-placeholder.txt")?0:2)})\n',
     )
-    const fingerprint = fingerprintFile(entryPath)
-    const command = `"${process.execPath}" "${entryPath}" hook pre-tool-use`
+    const command = `"${process.execPath}" "${copy.vendorEntryPath}" hook pre-tool-use`
 
     fs.mkdirSync(path.join(tmpDir, '.claude'), { recursive: true })
     fs.writeFileSync(
@@ -167,11 +160,9 @@ describe('runVelarTest — real integration (no injected stubs)', () => {
       schemaVersion: 1,
       cliVersion: '0.0.0-test',
       installedAt: new Date().toISOString(),
-      vendorRoot,
-      vendorEntryPath: entryPath,
-      vendorEntryFingerprint: fingerprint,
+      ...copy,
       hookExecutable: process.execPath,
-      hookArgs: [entryPath],
+      hookArgs: ['not', 'used'],
       hookCommand: command,
       settingsPath: path.join(tmpDir, '.claude', 'settings.local.json'),
     })

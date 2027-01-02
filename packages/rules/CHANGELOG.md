@@ -2,6 +2,13 @@
 
 All notable changes to `@usevelar/rules` (published as `@velar-dev/rules` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.8.1 (2027-01-02)
+
+Version aligned with `@usevelar/cli` 0.8.1. Two verdicts have changed:
+
+- **`init` of 0.8.0 is now stopped,** as of every older version. `npx @usevelar/cli@0.8.0 init` would put an older hook in the place of this one; `@0.8.1` and `@latest` go through.
+- **Windows: `docker run -v /a:/b alpine` goes through when the computer has no drive A.** Git Bash reads a folder with one letter as a drive, so `/c` is all of `C:`, and that stays stopped. Up to 0.8.0 every letter was taken for a drive, whether it was there or not. A drive that gives any other error than "not there" is still stopped, and so is one that the same line makes (`subst a: C:\Users && …`).
+
 ## 0.8.0 (2026-12-30)
 
 The rules are the same 71; many of them see more, or stop less.

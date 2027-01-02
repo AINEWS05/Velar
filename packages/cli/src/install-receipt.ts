@@ -1,11 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { addMark, isLineOfVelar, proveLaunch, signLaunch, type LaunchClaim, type LaunchProof } from './hook-trust'
 
 /**
  * A record of exactly what `velar init` did to this project, so `velar
  * doctor`, `velar test`, and `velar uninstall` never have to re-derive or
  * guess it by re-parsing settings.local.json. Written to
  * .velar/install-receipt.json.
+ *
+ * It lies in the project, where a repository can bring one along. So nothing is
+ * started because a receipt names it: see hook-trust.ts, and proveReceipt below.
  */
 export interface InstallReceipt {
   schemaVersion: 1
@@ -31,11 +35,17 @@ export interface InstallReceipt {
   judgedLogSince?: string
   /** Since when the hook has been as it is now (0.7.0). What was recorded before does not show that this one runs: Codex skips a changed hook until it is trusted again. */
   hookSince?: string
+  /** Signature of what the hook starts, with a key of this computer (hook-trust.ts, 0.8.1+). */
+  mark?: string
 }
 
-function receiptPath(velarDir: string, fileName: string = 'install-receipt.json'): string {
+const CLAUDE_RECEIPT_FILE_NAME = 'install-receipt.json'
+
+function receiptPath(velarDir: string, fileName: string = CLAUDE_RECEIPT_FILE_NAME): string {
   return path.join(velarDir, fileName)
 }
+
+const claimOf = (r: InstallReceipt): LaunchClaim => ({ executable: r.hookExecutable, entryPath: r.vendorEntryPath, fingerprint: r.vendorEntryFingerprint, commands: [r.hookCommand], mark: r.mark })
 
 export function writeInstallReceipt(velarDir: string, receipt: InstallReceipt, fileName?: string): string {
   const filePath = receiptPath(velarDir, fileName)
@@ -43,7 +53,7 @@ export function writeInstallReceipt(velarDir: string, receipt: InstallReceipt, f
   const judgedLogSince = before?.judgedLogSince ?? receipt.installedAt
   const hookSince = receipt.hookSince ?? (before?.hookCommand === receipt.hookCommand ? before.hookSince ?? before.installedAt : receipt.installedAt)
   fs.mkdirSync(velarDir, { recursive: true })
-  fs.writeFileSync(filePath, JSON.stringify({ ...receipt, judgedLogSince, hookSince }, null, 2) + '\n', 'utf8')
+  fs.writeFileSync(filePath, JSON.stringify({ ...receipt, judgedLogSince, hookSince, mark: signLaunch(path.basename(filePath), claimOf(receipt)) }, null, 2) + '\n', 'utf8')
   return filePath
 }
 
@@ -69,3 +79,18 @@ export function removeInstallReceipt(velarDir: string, fileName?: string): void 
 
 /** Codex's install receipt — same shape, own file (.velar/codex-install-receipt.json) so it never collides with the Claude Code receipt when both adapters are installed in the same project. */
 export const CODEX_RECEIPT_FILE_NAME = 'codex-install-receipt.json'
+
+/**
+ * Is this receipt one that `velar init` wrote on this computer? Then with what to
+ * start to try its hook out. The arguments in the receipt are not used.
+ */
+export function proveReceipt(velarDir: string, receipt: InstallReceipt, fileName?: string): LaunchProof {
+  const file = receiptPath(velarDir, fileName)
+  const hook = fileName === CODEX_RECEIPT_FILE_NAME ? 'codex-pre-tool-use' : 'pre-tool-use'
+  return proveLaunch(path.basename(file), claimOf(receipt), {
+    project: path.dirname(path.resolve(velarDir)),
+    hook: [hook],
+    isOwnLine: (line, executable, entryPath) => isLineOfVelar(line, executable, entryPath, hook),
+    sign: (mark) => addMark(file, mark),
+  })
+}

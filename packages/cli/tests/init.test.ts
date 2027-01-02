@@ -27,7 +27,7 @@ let originalError: typeof console.error
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-init-test-'))
-  vendorBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-init-test-vendor-'))
+  vendorBaseDir = path.join(os.homedir(), '.velar', 'vendor')
   configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-init-test-config-'))
 
   logs = []

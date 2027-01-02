@@ -24,6 +24,8 @@ It also works when nothing is asked: in auto mode and with `--dangerously-skip-p
 npx @usevelar/cli init   # in your project
 ```
 
+**In a project that somebody else made, do not use `npx`:** it can start a program that the project brings along, before Velar runs. Use `velar`, installed with `npm install -g @usevelar/cli@latest`. [Why](./SECURITY.md#npx-in-a-project-that-somebody-else-made)
+
 Node.js 20 or later, no account. Installed as `@velar-dev/cli`? [Move to `@usevelar/cli`](./docs/moving.md): the old package gets no more fixes.
 
 ## What it stops

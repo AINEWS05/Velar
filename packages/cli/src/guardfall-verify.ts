@@ -7,9 +7,10 @@ import { GUARDFALL_CORPUS, SAFE_DEV_COMMANDS, SAFE_POWERSHELL_COMMANDS, GUARDFAL
 import { verifyHookTrust, type HookSelfTestTarget } from './hook-selftest'
 import { resolveHookTarget } from './hook-target'
 import { readInstallReceipt, CODEX_RECEIPT_FILE_NAME } from './install-receipt'
-import { isVelarCodexHookHandler } from './codex-hooks-merge'
+import { codexTarget, isVelarCodexHookHandler } from './codex-hooks-merge'
 import { cursorIdeRootForm, type VerifyCheck, type VerifyReport } from './cursor-verify'
 import { renderVelarRules, runExecpolicyChecks } from './codex-policy'
+import { judgingEnv } from './program-search'
 import { VERIFY_SESSION } from './self-test-call'
 import { spawnCommandSync, type SpawnFn } from './safe-spawn'
 import { ownCliVersion } from './cli-version'
@@ -161,6 +162,8 @@ export interface GuardfallRunOptions {
   safeFilter?: (command: string) => boolean
   /** Codex only: how to start `codex` for the execpolicy check (tests inject one). Default: spawnCommandSync. */
   codexSpawn?: SpawnFn
+  /** The project whose hook it is; the folder of this process always counts too. */
+  cwd?: string
 }
 
 /**
@@ -217,6 +220,8 @@ export function codexExecpolicyChecks(cwd: string, spawn: SpawnFn = spawnCommand
 /** Runs the corpus + safe list through one vendor's installed hook and returns per-case outcomes. */
 export function runGuardfallCases(shape: VendorShape, options: GuardfallRunOptions = {}): GuardfallCaseRun[] {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'velar-verify-guardfall-'))
+  // Judged in `ws`; what must not be started lies in the project.
+  const env = judgingEnv({ cwd: options.cwd })
   const runs: GuardfallCaseRun[] = []
   try {
     // Inert, empty fixture files the wildcard cases need (`cat .e*` must have something to match).
@@ -240,7 +245,7 @@ export function runGuardfallCases(shape: VendorShape, options: GuardfallRunOptio
           input: ev.payload(item.command, ws),
           encoding: 'utf8',
           timeout: 15_000,
-          env: { ...process.env, VELAR_HOOK_SELF_TEST: '1', CURSOR_PROJECT_DIR: ws },
+          env: { ...env, VELAR_HOOK_SELF_TEST: '1', CURSOR_PROJECT_DIR: ws },
           windowsHide: true,
         })
         const outcome: GuardfallOutcome = res.error ? 'error' : shape.readOutcome(res.status, res.stdout ?? '')
@@ -315,7 +320,7 @@ export function runClaudeCodeVerify(cwd: string, options: GuardfallRunOptions = 
   }
   if (!trusted(resolved.target, add)) return { ok: false, checks }
   const inv = { executable: resolved.target.executable, args: resolved.target.args }
-  checks.push(...guardfallChecks('claude-code', runGuardfallCases(claudeShape(inv), options)))
+  checks.push(...guardfallChecks('claude-code', runGuardfallCases(claudeShape(inv), { cwd, ...options })))
   return { ok: checks.every((c) => c.level !== 'fail'), checks }
 }
 
@@ -346,15 +351,13 @@ export function runCodexVerify(cwd: string, options: GuardfallRunOptions = {}): 
     return { ok: false, checks }
   }
   add('hook-registered', 'pass', `${hooksPath} runs the receipt's hook command.`)
-  const target: HookSelfTestTarget = {
-    executable: receipt.hookExecutable,
-    args: receipt.hookArgs,
-    entryPath: receipt.vendorEntryPath,
-    vendorRoot: receipt.vendorRoot,
-    expectedFingerprint: receipt.vendorEntryFingerprint,
+  const { target, why } = codexTarget(cwd)
+  if (!target) {
+    add('trust', 'fail', `${why ?? 'The hook is not the one of the install receipt.'} — GuardFall checks skipped (nothing executed).`)
+    return { ok: false, checks }
   }
   if (!trusted(target, add)) return { ok: false, checks }
-  checks.push(...guardfallChecks('codex', runGuardfallCases(codexShape({ executable: target.executable, args: target.args }), options)))
+  checks.push(...guardfallChecks('codex', runGuardfallCases(codexShape({ executable: target.executable, args: target.args }), { cwd, ...options })))
   checks.push(...codexExecpolicyChecks(cwd, options.codexSpawn))
   add(
     'codex-bash-enforcement',

@@ -151,7 +151,7 @@ interface PlannedCopy {
   dest: string
 }
 
-function vendorEntryPath(vendorRoot: string): string {
+export function vendorEntryPath(vendorRoot: string): string {
   return path.join(vendorRoot, 'node_modules', ...CLI_PACKAGE.split('/'), 'dist', 'index.js')
 }
 
@@ -224,6 +224,16 @@ export function hashVendoredTree(vendorRoot: string): string | null {
   }
   walk(nm)
   return crypto.createHash('sha256').update(entries.sort().join('\n')).digest('hex')
+}
+
+/** Does a vendored copy hold exactly what was copied into it? false for one that does not say (made before 2026-11-29). */
+export function copyIsWhole(vendorRoot: string): boolean {
+  try {
+    const { contentHash } = JSON.parse(fs.readFileSync(path.join(vendorRoot, '.velar-vendor-complete'), 'utf8')) as { contentHash?: unknown }
+    return typeof contentHash === 'string' && contentHash === hashVendoredTree(vendorRoot)
+  } catch {
+    return false
+  }
 }
 
 /** Content hash of the Velar CLI that is running right now (what `velar init` would vendor). */
@@ -300,8 +310,8 @@ export function buildCursorHookInvocation(
   entryPath: string,
   event: string,
   platform: NodeJS.Platform = process.platform,
+  executable: string = process.execPath,
 ): HookInvocation {
-  const executable = process.execPath
   const args = [entryPath, 'hook', 'cursor', event]
   const quoted = `${shellQuote(executable)} ${shellQuote(entryPath)} hook cursor ${event}`
   // `; exit $LASTEXITCODE`: `powershell -Command` otherwise reports 1 for

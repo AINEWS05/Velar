@@ -25,3 +25,13 @@ export const LEGACY_VENDORED_CLI_ENTRY_RE = /node_modules[\\/]@velar-dev[\\/]cli
 
 /** The command a user runs to install or upgrade, in every message. */
 export const UPGRADE_COMMAND = `npx ${CLI_PACKAGE}@latest init`
+
+/**
+ * For a project that somebody else made (0.8.1). With a `node` in its
+ * node_modules/.bin, npx starts every package with that one (measured with npm
+ * 11.21.3, 2027-01-01), before a line of Velar runs. So Velar can only say it.
+ */
+export const NOT_WITH_NPX = {
+  ja: `人が作ったプロジェクトの中では npx を使わず、npm install -g ${CLI_PACKAGE}@latest で入れた velar を使ってください。`,
+  en: `In a project that somebody else made, do not use npx: use velar, installed with \`npm install -g ${CLI_PACKAGE}@latest\`.`,
+}

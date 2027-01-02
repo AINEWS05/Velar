@@ -82,6 +82,12 @@ describe('the newest version', () => {
     }
     expect(changes.ja).toHaveLength(changes.en.length)
   })
+
+  it('the security notice, which doctor of an older version shows, fits as it is and names the global install', () => {
+    const { securityAdvisory } = (JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { velar: { securityAdvisory: string } }).velar
+    expect(plainText(securityAdvisory, 300)).toBe(securityAdvisory)
+    expect(securityAdvisory).toContain('npm install -g @usevelar/cli@latest')
+  })
 })
 
 describe('connected', () => {

@@ -2,6 +2,39 @@
 
 All notable changes to `@usevelar/cli` (published as `@velar-dev/cli` up to 0.4.7 / 0.3.1) are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.8.1 (2027-01-02)
+
+**Up to 0.8.0, `velar doctor` and some other commands could start a program that a project brings along.** Please update before you use Velar in a project that somebody else made:
+
+```bash
+npm install -g @usevelar/cli@latest   # then: velar doctor, velar init
+```
+
+**In a project that somebody else made, do not use `npx`, neither for Velar nor for anything else.** When the project holds a program named `node` in `node_modules/.bin`, `npx` starts every package with that one (seen with npm 11.21.3, 2027-01-01). That happens before a line of Velar runs, so no version of Velar can change it. In your own projects `npx` is as good as before.
+
+The fix is in the command that you type, and the hooks in your projects need no new `init` for it, with one exception: where you start the agent itself with `npx` or from a script of `package.json` ([why](#fixed-programs-of-the-project-with-the-names-of-others)). `velar doctor` goes on naming the update in a project until you run `init` there again.
+
+### Fixed: programs of the project with the names of others
+
+- **What went wrong.** `npx` puts `node_modules/.bin` of the working folder, and of every folder above it, at the front of `PATH`. Velar asks the agents for their version, and git about the folder, by name. So a program named `claude`, `codex`, `copilot`, `grok` or `git` in there was started by `npx @usevelar/cli doctor`; `init` started those named `claude`, `codex` and `git`. That is 0.8.0. 0.7.0 to 0.7.2 did the same without `git`, and 0.5.0 to 0.6.0 with `claude` only (all measured on Linux, 2027-01-01). We know of nobody who used it.
+- **Now Velar looks for programs outside the project only.** It leaves out `node_modules/.bin` of the working folder and of the folders above it, every folder of `PATH` that lies in the project, and entries of `PATH` that are not whole paths. What it finds elsewhere is not started when it is a link into the project. This holds for every program that Velar starts by name: the agents, `git`, `cursor-agent`, and what opens the browser; on Windows also for Git Bash.
+- **The git that judges, too.** To see whether `git reset --hard` or `git branch -D` loses work, Velar asks git, and took any that was not in the folder of the operation. `velar verify` judges in a temporary folder, `replay` and `coverage` in the folders of your logs: there the `git` of the project you stood in was started. `explain`, and the hook of an agent that was itself started with `npx`, took one from a folder above the repository. Seen with 0.8.0 (Linux, 2027-01-01). Now Velar and the hooks it tries out get a `PATH` without the project, and a hook leaves out every `node_modules/.bin`.
+- **These programs get the same `PATH`,** because `codex` and `copilot` look for `node` in it again. `velar run claude` is the exception: you go on working in there, so it gets `PATH` as you have it.
+- **An agent that is installed only in the project** (as a dependency of it) is not found any more, and `velar doctor` and `velar init` say so. `velar init --target codex` and the like still set it up.
+
+### Fixed: a repository could make `velar doctor` start a program of its own
+
+- **What went wrong.** `velar init` writes down what it installed, in `.velar/install-receipt.json` in the project. `velar doctor` and `velar test` read from there which program to start to try the hook out, and compared the program with a fingerprint from the same file. A repository could bring such a file along, with a program and settings that fitted it. Then `velar doctor` started that program once and `velar test` seven times, with your rights. `velar verify`, and `velar test` for Codex, Copilot CLI and Grok Build, did the same with their own receipts; for Cursor `velar verify` gave a line of the repository to a shell.
+- **Which versions.** Seen with every published version of `@usevelar/cli`, 0.5.0 to 0.8.0 (Linux, 2026-12-31). We know of nobody who used it. The hook itself never read this file.
+- **Now Velar starts only what it installed on this computer.** The program is node with a copy of Velar in `~/.velar/vendor`, compared by its real path, whatever folder the receipt names. The receipt is signed with a key that stays in your home folder. The arguments, and the line for the shell, are made by Velar and not read from the file. When any of this does not fit, nothing is started, and the answer says that the hook was not installed on this computer and to run `velar init`.
+- **Your projects go on working.** A receipt of 0.5.0 to 0.8.0 gets its signature the first time one of these commands reads it, when it points to an unchanged copy in `~/.velar/vendor`, names the node that is running, and holds a line that Velar wrote. Otherwise you are asked to run `velar init` once: for example when your node is another one than at `velar init`, or when the project folder came from another computer.
+- **`velar uninstall` for Cursor** wrote back, and then removed, whatever file the receipt called the copy of your `hooks.json`, also one outside the project when it held the same. Now it takes only a copy that lies next to `hooks.json` and has the name that Velar gives.
+
+### Fixed: Windows
+
+- **`docker run -v /a:/b alpine` was stopped as if it gave a whole drive away,** also on a computer without a drive A. Now a folder with one letter counts as a drive when the computer has it: `/c` stays stopped, and so do home folders.
+- **`velar verify --target cursor` could fail on a slow start of PowerShell.** The first start on a computer took more than 15 seconds once in our tests, and the report said that the hook had not answered. Now verify starts the shell once before it tries the hook, and says how long that took.
+
 ## 0.8.0 (2026-12-30)
 
 **More is stopped, less is stopped by mistake, and much still goes through.** On 200 commands that it had never seen, this version stopped 45 of 100 dangerous ones, and 6 of 100 ordinary ones by mistake. 0.7.2 on the same commands: 19 and 7. Our goal was at least 80 and at most 3, and it was not reached. (Measured before the release, 2026-12-30, Linux. ChatGPT wrote the commands without seeing the code of Velar or its verdicts, and the version was fixed before the commands were read.) [What it does not stop](#what-080-does-not-stop) is below.

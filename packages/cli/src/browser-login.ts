@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
+import { spawnCommand } from './safe-spawn'
 
 /** Opaque, unguessable id for a single browser-pairing attempt — never a credential itself, only a lookup key the server treats as pending until an authenticated browser approves it. */
 export function generateSessionId(): string {
@@ -25,9 +26,8 @@ export function openBrowser(url: string): void {
           // string as a command separator. rundll32's URL handler takes the
           // URL as a plain argument with no shell parsing.
           spawn(path.win32.join(systemRoot, 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', parsed.href], { stdio: 'ignore', detached: true, windowsHide: true })
-        : platform === 'darwin'
-          ? spawn('open', [url], { stdio: 'ignore', detached: true })
-          : spawn('xdg-open', [url], { stdio: 'ignore', detached: true })
+        : spawnCommand(platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true })
+    if (!child) return
     child.on('error', () => {
       // No browser opener available on this system — the printed URL is the fallback.
     })

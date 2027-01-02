@@ -4,8 +4,7 @@ import path from 'node:path'
 import { getAdapterCapability, type AdapterId, type AdapterStatus } from '@usevelar/shared'
 import { parseClaudeCodeVersion } from './claude-code-version'
 import { parseCodexVersion } from './codex-version'
-import { isRunnableFile } from './hook-launch'
-import { planWindowsLaunch, spawnCommand } from './safe-spawn'
+import { findOnPath, planWindowsLaunch, spawnCommand } from './safe-spawn'
 
 /**
  * The four agents that `velar init` sets up by itself and `velar doctor` has a
@@ -37,7 +36,7 @@ export const AGENTS: readonly Agent[] = [
 export const agentById = (id: AgentId): Agent => AGENTS.find((a) => a.id === id) as Agent
 export const statusOf = (id: AgentId): AdapterStatus => getAdapterCapability(id).status
 
-/** Where the program is, looked up as the shell would; null when it is not on PATH. Runs nothing. */
+/** Where the program is, looked up as the shell would, but never in the project (program-search.ts); null when it is not on PATH. Runs nothing. */
 export function findProgram(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
   if (platform === 'win32') {
     const plan = planWindowsLaunch(command, [], env)
@@ -45,8 +44,7 @@ export function findProgram(command: string, env: NodeJS.ProcessEnv = process.en
   }
   const home = env.HOME || os.homedir()
   // Claude Code and Grok Build install themselves into ~/.local/bin, which a shell that is not a login shell may not have.
-  const folders = [...(env.PATH ?? '').split(':'), path.join(home, '.local', 'bin')]
-  return folders.filter((d) => path.isAbsolute(d)).map((d) => path.join(d, command)).find((f) => isRunnableFile(f, platform)) ?? null
+  return findOnPath(command, { env, platform }, [path.join(home, '.local', 'bin')])
 }
 
 /**

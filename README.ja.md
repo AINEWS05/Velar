@@ -24,6 +24,8 @@ Velar は、エージェントがコマンドを実行する前に、あなた�
 npx @usevelar/cli init   # プロジェクトの中で
 ```
 
+**人が作ったプロジェクトの中では、`npx` を使わないでください。** Velar が動く前に、そのプロジェクトが持ち込んだプログラムが動くことがあります。`npm install -g @usevelar/cli@latest` で入れた `velar` を使ってください。[理由](./SECURITY.md#人が作ったプロジェクトの中の-npx)
+
 Node.js 20 以上が要ります。アカウントは要りません。`@velar-dev/cli` で入れた方は、[`@usevelar/cli` に移ってください](./docs/moving.ja.md)。旧パッケージには、もう修正が出ません。
 
 ## 止めるもの
